@@ -10619,8 +10619,10 @@ local PetEngine = {
     byNorm = {},
     shopRemote = nil,
     shopFolder = nil,
+    petsSubFolder = nil,
     liveCount = 0,
     boughtCount = 0,
+    workingMode = nil,
     lastResult = "Ready — Select or type a pet name",
     lastBuyAt = 0,
     buyInFlight = false,
@@ -10691,18 +10693,44 @@ do
         "alien", "ufo", "thanksgiving", "turkey", "easter", "valentine", "event",
         "warrior", "hank", "larry", "boss golem", "golem boss", "mythic boss",
     }
+    local SKIP_SUBFOLDERS = {
+        auras = true, aura = true, trails = true, trail = true,
+        packs = true, gamepasses = true, robux = true, events = true, event = true,
+    }
+    local PROP_NODE_NAMES = {
+        costvalue = true, cost = true, price = true, gems = true, gemcost = true,
+        gemscost = true, rarity = true, type = true, itemtype = true, category = true,
+        strength = true, durability = true, agility = true, ispet = true, isaura = true,
+        istrail = true, aura = true, rebirths = true, requiredrebirths = true,
+        chance = true, chancevalue = true, maxlevel = true, level = true, exp = true,
+        currency = true, costtype = true, pricetype = true, value = true,
+    }
 
     local function normPetKey(str)
         return tostring(str or ""):lower():gsub("[%s_%-'\"]+", "")
     end
 
-    local function isExcludedShopItem(inst)
+    local function hasExcludedAncestor(inst, stopFolder)
+        local cur = inst and inst.Parent
+        while cur and cur ~= stopFolder and cur ~= game do
+            local cl = cur.Name:lower()
+            if SKIP_SUBFOLDERS[cl] or cl:find("aura", 1, true) or cl:find("trail", 1, true)
+                or cl:find("robux", 1, true) or cl:find("gamepass", 1, true) or cl:find("event", 1, true) then
+                return true
+            end
+            cur = cur.Parent
+        end
+        return false
+    end
+
+    local function isExcludedShopItem(inst, stopFolder)
         if not inst then return true end
         local nl = inst.Name:lower()
+        if PROP_NODE_NAMES[nl] or SKIP_SUBFOLDERS[nl] then return true end
+        if hasExcludedAncestor(inst, stopFolder) then return true end
         for _, bad in ipairs(EXCLUDE_SHOP_KW) do
             if nl:find(bad, 1, true) then return true end
         end
-        -- Check explicit non-gem currency or item type fields if present on the pet folder item
         for _, ch in ipairs(inst:GetChildren()) do
             if ch:IsA("StringValue") then
                 local cn = ch.Name:lower()
@@ -10715,7 +10743,7 @@ do
                 end
             elseif ch:IsA("BoolValue") then
                 local cn = ch.Name:lower()
-                if ch.Value == true and (cn:find("robux") or cn:find("gamepass") or cn:find("event") or cn:find("exclusive") or cn:find("limited")) then
+                if ch.Value == true and (cn:find("aura") or cn:find("trail") or cn:find("robux") or cn:find("gamepass") or cn:find("event") or cn:find("exclusive") or cn:find("limited")) then
                     return true
                 end
             end
@@ -10724,7 +10752,7 @@ do
             local al = tostring(ak):lower()
             if type(av) == "string" and (al:find("currency") or al:find("costtype")) and av ~= "" and not av:lower():find("gem", 1, true) then
                 return true
-            elseif av == true and (al:find("robux") or al:find("gamepass") or al:find("event") or al:find("exclusive")) then
+            elseif av == true and (al:find("aura") or al:find("trail") or al:find("robux") or al:find("gamepass") or al:find("event") or al:find("exclusive")) then
                 return true
             end
         end
@@ -10733,6 +10761,10 @@ do
 
     local function readShopItemGemPrice(inst)
         if not inst then return nil end
+        if inst:IsA("NumberValue") or inst:IsA("IntValue") then
+            local n = tonumber(inst.Value)
+            if n and n > 0 then return M.floor(n) end
+        end
         local priceKeys = {"costValue", "CostValue", "cost", "Cost", "price", "Price", "gems", "Gems", "gemCost", "GemCost", "gemsCost", "GemsCost"}
         for _, pk in ipairs(priceKeys) do
             local child = inst:FindFirstChild(pk)
@@ -10754,30 +10786,61 @@ do
         return nil
     end
 
-    local function readShopItemCrystal(inst)
-        if not inst then return nil end
-        for _, ch in ipairs(inst:GetChildren()) do
-            if ch:IsA("StringValue") and ch.Value ~= "" then
-                local cl = ch.Name:lower()
-                if cl:find("crystal", 1, true) or cl:find("egg", 1, true) or cl:find("gym", 1, true) or cl:find("rarity", 1, true) then
-                    return ch.Value
+    local function readShopItemCrystal(inst, crystalLookup)
+        if crystalLookup then
+            local mapped = crystalLookup[normPetKey(inst.Name)]
+            if mapped then return mapped end
+        end
+        if inst then
+            for _, ch in ipairs(inst:GetChildren()) do
+                if ch:IsA("StringValue") and ch.Value ~= "" then
+                    local cl = ch.Name:lower()
+                    if cl:find("crystal", 1, true) or cl:find("egg", 1, true) or cl:find("gym", 1, true) then
+                        return ch.Value
+                    end
                 end
             end
         end
         return nil
     end
 
+    local function buildCrystalLookup()
+        local lookup = {}
+        local cc = ReplicatedStorage:FindFirstChild("crystalChances") or ReplicatedStorage:FindFirstChild("crystalChances", true)
+        if not cc then return lookup end
+        for _, crystalFolder in ipairs(cc:GetChildren()) do
+            local cName = crystalFolder.Name
+            local cLow = cName:lower()
+            if not (cLow:find("robux") or cLow:find("halloween") or cLow:find("winter") or cLow:find("alien") or cLow:find("event") or cLow:find("boss")) then
+                for _, item in ipairs(crystalFolder:GetChildren()) do
+                    lookup[normPetKey(item.Name)] = cName
+                end
+            end
+        end
+        return lookup
+    end
+
     local function findPetShopRemoteAndFolder()
         local rem = ReplicatedStorage:FindFirstChild("cPetShopRemote")
-            or ReplicatedStorage:FindFirstChild("cPetShopRemote", true)
         if not (rem and (rem:IsA("RemoteFunction") or rem:IsA("RemoteEvent"))) then
-            for _, rName in ipairs({"buyPetRemote", "petShopRemote", "purchasePetRemote", "buyPetEvent", "petShopEvent"}) do
+            local rEv = ReplicatedStorage:FindFirstChild("rEvents")
+            if rEv then
+                local cand = rEv:FindFirstChild("cPetShopRemote") or rEv:FindFirstChild("petShopRemote") or rEv:FindFirstChild("buyPetRemote")
+                if cand and (cand:IsA("RemoteFunction") or cand:IsA("RemoteEvent")) then rem = cand end
+            end
+        end
+        if not (rem and (rem:IsA("RemoteFunction") or rem:IsA("RemoteEvent"))) then
+            rem = ReplicatedStorage:FindFirstChild("cPetShopRemote", true)
+        end
+        if not (rem and (rem:IsA("RemoteFunction") or rem:IsA("RemoteEvent"))) then
+            for _, rName in ipairs({"buyPetRemote", "petShopRemote", "purchasePetRemote", "buyPetEvent", "petShopEvent", "cPetShopEvent"}) do
                 local cand = ReplicatedStorage:FindFirstChild(rName, true)
                 if cand and (cand:IsA("RemoteFunction") or cand:IsA("RemoteEvent")) then
                     rem = cand; break
                 end
             end
         end
+
         local folder = ReplicatedStorage:FindFirstChild("cPetShopFolder")
             or ReplicatedStorage:FindFirstChild("cPetShopFolder", true)
         if not folder then
@@ -10786,7 +10849,59 @@ do
                 if cand then folder = cand; break end
             end
         end
-        return rem and cloneref(rem) or nil, folder
+        local petsSub = folder and (folder:FindFirstChild("Pets") or folder:FindFirstChild("pets")) or nil
+        return rem and cloneref(rem) or nil, folder, petsSub
+    end
+
+    local function isContainerSubfolder(inst)
+        if not (inst and (inst:IsA("Folder") or inst:IsA("Configuration"))) then return false end
+        local nl = inst.Name:lower()
+        if nl == "pets" or nl == "pet" or nl:find("crystal", 1, true) then return true end
+        -- If this folder has NO price/stat ValueBase children, but HAS multiple Folder/Model/StringValue children, it's a container
+        if readShopItemGemPrice(inst) ~= nil then return false end
+        local subItems = 0
+        for _, ch in ipairs(inst:GetChildren()) do
+            if not PROP_NODE_NAMES[ch.Name:lower()] and (ch:IsA("Folder") or ch:IsA("Configuration") or ch:IsA("Model") or ch:IsA("StringValue")) then
+                subItems += 1
+                if subItems >= 2 then return true end
+            end
+        end
+        return false
+    end
+
+    local function collectShopPetInstances(folder, petsSub)
+        local out, seen = {}, {}
+        local function addCandidate(inst)
+            if not (inst and inst.Parent) or seen[inst] then return end
+            if isExcludedShopItem(inst, folder) then return end
+            seen[inst] = true
+            out[#out + 1] = inst
+        end
+        -- Pass 1: Official Muscle Legends `cPetShopFolder.Pets` subfolder first!
+        if petsSub then
+            for _, ch in ipairs(petsSub:GetChildren()) do
+                if isContainerSubfolder(ch) then
+                    for _, sub in ipairs(ch:GetChildren()) do addCandidate(sub) end
+                else
+                    addCandidate(ch)
+                end
+            end
+        end
+        -- Pass 2: Direct children & nested non-aura subfolders inside `cPetShopFolder`
+        if folder then
+            for _, ch in ipairs(folder:GetChildren()) do
+                if ch ~= petsSub and not SKIP_SUBFOLDERS[ch.Name:lower()] then
+                    if isContainerSubfolder(ch) then
+                        for _, sub in ipairs(ch:GetChildren()) do
+                            if not isContainerSubfolder(sub) then addCandidate(sub) end
+                        end
+                    else
+                        addCandidate(ch)
+                    end
+                end
+            end
+        end
+        return out
     end
 
     local function seedBaseCatalog()
@@ -10797,6 +10912,7 @@ do
                 name = base.name,
                 crystal = base.crystal,
                 price = base.price,
+                hasLivePrice = false,
                 liveInst = nil,
                 isLive = false,
                 searchKey = (base.name .. " " .. base.crystal .. " " .. table.concat(base.aliases or {}, " ")):lower(),
@@ -10826,54 +10942,72 @@ do
         return 0
     end
 
+    function PetEngine.countOwnedPets()
+        local pf = Player:FindFirstChild("petsFolder") or Player:FindFirstChild("PetsFolder") or Player:FindFirstChild("Pets")
+        if not pf then return 0 end
+        local total = 0
+        for _, rarityDir in ipairs(pf:GetChildren()) do
+            if rarityDir:IsA("Folder") or rarityDir:IsA("Configuration") then
+                total += #rarityDir:GetChildren()
+            else
+                total += 1
+            end
+        end
+        return total
+    end
+
     function PetEngine.syncLiveCatalog(force)
         local now = M.clock()
         if not force and (now - PetEngine.lastSyncAt < 6.0) and #PetEngine.catalog > 0 then
             return PetEngine.liveCount
         end
         PetEngine.lastSyncAt = now
-        local rem, folder = findPetShopRemoteAndFolder()
+        local rem, folder, petsSub = findPetShopRemoteAndFolder()
         PetEngine.shopRemote = rem
         PetEngine.shopFolder = folder
+        PetEngine.petsSubFolder = petsSub
         PetEngine.liveCount = 0
 
         for _, entry in ipairs(PetEngine.catalog) do
             if entry.liveInst and not entry.liveInst.Parent then
                 entry.liveInst = nil
                 entry.isLive = false
+                entry.hasLivePrice = false
             end
         end
 
         if folder then
-            for _, child in ipairs(folder:GetChildren()) do
-                if not isExcludedShopItem(child) then
-                    local livePrice = readShopItemGemPrice(child)
-                    local key = normPetKey(child.Name)
-                    local existing = PetEngine.byNorm[key]
-                    if existing then
-                        existing.liveInst = child
-                        existing.isLive = true
-                        existing.name = child.Name
-                        if livePrice and livePrice > 0 then
-                            existing.price = livePrice
-                        end
-                        existing.searchKey = (existing.name .. " " .. existing.crystal):lower()
-                        PetEngine.liveCount += 1
-                    elseif livePrice and livePrice > 0 then
-                        -- Auto-include any extra/new gem-priced pet sitting in cPetShopFolder (e.g. Overcharge or ML copy gem pets)
-                        local cryst = readShopItemCrystal(child) or "Gem Shop"
-                        local entry = {
-                            name = child.Name,
-                            crystal = cryst,
-                            price = livePrice,
-                            liveInst = child,
-                            isLive = true,
-                            searchKey = (child.Name .. " " .. cryst):lower(),
-                        }
-                        PetEngine.catalog[#PetEngine.catalog + 1] = entry
-                        PetEngine.byNorm[key] = entry
-                        PetEngine.liveCount += 1
+            local crystalLookup = buildCrystalLookup()
+            local petInsts = collectShopPetInstances(folder, petsSub)
+            for _, child in ipairs(petInsts) do
+                local livePrice = readShopItemGemPrice(child)
+                local key = normPetKey(child.Name)
+                local existing = PetEngine.byNorm[key]
+                if existing then
+                    existing.liveInst = child
+                    existing.isLive = true
+                    existing.name = child.Name
+                    if livePrice and livePrice > 0 then
+                        existing.price = livePrice
+                        existing.hasLivePrice = true
                     end
+                    existing.searchKey = (existing.name .. " " .. existing.crystal):lower()
+                    PetEngine.liveCount += 1
+                elseif (livePrice and livePrice > 0) or (petsSub and child:IsDescendantOf(petsSub)) then
+                    -- Auto-include ANY live gem pet inside cPetShopFolder.Pets (or any gem-priced pet in cPetShopFolder)
+                    local cryst = readShopItemCrystal(child, crystalLookup) or "Gem Shop"
+                    local entry = {
+                        name = child.Name,
+                        crystal = cryst,
+                        price = livePrice or 0,
+                        hasLivePrice = (livePrice ~= nil and livePrice > 0),
+                        liveInst = child,
+                        isLive = true,
+                        searchKey = (child.Name .. " " .. cryst):lower(),
+                    }
+                    PetEngine.catalog[#PetEngine.catalog + 1] = entry
+                    PetEngine.byNorm[key] = entry
+                    PetEngine.liveCount += 1
                 end
             end
         end
@@ -10910,6 +11044,66 @@ do
         return out
     end
 
+    local function resolveLivePetInstance(entry)
+        if entry.liveInst and entry.liveInst.Parent then
+            return entry.liveInst
+        end
+        local folder = PetEngine.shopFolder
+        local petsSub = PetEngine.petsSubFolder
+        if not folder then return nil end
+
+        local wantKey = normPetKey(entry.name)
+        -- 1. Direct lookup inside `cPetShopFolder.Pets`
+        if petsSub and petsSub.Parent then
+            local direct = petsSub:FindFirstChild(entry.name)
+            if direct then entry.liveInst = direct; entry.isLive = true; return direct end
+            for _, ch in ipairs(petsSub:GetChildren()) do
+                if normPetKey(ch.Name) == wantKey then
+                    entry.liveInst = ch; entry.isLive = true; return ch
+                end
+            end
+        end
+        -- 2. Direct lookup inside `cPetShopFolder`
+        local directTop = folder:FindFirstChild(entry.name)
+        if directTop and not isExcludedShopItem(directTop, folder) then
+            entry.liveInst = directTop; entry.isLive = true; return directTop
+        end
+        -- 3. Recursive fallback inside `cPetShopFolder` (strictly skipping Auras/Trails)
+        for _, desc in ipairs(folder:GetDescendants()) do
+            if not PROP_NODE_NAMES[desc.Name:lower()] and normPetKey(desc.Name) == wantKey and not isExcludedShopItem(desc, folder) then
+                entry.liveInst = desc; entry.isLive = true; return desc
+            end
+        end
+        return nil
+    end
+
+    local function isHardServerRejection(res)
+        if type(res) ~= "string" then return false end
+        local rl = res:lower()
+        return (rl:find("not enough", 1, true) or rl:find("insufficient", 1, true)
+            or rl:find("max", 1, true) or rl:find("full", 1, true)
+            or rl:find("rebirth", 1, true) or rl:find("already", 1, true)
+            or rl:find("locked", 1, true) or rl:find("slot", 1, true)) ~= nil
+    end
+
+    local function isPositiveServerReply(ok, res)
+        if not ok or res == nil or res == false then return false end
+        if res == true then return true end
+        if type(res) == "table" then
+            if res.success == false or res.ok == false then return false end
+            return true
+        end
+        if type(res) == "string" then
+            local rl = res:lower()
+            if rl == "" or isHardServerRejection(res) or rl:find("fail", 1, true)
+                or rl:find("error", 1, true) or rl:find("invalid", 1, true) then
+                return false
+            end
+            return true
+        end
+        return false
+    end
+
     function PetEngine.buySelectedPet(isAuto)
         if PetEngine.buyInFlight then return false end
         local now = M.clock()
@@ -10925,28 +11119,15 @@ do
         end
         local rem = PetEngine.shopRemote
         if not (rem and rem.Parent) then
-            PetEngine.lastResult = "Pet Shop remote not found on this server"
+            PetEngine.lastResult = "cPetShopRemote not found on this server"
             return false
         end
 
-        local liveInst = entry.liveInst
-        if not (liveInst and liveInst.Parent) and PetEngine.shopFolder then
-            liveInst = PetEngine.shopFolder:FindFirstChild(entry.name)
-            if not liveInst then
-                local wantKey = normPetKey(entry.name)
-                for _, ch in ipairs(PetEngine.shopFolder:GetChildren()) do
-                    if normPetKey(ch.Name) == wantKey then liveInst = ch; break end
-                end
-            end
-            if liveInst then
-                entry.liveInst = liveInst
-                entry.isLive = true
-            end
-        end
-
+        local liveInst = resolveLivePetInstance(entry)
         local gems = PetEngine.getGemsBalance()
         local price = tonumber(entry.price) or 0
-        if price > 0 and gems > 0 and gems < price then
+        -- Only pre-block in Auto Buy when live server price is confirmed (never block manual Buy 1x tap!)
+        if isAuto and entry.hasLivePrice and price > 0 and gems > 0 and gems < price then
             PetEngine.lastResult = M.fmtStr("Need %s Gems for %s (You have %s)", Core.fmtCompact(price), entry.name, Core.fmtCompact(gems))
             return false
         end
@@ -10954,31 +11135,63 @@ do
         PetEngine.lastBuyAt = now
         PetEngine.buyInFlight = true
         task.spawn(function()
-            local ok, res = false, nil
-            local targetArg = (liveInst and liveInst.Parent) and liveInst or entry.name
-            if rem:IsA("RemoteFunction") then
-                ok, res = pcall(rem.InvokeServer, rem, targetArg)
-                if (not ok or res == false) and liveInst and targetArg == liveInst then
-                    local ok2, res2 = pcall(rem.InvokeServer, rem, entry.name)
-                    if ok2 and res2 ~= false and res2 ~= nil then ok, res = ok2, res2 end
+            local petsBefore = PetEngine.countOwnedPets()
+            local attempts = {}
+            if liveInst and liveInst.Parent then
+                attempts[#attempts + 1] = {id = 1, args = {liveInst}}
+                attempts[#attempts + 1] = {id = 2, args = {"buyPet", liveInst}}
+                attempts[#attempts + 1] = {id = 3, args = {"buy", liveInst}}
+            end
+            attempts[#attempts + 1] = {id = 4, args = {entry.name}}
+            attempts[#attempts + 1] = {id = 5, args = {"buyPet", entry.name}}
+
+            -- Put last confirmed working payload mode first so subsequent buys are single-call instant
+            if PetEngine.workingMode ~= nil then
+                for i = 2, #attempts do
+                    if attempts[i].id == PetEngine.workingMode then
+                        local hit = table.remove(attempts, i)
+                        table.insert(attempts, 1, hit)
+                        break
+                    end
                 end
-            else
-                ok = pcall(rem.FireServer, rem, targetArg)
-                res = ok
             end
 
-            local gemsAfter = PetEngine.getGemsBalance()
-            local spentGems = (gems > 0 and gemsAfter < gems)
-            local succeeded = spentGems or (ok and res ~= false and res ~= nil and (type(res) ~= "string" or not (res:lower():find("not enough") or res:lower():find("fail") or res:lower():find("error") or res:lower():find("rebirth") or res:lower():find("full") or res:lower():find("max"))))
+            local succeeded, lastRes, usedMode = false, nil, nil
+            for _, att in ipairs(attempts) do
+                local ok, res = false, nil
+                if rem:IsA("RemoteFunction") then
+                    ok, res = pcall(rem.InvokeServer, rem, table.unpack(att.args, 1, #att.args))
+                else
+                    ok = pcall(rem.FireServer, rem, table.unpack(att.args, 1, #att.args))
+                    task.wait(0.14)
+                end
+                lastRes = res
+
+                local gemsAfter = PetEngine.getGemsBalance()
+                local petsAfter = PetEngine.countOwnedPets()
+                local verified = (petsAfter > petsBefore) or (gems > 0 and gemsAfter < gems) or isPositiveServerReply(ok, res)
+                if verified then
+                    succeeded = true
+                    usedMode = att.id
+                    PetEngine.workingMode = att.id
+                    break
+                end
+                if isHardServerRejection(res) then
+                    break
+                end
+            end
+
             if succeeded then
                 PetEngine.boughtCount += 1
-                PetEngine.lastResult = M.fmtStr("Bought %s (%s Gems)!", entry.name, Core.fmtCompact(price))
-            elseif type(res) == "string" and res ~= "" then
-                PetEngine.lastResult = M.fmtStr("%s: %s", entry.name, res:sub(1, 56))
+                local pTag = (price > 0) and (" · " .. Core.fmtCompact(price) .. " Gems") or ""
+                PetEngine.lastResult = M.fmtStr("Bought %s%s (M%d)!", entry.name, pTag, usedMode or 1)
+            elseif type(lastRes) == "string" and lastRes ~= "" then
+                PetEngine.lastResult = M.fmtStr("%s: %s", entry.name, lastRes:sub(1, 56))
             elseif not liveInst then
-                PetEngine.lastResult = M.fmtStr("%s not in this server's cPetShopFolder", entry.name)
+                PetEngine.lastResult = M.fmtStr("%s not found in cPetShopFolder (Tap Sync Shop)", entry.name)
             else
-                PetEngine.lastResult = M.fmtStr("Rejected (%s) — check Gems, Rebirths, or Pet Slots", entry.name)
+                local pathHint = (liveInst.Parent and (liveInst.Parent.Name .. "." .. liveInst.Name)) or entry.name
+                PetEngine.lastResult = M.fmtStr("Rejected (%s) — check Gems, Rebirths, or Pet Slots", pathHint)
             end
             PetEngine.buyInFlight = false
         end)
@@ -12352,7 +12565,7 @@ do
                 UILib.corner(rowBtn, UDim.new(0, 5))
                 UILib.stroke(rowBtn, isSel and Theme.CyberCyan or Theme.Stroke, isSel and 1.2 or 1, isSel and 0.10 or 0.55)
 
-                local liveDot = entry.isLive and "● " or ""
+                local liveDot = entry.isLive and "● " or "○ "
                 UILib.new("TextLabel", {
                     Size = UDim2.new(0.58, -6, 1, 0), Position = UDim2.fromOffset(7, 0),
                     BackgroundTransparency = 1,
@@ -12374,7 +12587,7 @@ do
                 UILib.new("TextLabel", {
                     Size = UDim2.new(0.20, -6, 1, 0), Position = UDim2.new(0.80, 0, 0, 0),
                     BackgroundTransparency = 1,
-                    Text = "💎 " .. Core.fmtCompact(entry.price),
+                    Text = (entry.price and entry.price > 0) and ("💎 " .. Core.fmtCompact(entry.price)) or "💎 Live",
                     TextColor3 = isSel and Theme.Yellow or Theme.CyberCyan,
                     Font = Enum.Font.GothamBold, TextSize = 8,
                     TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6,
@@ -12393,13 +12606,19 @@ do
 
         searchBox:GetPropertyChangedSignal("Text"):Connect(function()
             local q = searchBox.Text or ""
-            rebuildPetList(q)
-            -- If user typed something and there's at least 1 match, preview/select top match automatically if exact or single
             local matches = PetEngine.filterCatalog(q)
-            if q ~= "" and #matches == 1 then
-                Config.SelectedPet = matches[1].name
-                updateSelectedSummary()
+            if q ~= "" and #matches > 0 then
+                local curLow = tostring(Config.SelectedPet or ""):lower()
+                local curStillVisible = false
+                for _, m in ipairs(matches) do
+                    if m.name:lower() == curLow then curStillVisible = true; break end
+                end
+                if not curStillVisible or #matches == 1 then
+                    Config.SelectedPet = matches[1].name
+                end
             end
+            rebuildPetList(q)
+            updateSelectedSummary()
         end)
 
         clearSearchBtn.MouseButton1Click:Connect(function()
@@ -13429,7 +13648,9 @@ local function startLoops()
                 UI.petStatusLine.TextColor3 = Config.AutoBuyPet and Theme.Green or Theme.CyberCyan
             end
             if UI.petGemsLine and sel then
-                UI.petGemsLine.Text = M.fmtStr("Gems: %s | Selected: %s | Price: %s Gems", Core.fmtCompact(gems), sel.name, Core.fmtCompact(sel.price))
+                local owned = PetEngine.countOwnedPets()
+                local pDisp = (sel.price and sel.price > 0) and (Core.fmtCompact(sel.price) .. " Gems") or "Live Shop"
+                UI.petGemsLine.Text = M.fmtStr("Gems: %s | Owned: %d | %s (%s)", Core.fmtCompact(gems), owned, sel.name, pDisp)
             end
             if UI.petResultLine then
                 UI.petResultLine.Text = "Last: " .. tostring(PetEngine.lastResult or "Ready")
@@ -13901,6 +14122,8 @@ local function resetAllFeaturesToNormal()
     PetEngine.buyInFlight = false
     PetEngine.shopRemote = nil
     PetEngine.shopFolder = nil
+    PetEngine.petsSubFolder = nil
+    PetEngine.workingMode = nil
     PetEngine.lastSyncAt = -100
 
     for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
