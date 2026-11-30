@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (EARLY ACCESS - Universal ML & All Copies Remote-Only Engine, Direct Gem-Pet Shop, Rebirth Target, Late Yellow-Ult Evade, Turbo Anti-Twist Punch, OLED Black 3D Saver & AI Scanner v5) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (EARLY ACCESS - Universal ML & All Copies Remote-Only Engine, Rebirth Target, Late Yellow-Ult Evade, Turbo Anti-Twist Punch, OLED Black 3D Saver & AI Scanner v5) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Easy mobile 2-column selector: Common, Rare, Epic, Legendary, Mythic, Rainbow/Admin & All Bosses (Auto)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
@@ -9,7 +9,6 @@
 - Zero-Lag / Zero-Freeze Engine & Upgraded Perf Stats Tab:
   * 4-Layer Strength/Durability/Agility Popup Shield, OLED Pitch-Black 3D Render Battery Saver & Chunked FPSBoost
   * Full Perf Stats live dashboard: FPS + 1% Low + Peak, Ping + Jitter, Net I/O KB/s, Total & Lua Heap Memory & Purge GC
-- Pets Tab (Direct Anywhere Gem-Pet Shop): 42+ Crystal Gem Pets + live cPetShopFolder price sync, instant type-to-search & direct buy without egg spinning
 - Neural AI Scanner v5 (Deep Parallel Risk Score + Anti-Cheat/Honeypot Audit + Creator-Friend & Staff Threat Guard)
 ]]
 
@@ -320,9 +319,6 @@ local DefaultConfig = {
 
     AutoKillBoss = false,
     SelectedBoss = "Common Boss",
-
-    AutoBuyPet = false,
-    SelectedPet = "Darkstar Hunter",
 
     AutoCollectRewards = false,
     AutoSpinReward = false,
@@ -1241,7 +1237,7 @@ do
         UI.TabBar = UILib.new("Frame", {Size = UDim2.new(1, -16, 0, 28), Position = UDim2.fromOffset(8, 39), BackgroundColor3 = Theme.TabBar, BorderSizePixel = 0, ZIndex = 2}, UI.Main)
         UILib.corner(UI.TabBar, UDim.new(0, 7)); UILib.stroke(UI.TabBar, Theme.Stroke, 1, 0.35)
 
-        local ActiveTabPill = UILib.new("Frame", {Size = UDim2.new(1 / 10, -4, 1, -4), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Theme.TabPill, BorderSizePixel = 0, ZIndex = 3}, UI.TabBar)
+        local ActiveTabPill = UILib.new("Frame", {Size = UDim2.new(1 / 9, -4, 1, -4), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Theme.TabPill, BorderSizePixel = 0, ZIndex = 3}, UI.TabBar)
         UILib.corner(ActiveTabPill, UDim.new(0, 5)); UILib.gradient(ActiveTabPill, Theme.HeaderAccent, Color3.fromRGB(168, 48, 128), 45)
 
         local TabBtnHolder = UILib.new("Frame", {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 4}, UI.TabBar)
@@ -1327,7 +1323,7 @@ do
         for _, tName in ipairs(TabNames) do
             local btn = UILib.new("TextButton", {
                 Size = UDim2.new(1 / #TabNames, 0, 1, 0), BackgroundTransparency = 1,
-                Text = tName, TextColor3 = Theme.Muted, Font = Enum.Font.GothamBold, TextSize = 7, ZIndex = 5,
+                Text = tName, TextColor3 = Theme.Muted, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
             }, TabBtnHolder)
             TabButtons[tName] = btn
             local page = UILib.new("ScrollingFrame", {
@@ -10612,594 +10608,6 @@ end
 ----------------------------------------------------------------
 
 ----------------------------------------------------------------
--- Direct Anywhere Gem-Pet Shop Engine (No Egg Spinning / Live cPetShopFolder Sync)
-----------------------------------------------------------------
-local PetEngine = {
-    catalog = {},
-    byNorm = {},
-    shopRemote = nil,
-    shopFolder = nil,
-    petsSubFolder = nil,
-    liveCount = 0,
-    boughtCount = 0,
-    workingMode = nil,
-    lastResult = "Ready — Select or type a pet name",
-    lastBuyAt = 0,
-    buyInFlight = false,
-    lastSyncAt = -100,
-    searchQuery = "",
-}
-
-do
-    -- Complete Muscle Legends Gem-Purchasable Pet Catalog (Crystal Gem Pets ONLY — No Auras, No Event Pets, No Robux)
-    local BASE_GEM_PETS = {
-        -- Blue Crystal (1,000 Gems)
-        {name = "Orange Hedgehog",             crystal = "Blue Crystal",          price = 1000,    aliases = {}},
-        {name = "Blue Birdie",                 crystal = "Blue Crystal",          price = 1000,    aliases = {}},
-        {name = "Red Kitty",                   crystal = "Blue Crystal",          price = 1000,    aliases = {}},
-        {name = "Blue Bunny",                  crystal = "Blue Crystal",          price = 1000,    aliases = {}},
-        {name = "Dark Vampy",                  crystal = "Blue Crystal",          price = 1000,    aliases = {}},
-        -- Green Crystal (3,000 Gems)
-        {name = "Silver Dog",                  crystal = "Green Crystal",         price = 3000,    aliases = {}},
-        {name = "Dark Golem",                  crystal = "Green Crystal",         price = 3000,    aliases = {}},
-        {name = "Green Butterfly",             crystal = "Green Crystal",         price = 3000,    aliases = {}},
-        {name = "Crimson Falcon",              crystal = "Green Crystal",         price = 3000,    aliases = {}},
-        -- Frost Crystal (5,000 Gems)
-        {name = "Yellow Butterfly",            crystal = "Frost Crystal",         price = 5000,    aliases = {}},
-        {name = "Purple Dragon",               crystal = "Frost Crystal",         price = 5000,    aliases = {}},
-        {name = "Orange Pegasus",              crystal = "Frost Crystal",         price = 5000,    aliases = {}},
-        {name = "Blue Pheonix",                crystal = "Frost Crystal",         price = 5000,    aliases = {"Blue Phoenix"}},
-        -- Mythical Crystal (8,000 Gems)
-        {name = "Red Dragon",                  crystal = "Mythical Crystal",      price = 8000,    aliases = {}},
-        {name = "Purple Falcon",               crystal = "Mythical Crystal",      price = 8000,    aliases = {}},
-        {name = "Blue Firecaster",             crystal = "Mythical Crystal",      price = 8000,    aliases = {}},
-        {name = "Golden Pheonix",              crystal = "Mythical Crystal",      price = 8000,    aliases = {"Golden Phoenix"}},
-        -- Inferno Crystal (15,000 Gems)
-        {name = "Red Firecaster",              crystal = "Inferno Crystal",       price = 15000,   aliases = {}},
-        {name = "White Pegasus",               crystal = "Inferno Crystal",       price = 15000,   aliases = {}},
-        {name = "Infernal Dragon",             crystal = "Inferno Crystal",       price = 15000,   aliases = {}},
-        -- Legends Crystal (30,000 Gems)
-        {name = "Green Firecaster",            crystal = "Legends Crystal",       price = 30000,   aliases = {}},
-        {name = "White Pheonix",               crystal = "Legends Crystal",       price = 30000,   aliases = {"White Phoenix"}},
-        {name = "Magic Butterfly",             crystal = "Legends Crystal",       price = 30000,   aliases = {}},
-        {name = "Ultra Birdie",                crystal = "Legends Crystal",       price = 30000,   aliases = {}},
-        -- Muscle Elite Crystal (1,000,000 Gems)
-        {name = "Frostwave Legends Penguin",   crystal = "Muscle Elite Crystal",  price = 1000000, aliases = {}},
-        {name = "Phantom Genesis Dragon",      crystal = "Muscle Elite Crystal",  price = 1000000, aliases = {}},
-        {name = "Dark Legends Manticore",      crystal = "Muscle Elite Crystal",  price = 1000000, aliases = {}},
-        {name = "Ultimate Supernova Pegasus",  crystal = "Muscle Elite Crystal",  price = 1000000, aliases = {}},
-        {name = "Aether Spirit Bunny",         crystal = "Muscle Elite Crystal",  price = 1000000, aliases = {}},
-        {name = "Cybernetic Showdown Dragon",  crystal = "Muscle Elite Crystal",  price = 1000000, aliases = {}},
-        -- Galaxy Oracle Crystal (1,500,000 Gems)
-        {name = "Eternal Strike Leviathan",    crystal = "Galaxy Oracle Crystal", price = 1500000, aliases = {}},
-        {name = "Lightning Strike Phantom",    crystal = "Galaxy Oracle Crystal", price = 1500000, aliases = {"Lighting Strike Phantom"}},
-        {name = "Darkstar Hunter",             crystal = "Galaxy Oracle Crystal", price = 1500000, aliases = {"Dark Star Hunter"}},
-        -- Jungle Crystal (3,000,000 Gems)
-        {name = "Golden Viking",               crystal = "Jungle Crystal",        price = 3000000, aliases = {}},
-        {name = "Muscle Sensei",               crystal = "Jungle Crystal",        price = 3000000, aliases = {}},
-        {name = "Neon Guardian",               crystal = "Jungle Crystal",        price = 3000000, aliases = {}},
-        -- Industrial Crystal (7,500,000 Gems)
-        {name = "Core Pup",                    crystal = "Industrial Crystal",    price = 7500000, aliases = {}},
-        {name = "Volt Talon",                  crystal = "Industrial Crystal",    price = 7500000, aliases = {}},
-        {name = "Reactor Beast",               crystal = "Industrial Crystal",    price = 7500000, aliases = {}},
-        {name = "Plasma Ravager",              crystal = "Industrial Crystal",    price = 7500000, aliases = {}},
-        {name = "Titan Reactor",               crystal = "Industrial Crystal",    price = 7500000, aliases = {}},
-        {name = "Apex Overlord",               crystal = "Industrial Crystal",    price = 7500000, aliases = {}},
-    }
-
-    local EXCLUDE_SHOP_KW = {
-        "aura", "trail", "robux", "gamepass", "pack", "bundle", "candy", "halloween",
-        "pumpkin", "spooky", "ghost", "snowflake", "winter", "christmas", "santa",
-        "alien", "ufo", "thanksgiving", "turkey", "easter", "valentine", "event",
-        "warrior", "hank", "larry", "boss golem", "golem boss", "mythic boss",
-    }
-    local SKIP_SUBFOLDERS = {
-        auras = true, aura = true, trails = true, trail = true,
-        packs = true, gamepasses = true, robux = true, events = true, event = true,
-    }
-    local PROP_NODE_NAMES = {
-        costvalue = true, cost = true, price = true, gems = true, gemcost = true,
-        gemscost = true, rarity = true, type = true, itemtype = true, category = true,
-        strength = true, durability = true, agility = true, ispet = true, isaura = true,
-        istrail = true, aura = true, rebirths = true, requiredrebirths = true,
-        chance = true, chancevalue = true, maxlevel = true, level = true, exp = true,
-        currency = true, costtype = true, pricetype = true, value = true,
-    }
-
-    local function normPetKey(str)
-        return tostring(str or ""):lower():gsub("[%s_%-'\"]+", "")
-    end
-
-    local function hasExcludedAncestor(inst, stopFolder)
-        local cur = inst and inst.Parent
-        while cur and cur ~= stopFolder and cur ~= game do
-            local cl = cur.Name:lower()
-            if SKIP_SUBFOLDERS[cl] or cl:find("aura", 1, true) or cl:find("trail", 1, true)
-                or cl:find("robux", 1, true) or cl:find("gamepass", 1, true) or cl:find("event", 1, true) then
-                return true
-            end
-            cur = cur.Parent
-        end
-        return false
-    end
-
-    local function isExcludedShopItem(inst, stopFolder)
-        if not inst then return true end
-        local nl = inst.Name:lower()
-        if PROP_NODE_NAMES[nl] or SKIP_SUBFOLDERS[nl] then return true end
-        if hasExcludedAncestor(inst, stopFolder) then return true end
-        for _, bad in ipairs(EXCLUDE_SHOP_KW) do
-            if nl:find(bad, 1, true) then return true end
-        end
-        for _, ch in ipairs(inst:GetChildren()) do
-            if ch:IsA("StringValue") then
-                local cn = ch.Name:lower()
-                local cv = tostring(ch.Value or ""):lower()
-                if (cn:find("currency") or cn:find("costtype") or cn:find("pricetype")) and cv ~= "" and not cv:find("gem", 1, true) then
-                    return true
-                end
-                if (cn == "type" or cn == "itemtype" or cn == "category") and (cv:find("aura", 1, true) or cv:find("trail", 1, true) or cv:find("event", 1, true)) then
-                    return true
-                end
-            elseif ch:IsA("BoolValue") then
-                local cn = ch.Name:lower()
-                if ch.Value == true and (cn:find("aura") or cn:find("trail") or cn:find("robux") or cn:find("gamepass") or cn:find("event") or cn:find("exclusive") or cn:find("limited")) then
-                    return true
-                end
-            end
-        end
-        for ak, av in pairs(inst:GetAttributes()) do
-            local al = tostring(ak):lower()
-            if type(av) == "string" and (al:find("currency") or al:find("costtype")) and av ~= "" and not av:lower():find("gem", 1, true) then
-                return true
-            elseif av == true and (al:find("aura") or al:find("trail") or al:find("robux") or al:find("gamepass") or al:find("event") or al:find("exclusive")) then
-                return true
-            end
-        end
-        return false
-    end
-
-    local function readShopItemGemPrice(inst)
-        if not inst then return nil end
-        if inst:IsA("NumberValue") or inst:IsA("IntValue") then
-            local n = tonumber(inst.Value)
-            if n and n > 0 then return M.floor(n) end
-        end
-        local priceKeys = {"costValue", "CostValue", "cost", "Cost", "price", "Price", "gems", "Gems", "gemCost", "GemCost", "gemsCost", "GemsCost"}
-        for _, pk in ipairs(priceKeys) do
-            local child = inst:FindFirstChild(pk)
-            if child and child:IsA("ValueBase") then
-                local n = tonumber(child.Value)
-                if n and n > 0 then return M.floor(n) end
-            end
-            local attr = inst:GetAttribute(pk)
-            if tonumber(attr) and tonumber(attr) > 0 then return M.floor(tonumber(attr)) end
-        end
-        for _, ch in ipairs(inst:GetChildren()) do
-            if ch:IsA("ValueBase") and tonumber(ch.Value) and tonumber(ch.Value) > 0 then
-                local cl = ch.Name:lower()
-                if cl:find("cost", 1, true) or cl:find("price", 1, true) or cl:find("gem", 1, true) then
-                    return M.floor(tonumber(ch.Value))
-                end
-            end
-        end
-        return nil
-    end
-
-    local function readShopItemCrystal(inst, crystalLookup)
-        if crystalLookup then
-            local mapped = crystalLookup[normPetKey(inst.Name)]
-            if mapped then return mapped end
-        end
-        if inst then
-            for _, ch in ipairs(inst:GetChildren()) do
-                if ch:IsA("StringValue") and ch.Value ~= "" then
-                    local cl = ch.Name:lower()
-                    if cl:find("crystal", 1, true) or cl:find("egg", 1, true) or cl:find("gym", 1, true) then
-                        return ch.Value
-                    end
-                end
-            end
-        end
-        return nil
-    end
-
-    local function buildCrystalLookup()
-        local lookup = {}
-        local cc = ReplicatedStorage:FindFirstChild("crystalChances") or ReplicatedStorage:FindFirstChild("crystalChances", true)
-        if not cc then return lookup end
-        for _, crystalFolder in ipairs(cc:GetChildren()) do
-            local cName = crystalFolder.Name
-            local cLow = cName:lower()
-            if not (cLow:find("robux") or cLow:find("halloween") or cLow:find("winter") or cLow:find("alien") or cLow:find("event") or cLow:find("boss")) then
-                for _, item in ipairs(crystalFolder:GetChildren()) do
-                    lookup[normPetKey(item.Name)] = cName
-                end
-            end
-        end
-        return lookup
-    end
-
-    local function findPetShopRemoteAndFolder()
-        local rem = ReplicatedStorage:FindFirstChild("cPetShopRemote")
-        if not (rem and (rem:IsA("RemoteFunction") or rem:IsA("RemoteEvent"))) then
-            local rEv = ReplicatedStorage:FindFirstChild("rEvents")
-            if rEv then
-                local cand = rEv:FindFirstChild("cPetShopRemote") or rEv:FindFirstChild("petShopRemote") or rEv:FindFirstChild("buyPetRemote")
-                if cand and (cand:IsA("RemoteFunction") or cand:IsA("RemoteEvent")) then rem = cand end
-            end
-        end
-        if not (rem and (rem:IsA("RemoteFunction") or rem:IsA("RemoteEvent"))) then
-            rem = ReplicatedStorage:FindFirstChild("cPetShopRemote", true)
-        end
-        if not (rem and (rem:IsA("RemoteFunction") or rem:IsA("RemoteEvent"))) then
-            for _, rName in ipairs({"buyPetRemote", "petShopRemote", "purchasePetRemote", "buyPetEvent", "petShopEvent", "cPetShopEvent"}) do
-                local cand = ReplicatedStorage:FindFirstChild(rName, true)
-                if cand and (cand:IsA("RemoteFunction") or cand:IsA("RemoteEvent")) then
-                    rem = cand; break
-                end
-            end
-        end
-
-        local folder = ReplicatedStorage:FindFirstChild("cPetShopFolder")
-            or ReplicatedStorage:FindFirstChild("cPetShopFolder", true)
-        if not folder then
-            for _, fName in ipairs({"petShopFolder", "PetShopFolder", "PetsShop", "ShopPets"}) do
-                local cand = ReplicatedStorage:FindFirstChild(fName, true)
-                if cand then folder = cand; break end
-            end
-        end
-        local petsSub = folder and (folder:FindFirstChild("Pets") or folder:FindFirstChild("pets")) or nil
-        return rem and cloneref(rem) or nil, folder, petsSub
-    end
-
-    local function isContainerSubfolder(inst)
-        if not (inst and (inst:IsA("Folder") or inst:IsA("Configuration"))) then return false end
-        local nl = inst.Name:lower()
-        if nl == "pets" or nl == "pet" or nl:find("crystal", 1, true) then return true end
-        -- If this folder has NO price/stat ValueBase children, but HAS multiple Folder/Model/StringValue children, it's a container
-        if readShopItemGemPrice(inst) ~= nil then return false end
-        local subItems = 0
-        for _, ch in ipairs(inst:GetChildren()) do
-            if not PROP_NODE_NAMES[ch.Name:lower()] and (ch:IsA("Folder") or ch:IsA("Configuration") or ch:IsA("Model") or ch:IsA("StringValue")) then
-                subItems += 1
-                if subItems >= 2 then return true end
-            end
-        end
-        return false
-    end
-
-    local function collectShopPetInstances(folder, petsSub)
-        local out, seen = {}, {}
-        local function addCandidate(inst)
-            if not (inst and inst.Parent) or seen[inst] then return end
-            if isExcludedShopItem(inst, folder) then return end
-            seen[inst] = true
-            out[#out + 1] = inst
-        end
-        -- Pass 1: Official Muscle Legends `cPetShopFolder.Pets` subfolder first!
-        if petsSub then
-            for _, ch in ipairs(petsSub:GetChildren()) do
-                if isContainerSubfolder(ch) then
-                    for _, sub in ipairs(ch:GetChildren()) do addCandidate(sub) end
-                else
-                    addCandidate(ch)
-                end
-            end
-        end
-        -- Pass 2: Direct children & nested non-aura subfolders inside `cPetShopFolder`
-        if folder then
-            for _, ch in ipairs(folder:GetChildren()) do
-                if ch ~= petsSub and not SKIP_SUBFOLDERS[ch.Name:lower()] then
-                    if isContainerSubfolder(ch) then
-                        for _, sub in ipairs(ch:GetChildren()) do
-                            if not isContainerSubfolder(sub) then addCandidate(sub) end
-                        end
-                    else
-                        addCandidate(ch)
-                    end
-                end
-            end
-        end
-        return out
-    end
-
-    local function seedBaseCatalog()
-        PetEngine.catalog = {}
-        PetEngine.byNorm = {}
-        for _, base in ipairs(BASE_GEM_PETS) do
-            local entry = {
-                name = base.name,
-                crystal = base.crystal,
-                price = base.price,
-                hasLivePrice = false,
-                liveInst = nil,
-                isLive = false,
-                searchKey = (base.name .. " " .. base.crystal .. " " .. table.concat(base.aliases or {}, " ")):lower(),
-            }
-            PetEngine.catalog[#PetEngine.catalog + 1] = entry
-            PetEngine.byNorm[normPetKey(base.name)] = entry
-            for _, al in ipairs(base.aliases or {}) do
-                PetEngine.byNorm[normPetKey(al)] = entry
-            end
-        end
-    end
-    seedBaseCatalog()
-
-    function PetEngine.getGemsBalance()
-        local g = Telemetry.getStatNum("Gems")
-        if g > 0 then return g end
-        for _, root in ipairs({Player, Player:FindFirstChild("leaderstats"), Player:FindFirstChild("Data"), Player:FindFirstChild("Stats")}) do
-            if root then
-                for _, gName in ipairs({"Gems", "gems", "Gem", "Diamonds"}) do
-                    local v = root:FindFirstChild(gName)
-                    if v and v:IsA("ValueBase") and tonumber(v.Value) then
-                        return tonumber(v.Value)
-                    end
-                end
-            end
-        end
-        return 0
-    end
-
-    function PetEngine.countOwnedPets()
-        local pf = Player:FindFirstChild("petsFolder") or Player:FindFirstChild("PetsFolder") or Player:FindFirstChild("Pets")
-        if not pf then return 0 end
-        local total = 0
-        for _, rarityDir in ipairs(pf:GetChildren()) do
-            if rarityDir:IsA("Folder") or rarityDir:IsA("Configuration") then
-                total += #rarityDir:GetChildren()
-            else
-                total += 1
-            end
-        end
-        return total
-    end
-
-    function PetEngine.syncLiveCatalog(force)
-        local now = M.clock()
-        if not force and (now - PetEngine.lastSyncAt < 6.0) and #PetEngine.catalog > 0 then
-            return PetEngine.liveCount
-        end
-        PetEngine.lastSyncAt = now
-        local rem, folder, petsSub = findPetShopRemoteAndFolder()
-        PetEngine.shopRemote = rem
-        PetEngine.shopFolder = folder
-        PetEngine.petsSubFolder = petsSub
-        PetEngine.liveCount = 0
-
-        for _, entry in ipairs(PetEngine.catalog) do
-            if entry.liveInst and not entry.liveInst.Parent then
-                entry.liveInst = nil
-                entry.isLive = false
-                entry.hasLivePrice = false
-            end
-        end
-
-        if folder then
-            local crystalLookup = buildCrystalLookup()
-            local petInsts = collectShopPetInstances(folder, petsSub)
-            for _, child in ipairs(petInsts) do
-                local livePrice = readShopItemGemPrice(child)
-                local key = normPetKey(child.Name)
-                local existing = PetEngine.byNorm[key]
-                if existing then
-                    existing.liveInst = child
-                    existing.isLive = true
-                    existing.name = child.Name
-                    if livePrice and livePrice > 0 then
-                        existing.price = livePrice
-                        existing.hasLivePrice = true
-                    end
-                    existing.searchKey = (existing.name .. " " .. existing.crystal):lower()
-                    PetEngine.liveCount += 1
-                elseif (livePrice and livePrice > 0) or (petsSub and child:IsDescendantOf(petsSub)) then
-                    -- Auto-include ANY live gem pet inside cPetShopFolder.Pets (or any gem-priced pet in cPetShopFolder)
-                    local cryst = readShopItemCrystal(child, crystalLookup) or "Gem Shop"
-                    local entry = {
-                        name = child.Name,
-                        crystal = cryst,
-                        price = livePrice or 0,
-                        hasLivePrice = (livePrice ~= nil and livePrice > 0),
-                        liveInst = child,
-                        isLive = true,
-                        searchKey = (child.Name .. " " .. cryst):lower(),
-                    }
-                    PetEngine.catalog[#PetEngine.catalog + 1] = entry
-                    PetEngine.byNorm[key] = entry
-                    PetEngine.liveCount += 1
-                end
-            end
-        end
-
-        table.sort(PetEngine.catalog, function(a, b)
-            if (a.price or 0) ~= (b.price or 0) then return (a.price or 0) < (b.price or 0) end
-            return a.name < b.name
-        end)
-        return PetEngine.liveCount
-    end
-
-    function PetEngine.getSelectedEntry()
-        local targetName = tostring(Config.SelectedPet or "Darkstar Hunter")
-        local entry = PetEngine.byNorm[normPetKey(targetName)]
-        if entry then return entry end
-        return PetEngine.catalog[1]
-    end
-
-    function PetEngine.filterCatalog(query)
-        local q = tostring(query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-        if q == "" then return PetEngine.catalog end
-        local tokens = {}
-        for tok in q:gmatch("%S+") do tokens[#tokens + 1] = tok end
-        local out = {}
-        for _, entry in ipairs(PetEngine.catalog) do
-            local okAll = true
-            for _, tok in ipairs(tokens) do
-                if not entry.searchKey:find(tok, 1, true) then
-                    okAll = false; break
-                end
-            end
-            if okAll then out[#out + 1] = entry end
-        end
-        return out
-    end
-
-    local function resolveLivePetInstance(entry)
-        if entry.liveInst and entry.liveInst.Parent then
-            return entry.liveInst
-        end
-        local folder = PetEngine.shopFolder
-        local petsSub = PetEngine.petsSubFolder
-        if not folder then return nil end
-
-        local wantKey = normPetKey(entry.name)
-        -- 1. Direct lookup inside `cPetShopFolder.Pets`
-        if petsSub and petsSub.Parent then
-            local direct = petsSub:FindFirstChild(entry.name)
-            if direct then entry.liveInst = direct; entry.isLive = true; return direct end
-            for _, ch in ipairs(petsSub:GetChildren()) do
-                if normPetKey(ch.Name) == wantKey then
-                    entry.liveInst = ch; entry.isLive = true; return ch
-                end
-            end
-        end
-        -- 2. Direct lookup inside `cPetShopFolder`
-        local directTop = folder:FindFirstChild(entry.name)
-        if directTop and not isExcludedShopItem(directTop, folder) then
-            entry.liveInst = directTop; entry.isLive = true; return directTop
-        end
-        -- 3. Recursive fallback inside `cPetShopFolder` (strictly skipping Auras/Trails)
-        for _, desc in ipairs(folder:GetDescendants()) do
-            if not PROP_NODE_NAMES[desc.Name:lower()] and normPetKey(desc.Name) == wantKey and not isExcludedShopItem(desc, folder) then
-                entry.liveInst = desc; entry.isLive = true; return desc
-            end
-        end
-        return nil
-    end
-
-    local function isHardServerRejection(res)
-        if type(res) ~= "string" then return false end
-        local rl = res:lower()
-        return (rl:find("not enough", 1, true) or rl:find("insufficient", 1, true)
-            or rl:find("max", 1, true) or rl:find("full", 1, true)
-            or rl:find("rebirth", 1, true) or rl:find("already", 1, true)
-            or rl:find("locked", 1, true) or rl:find("slot", 1, true)) ~= nil
-    end
-
-    local function isPositiveServerReply(ok, res)
-        if not ok or res == nil or res == false then return false end
-        if res == true then return true end
-        if type(res) == "table" then
-            if res.success == false or res.ok == false then return false end
-            return true
-        end
-        if type(res) == "string" then
-            local rl = res:lower()
-            if rl == "" or isHardServerRejection(res) or rl:find("fail", 1, true)
-                or rl:find("error", 1, true) or rl:find("invalid", 1, true) then
-                return false
-            end
-            return true
-        end
-        return false
-    end
-
-    function PetEngine.buySelectedPet(isAuto)
-        if PetEngine.buyInFlight then return false end
-        local now = M.clock()
-        if isAuto and (now - PetEngine.lastBuyAt < 0.35) then return false end
-
-        if not (PetEngine.shopRemote and PetEngine.shopRemote.Parent) or not (PetEngine.shopFolder and PetEngine.shopFolder.Parent) then
-            PetEngine.syncLiveCatalog(true)
-        end
-        local entry = PetEngine.getSelectedEntry()
-        if not entry then
-            PetEngine.lastResult = "No pet selected"
-            return false
-        end
-        local rem = PetEngine.shopRemote
-        if not (rem and rem.Parent) then
-            PetEngine.lastResult = "cPetShopRemote not found on this server"
-            return false
-        end
-
-        local liveInst = resolveLivePetInstance(entry)
-        local gems = PetEngine.getGemsBalance()
-        local price = tonumber(entry.price) or 0
-        -- Only pre-block in Auto Buy when live server price is confirmed (never block manual Buy 1x tap!)
-        if isAuto and entry.hasLivePrice and price > 0 and gems > 0 and gems < price then
-            PetEngine.lastResult = M.fmtStr("Need %s Gems for %s (You have %s)", Core.fmtCompact(price), entry.name, Core.fmtCompact(gems))
-            return false
-        end
-
-        PetEngine.lastBuyAt = now
-        PetEngine.buyInFlight = true
-        task.spawn(function()
-            local petsBefore = PetEngine.countOwnedPets()
-            local attempts = {}
-            if liveInst and liveInst.Parent then
-                attempts[#attempts + 1] = {id = 1, args = {liveInst}}
-                attempts[#attempts + 1] = {id = 2, args = {"buyPet", liveInst}}
-                attempts[#attempts + 1] = {id = 3, args = {"buy", liveInst}}
-            end
-            attempts[#attempts + 1] = {id = 4, args = {entry.name}}
-            attempts[#attempts + 1] = {id = 5, args = {"buyPet", entry.name}}
-
-            -- Put last confirmed working payload mode first so subsequent buys are single-call instant
-            if PetEngine.workingMode ~= nil then
-                for i = 2, #attempts do
-                    if attempts[i].id == PetEngine.workingMode then
-                        local hit = table.remove(attempts, i)
-                        table.insert(attempts, 1, hit)
-                        break
-                    end
-                end
-            end
-
-            local succeeded, lastRes, usedMode = false, nil, nil
-            for _, att in ipairs(attempts) do
-                local ok, res = false, nil
-                if rem:IsA("RemoteFunction") then
-                    ok, res = pcall(rem.InvokeServer, rem, table.unpack(att.args, 1, #att.args))
-                else
-                    ok = pcall(rem.FireServer, rem, table.unpack(att.args, 1, #att.args))
-                    task.wait(0.14)
-                end
-                lastRes = res
-
-                local gemsAfter = PetEngine.getGemsBalance()
-                local petsAfter = PetEngine.countOwnedPets()
-                local verified = (petsAfter > petsBefore) or (gems > 0 and gemsAfter < gems) or isPositiveServerReply(ok, res)
-                if verified then
-                    succeeded = true
-                    usedMode = att.id
-                    PetEngine.workingMode = att.id
-                    break
-                end
-                if isHardServerRejection(res) then
-                    break
-                end
-            end
-
-            if succeeded then
-                PetEngine.boughtCount += 1
-                local pTag = (price > 0) and (" · " .. Core.fmtCompact(price) .. " Gems") or ""
-                PetEngine.lastResult = M.fmtStr("Bought %s%s (M%d)!", entry.name, pTag, usedMode or 1)
-            elseif type(lastRes) == "string" and lastRes ~= "" then
-                PetEngine.lastResult = M.fmtStr("%s: %s", entry.name, lastRes:sub(1, 56))
-            elseif not liveInst then
-                PetEngine.lastResult = M.fmtStr("%s not found in cPetShopFolder (Tap Sync Shop)", entry.name)
-            else
-                local pathHint = (liveInst.Parent and (liveInst.Parent.Name .. "." .. liveInst.Name)) or entry.name
-                PetEngine.lastResult = M.fmtStr("Rejected (%s) — check Gems, Rebirths, or Pet Slots", pathHint)
-            end
-            PetEngine.buyInFlight = false
-        end)
-        return true
-    end
-end
-
-----------------------------------------------------------------
 -- Centered, Moveable NEURAL AI SCANNER v5 (Deep Parallel Risk Score + Anti-Cheat/Honeypot & Staff Audit)
 ----------------------------------------------------------------
 local ThreatScanner = {
@@ -11500,7 +10908,7 @@ do
 
         local StatusText = UILib.new("TextLabel", {
             Size = UDim2.new(1, -20, 0, 15), Position = UDim2.fromOffset(10, 65), BackgroundTransparency = 1,
-            Text = "[AI-v5] Running deep parallel VM, anti-cheat trap, pet-shop, boss & staff risk audit...",
+            Text = "[AI-v5] Running deep parallel VM, anti-cheat trap, boss & staff risk audit...",
             TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamMedium, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
         }, Card)
 
@@ -11785,7 +11193,7 @@ do
             -- Phase A: Run ALL diagnostics in parallel so nothing blocks the UI!
             local benchUs = 0
             local ping, memMb = 70, 0
-            local threatDone, remoteDone, bossDone, secDone, petDone = false, false, false, false, false
+            local threatDone, remoteDone, bossDone, secDone = false, false, false, false
             local playerCount = #Players:GetPlayers()
 
             task.spawn(function()
@@ -11809,10 +11217,6 @@ do
                 secDone = true
             end)
             task.spawn(function()
-                pcall(PetEngine.syncLiveCatalog, true)
-                petDone = true
-            end)
-            task.spawn(function()
                 local rootPos = (Player.Character and Player.Character:FindFirstChild("HumanoidRootPart") and Player.Character.HumanoidRootPart.Position) or Vector3.new()
                 pcall(Combat.refreshTargets, rootPos, true)
                 bossDone = true
@@ -11824,7 +11228,7 @@ do
 
             -- Wait briefly (max 1.55s) for all parallel workers to finish
             local syncT0 = M.clock()
-            while not (remoteDone and bossDone and threatDone and secDone and petDone) and (M.clock() - syncT0) < 1.55 do
+            while not (remoteDone and bossDone and threatDone and secDone) and (M.clock() - syncT0) < 1.55 do
                 task.wait(0.04)
             end
             updateRiskPill()
@@ -11863,26 +11267,24 @@ do
 
             local sec = ThreatScanner.securityAudit or {trapRemotes = 0, acScripts = 0, trapNames = {}}
             local riskScore, riskTier = ThreatScanner.computeRiskScore(detectedThreats, sec)
-            local hasPetShop = (PetEngine.shopRemote ~= nil)
             local trapSummary = (sec.trapRemotes > 0 or sec.acScripts > 0)
                 and M.fmtStr("Isolated %d trap remote(s) & %d AC script(s) [%s]", sec.trapRemotes, sec.acScripts, table.concat(sec.trapNames, ", "))
                 or "0 honeypot/trap remotes & 0 client AC scripts detected"
 
             local steps = {
-                {"[1/14] Benchmarking VM & Memory Footprint...", "PERFECT", "Executor VM & Memory Profiler", M.fmtStr("%s | %d µs | Audit: %dms | Mem: %dMB", Core.ExecutorName, benchUs, scanMs, memMb)},
-                {"[2/14] Auditing Native Executor Bridge...", (hasTouch and hasFps) and "PERFECT" or "PARTIAL", "Native Bridge API Matrix", M.fmtStr("touch=%s | fps=%s | conn=%s | 3d=%s | fs=%s", tostring(hasTouch), tostring(hasFps), tostring(hasConn), tostring(has3dToggle), tostring(hasFiles))},
-                {"[3/14] Fingerprinting Universal ML & Copy...", "PERFECT", "Universal ML Copy Engine", M.fmtStr("PlaceId: %d | %s | Profile: %s", game.PlaceId, MuscleScope.label, Remotes.copyProfile)},
-                {"[4/14] Scanning Anti-Cheat & Honeypot Traps...", (sec.trapRemotes == 0 and sec.acScripts == 0) and "PERFECT" or "PARTIAL", "Anti-Cheat & Honeypot Surface Audit", trapSummary},
-                {"[5/14] Indexing Remote Surface & Guardrails...", mRem and "PERFECT" or "PARTIAL", "Universal Remote Registry (Remote-Only)", M.fmtStr("Audited %d remotes | Muscle=%s | Rebirth=%s | Punch=%d", Remotes.totalRemotesAudited, mRem and mRem.Name or "Dynamic", rRem and rRem.Name or "Dynamic", #Remotes.punchRemotes)},
-                {"[6/14] Arming Closed-Loop AI Reps + Popup Shield...", hasConn and "PERFECT" or "PARTIAL", "AI Reps + Overlord + 4-Layer Popup Shield", "0.35s closed-loop ping/FPS optimizer + native popup mute + ring queue"},
-                {"[7/14] Verifying Auto Rebirth + Target Guard...", rRem and "PERFECT" or "PARTIAL", "6.00s Auto Rebirth + Target (0 - Googol/Inf)", "Instant stop on target + automatic in-game gamepass Auto Rebirth shutoff"},
-                {"[8/14] Indexing Direct Anywhere Gem-Pet Shop...", hasPetShop and "PERFECT" or "PARTIAL", "Direct Gem-Pet Shop (No Egg Spinning)", M.fmtStr("Remote=%s | %d catalog (%d live synced) | Gems-only filter", PetEngine.shopRemote and PetEngine.shopRemote.Name or "Fallback", #PetEngine.catalog, PetEngine.liveCount)},
-                {"[9/14] Auditing Quest, Playtime, Daily & Wheel...", (rewTotal > 0 or #Remotes.wheelRemotes > 0) and "PERFECT" or "PARTIAL", "Auto Collect & Wheel Engine", M.fmtStr("Quest=%d | Gift=%d | Daily=%d | Wheel=%d (Staggered Zero-Lag)", #Remotes.questRemotes, #Remotes.timeRewardRemotes, #Remotes.dailyRemotes, #Remotes.wheelRemotes)},
-                {"[10/14] Calibrating Turbo Auto Punch + Anti-Twist...", (hasTouch and hasPunchTool) and "PERFECT" or "PARTIAL", "Turbo Auto Punch + Anti-Twist Rig", M.fmtStr("PunchTool=%s | 22-24/s cadence | Zero-twist C0/Animator guard", tostring(hasPunchTool))},
-                {"[11/14] Mapping Boss Arena & Mythic Safe Height...", "PERFECT", "Boss Auto-Kill + Late Yellow-Ult Evade", M.fmtStr("%d active boss(es) | Mythic high-back · Yellow Ult <1s dodge · Hop skip", #Combat.bossTargets)},
-                {"[12/14] Initializing OLED Black 3D Saver & Perf...", (hasFps and has3dToggle) and "PERFECT" or "PARTIAL", "Perf Stats + OLED Black 3D Saver", "Pitch-black #000000 battery saver + 1% Low FPS, Jitter, Net I/O & GC Purge"},
-                {"[13/14] Arming Anti-AFK & Stealth Settings...", "PERFECT", "Settings Anti-AFK + Avatar Visuals", M.fmtStr("Rig=%s | VirtualUser + Keepalive Anti-AFK (ON by default)", charRig)},
-                {"[14/14] Computing Final Server Risk Score...", (#detectedThreats > 0 or riskScore >= 50) and "RESTRICTED" or "PERFECT", M.fmtStr("Server Risk Engine (%d/100 · %s)", riskScore, riskTier), (#detectedThreats > 0) and M.fmtStr("ALERT: %d Threat(s) in server! Inspect Threats tab", #detectedThreats) or M.fmtStr("Clean Server: 0 Threats across %d player(s) (Group+Friend+Tool+Attr)", playerCount)},
+                {"[1/13] Benchmarking VM & Memory Footprint...", "PERFECT", "Executor VM & Memory Profiler", M.fmtStr("%s | %d µs | Audit: %dms | Mem: %dMB", Core.ExecutorName, benchUs, scanMs, memMb)},
+                {"[2/13] Auditing Native Executor Bridge...", (hasTouch and hasFps) and "PERFECT" or "PARTIAL", "Native Bridge API Matrix", M.fmtStr("touch=%s | fps=%s | conn=%s | 3d=%s | fs=%s", tostring(hasTouch), tostring(hasFps), tostring(hasConn), tostring(has3dToggle), tostring(hasFiles))},
+                {"[3/13] Fingerprinting Universal ML & Copy...", "PERFECT", "Universal ML Copy Engine", M.fmtStr("PlaceId: %d | %s | Profile: %s", game.PlaceId, MuscleScope.label, Remotes.copyProfile)},
+                {"[4/13] Scanning Anti-Cheat & Honeypot Traps...", (sec.trapRemotes == 0 and sec.acScripts == 0) and "PERFECT" or "PARTIAL", "Anti-Cheat & Honeypot Surface Audit", trapSummary},
+                {"[5/13] Indexing Remote Surface & Guardrails...", mRem and "PERFECT" or "PARTIAL", "Universal Remote Registry (Remote-Only)", M.fmtStr("Audited %d remotes | Muscle=%s | Rebirth=%s | Punch=%d", Remotes.totalRemotesAudited, mRem and mRem.Name or "Dynamic", rRem and rRem.Name or "Dynamic", #Remotes.punchRemotes)},
+                {"[6/13] Arming Closed-Loop AI Reps + Popup Shield...", hasConn and "PERFECT" or "PARTIAL", "AI Reps + Overlord + 4-Layer Popup Shield", "0.35s closed-loop ping/FPS optimizer + native popup mute + ring queue"},
+                {"[7/13] Verifying Auto Rebirth + Target Guard...", rRem and "PERFECT" or "PARTIAL", "6.00s Auto Rebirth + Target (0 - Googol/Inf)", "Instant stop on target + automatic in-game gamepass Auto Rebirth shutoff"},
+                {"[8/13] Auditing Quest, Playtime, Daily & Wheel...", (rewTotal > 0 or #Remotes.wheelRemotes > 0) and "PERFECT" or "PARTIAL", "Auto Collect & Wheel Engine", M.fmtStr("Quest=%d | Gift=%d | Daily=%d | Wheel=%d (Staggered Zero-Lag)", #Remotes.questRemotes, #Remotes.timeRewardRemotes, #Remotes.dailyRemotes, #Remotes.wheelRemotes)},
+                {"[9/13] Calibrating Turbo Auto Punch + Anti-Twist...", (hasTouch and hasPunchTool) and "PERFECT" or "PARTIAL", "Turbo Auto Punch + Anti-Twist Rig", M.fmtStr("PunchTool=%s | 22-24/s cadence | Zero-twist C0/Animator guard", tostring(hasPunchTool))},
+                {"[10/13] Mapping Boss Arena & Mythic Safe Height...", "PERFECT", "Boss Auto-Kill + Late Yellow-Ult Evade", M.fmtStr("%d active boss(es) | Mythic high-back · Yellow Ult <1s dodge · Hop skip", #Combat.bossTargets)},
+                {"[11/13] Initializing OLED Black 3D Saver & Perf...", (hasFps and has3dToggle) and "PERFECT" or "PARTIAL", "Perf Stats + OLED Black 3D Saver", "Pitch-black #000000 battery saver + 1% Low FPS, Jitter, Net I/O & GC Purge"},
+                {"[12/13] Arming Anti-AFK & Stealth Settings...", "PERFECT", "Settings Anti-AFK + Avatar Visuals", M.fmtStr("Rig=%s | VirtualUser + Keepalive Anti-AFK (ON by default)", charRig)},
+                {"[13/13] Computing Final Server Risk Score...", (#detectedThreats > 0 or riskScore >= 50) and "RESTRICTED" or "PERFECT", M.fmtStr("Server Risk Engine (%d/100 · %s)", riskScore, riskTier), (#detectedThreats > 0) and M.fmtStr("ALERT: %d Threat(s) in server! Inspect Threats tab", #detectedThreats) or M.fmtStr("Clean Server: 0 Threats across %d player(s) (Group+Friend+Tool+Attr)", playerCount)},
             }
 
             local stepWait = 0.072
@@ -11912,7 +11314,7 @@ do
             else
                 StatusText.Text = M.fmtStr("[AI-v5 READY] ✅ %d Optimal | ⚡ %d Partial | Risk %d%% | Score %d%%", counts.PERFECT, counts.PARTIAL, riskScore, finalScore)
                 StatusText.TextColor3 = Theme.Green
-                SummaryLabel.Text = M.fmtStr("14/14 Deep AI checks passed (Risk %d/100 %s). Tap LAUNCH HUB.", riskScore, riskTier)
+                SummaryLabel.Text = M.fmtStr("13/13 Deep AI checks passed (Risk %d/100 %s). Tap LAUNCH HUB.", riskScore, riskTier)
                 SummaryLabel.TextColor3 = Theme.CyberCyan
                 ProceedBtn.Text = "🌸 LAUNCH HUB"
                 ProceedBtn.BackgroundColor3 = Theme.TabPill
@@ -11928,12 +11330,11 @@ do
                 rescanning = true
                 Core.playMeowSFX()
                 RescanBtn.Text = "⏳ ..."
-                StatusText.Text = "[AI-v5] Deep re-scanning players, anti-cheat traps & pet shop..."
+                StatusText.Text = "[AI-v5] Deep re-scanning players & anti-cheat traps..."
                 StatusText.TextColor3 = Theme.CyberCyan
                 task.spawn(function()
                     pcall(Remotes.refresh, true)
                     pcall(ThreatScanner.auditSecuritySurface)
-                    pcall(PetEngine.syncLiveCatalog, true)
                     local nPlr = refreshThreatRows(true)
                     if LoadGui.Parent then
                         if #detectedThreats > 0 then
@@ -12444,208 +11845,6 @@ do
         end, "targets live bosses, evades detected attacks at floor level, then resumes punching")
     end
 
-    function UIBuilders.Pets(P, ctx)
-        local UI = ctx.UI
-        local createStatusLabel, createSmallBtn, createToggle, nextOrder =
-            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.nextOrder
-
-        PetEngine.syncLiveCatalog(true)
-
-        UI.petStatusLine = createStatusLabel(P, "Shop: Ready | Bought: 0 | Direct Anywhere Buy", Theme.CyberCyan, true, 10)
-        UI.petGemsLine   = createStatusLabel(P, "Gems: 0 | Selected: Darkstar Hunter | Price: 1.5M Gems", Theme.SakuraSoft, false, 9)
-        UI.petResultLine = createStatusLabel(P, "Last: " .. tostring(PetEngine.lastResult), Theme.Muted, false, 8)
-
-        -- Type-to-Search Pet Bar (e.g. typing "dark" instantly lists Dark Vampy, Dark Golem, Dark Legends Manticore, Darkstar Hunter)
-        local searchRow = UILib.new("Frame", {
-            Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
-            BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0,
-            BorderSizePixel = 0, LayoutOrder = nextOrder(), ZIndex = 4,
-        }, P)
-        UILib.corner(searchRow, UDim.new(0, 6))
-        local searchStroke = UILib.stroke(searchRow, Theme.CyberCyan, 1.1, 0.35)
-
-        local searchBox = UILib.new("TextBox", {
-            Size = UDim2.new(1, -56, 1, -4), Position = UDim2.fromOffset(8, 2),
-            BackgroundTransparency = 1, Text = PetEngine.searchQuery or "",
-            PlaceholderText = "🔍 Type pet name (e.g. dark, dragon, overlord)...",
-            PlaceholderColor3 = Theme.Muted, TextColor3 = Theme.Text,
-            Font = Enum.Font.GothamSemibold, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
-            ClearTextOnFocus = false, ZIndex = 5,
-        }, searchRow)
-        searchBox.Focused:Connect(function() TweenService:Create(searchStroke, TweenInfo.new(0.15), {Color = Theme.SakuraPink, Transparency = 0.05}):Play() end)
-        searchBox.FocusLost:Connect(function() TweenService:Create(searchStroke, TweenInfo.new(0.15), {Color = Theme.CyberCyan, Transparency = 0.35}):Play() end)
-
-        local clearSearchBtn = UILib.new("TextButton", {
-            Size = UDim2.fromOffset(42, 20), Position = UDim2.new(1, -46, 0.5, -10),
-            BackgroundColor3 = Color3.fromRGB(48, 28, 68), Text = "Clear",
-            TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
-        }, searchRow)
-        UILib.corner(clearSearchBtn, UDim.new(0, 5)); UILib.attachPressSpring(clearSearchBtn)
-
-        -- Action Buttons Row (Buy 1x + Refresh Live Prices)
-        local actionRow = UILib.new("Frame", {
-            Size = UDim2.new(1, -6, 0, 26), BackgroundTransparency = 1,
-            LayoutOrder = nextOrder(), ZIndex = 4,
-        }, P)
-        local buyNowBtn = UILib.new("TextButton", {
-            Size = UDim2.new(0.64, -3, 1, 0), Position = UDim2.fromOffset(0, 0),
-            BackgroundColor3 = Theme.TabPill, Text = "💎 Buy Selected Pet (1x)",
-            TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 5,
-        }, actionRow)
-        UILib.corner(buyNowBtn, UDim.new(0, 6))
-        UILib.attachRGBLightning(buyNowBtn, 1.35, 0.25, 0.04, 110, "Pets").isActive = true
-        UILib.attachPressSpring(buyNowBtn)
-
-        local refreshShopBtn = UILib.new("TextButton", {
-            Size = UDim2.new(0.36, -3, 1, 0), Position = UDim2.new(0.64, 3, 0, 0),
-            BackgroundColor3 = Color3.fromRGB(36, 26, 56), Text = "🔄 Sync Shop",
-            TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 5,
-        }, actionRow)
-        UILib.corner(refreshShopBtn, UDim.new(0, 6))
-        UILib.stroke(refreshShopBtn, Theme.CyberCyan, 1, 0.45)
-        UILib.attachPressSpring(refreshShopBtn)
-
-        createToggle(P, "Pets", "Auto Buy Selected Pet (Anywhere)", "AutoBuyPet", nil, function(on)
-            if on then
-                PetEngine.syncLiveCatalog(true)
-                PetEngine.buySelectedPet(false)
-            end
-        end, "direct gem buy via cPetShopRemote without spinning eggs")
-
-        local matchCountLabel = createStatusLabel(P, "Gem Pets (42 matched — tap any pet to select):", Theme.CyberCyan, false, 8)
-
-        -- Scrollable Selectable Pet List with Live Prices
-        local petListFrame = UILib.new("ScrollingFrame", {
-            Size = UDim2.new(1, -6, 0, 126), BackgroundColor3 = Theme.BgGlass,
-            BackgroundTransparency = Runtime.UI.HasBgImage and 0.46 or 0,
-            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.SakuraPink,
-            AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(),
-            LayoutOrder = nextOrder(), ZIndex = 4,
-        }, P)
-        UILib.corner(petListFrame, UDim.new(0, 7))
-        UILib.stroke(petListFrame, Theme.SakuraPink, 1, 0.45)
-        UILib.new("UIPadding", {PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4)}, petListFrame)
-        UILib.new("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder}, petListFrame)
-
-        local petRowBtns = {}
-        local function updateSelectedSummary()
-            local sel = PetEngine.getSelectedEntry()
-            local gems = PetEngine.getGemsBalance()
-            if sel and UI.petGemsLine then
-                UI.petGemsLine.Text = M.fmtStr("Gems: %s | Selected: %s | Price: %s Gems",
-                    Core.fmtCompact(gems), sel.name, Core.fmtCompact(sel.price))
-            end
-            if sel and buyNowBtn then
-                buyNowBtn.Text = M.fmtStr("💎 Buy %s (%s)", sel.name:sub(1, 20), Core.fmtCompact(sel.price))
-            end
-        end
-
-        local function rebuildPetList(query)
-            PetEngine.searchQuery = tostring(query or "")
-            for _, b in ipairs(petRowBtns) do
-                pcall(function() b:Destroy() end)
-            end
-            petRowBtns = {}
-
-            local matches = PetEngine.filterCatalog(PetEngine.searchQuery)
-            local curSelName = tostring(Config.SelectedPet or "")
-            matchCountLabel.Text = (#matches > 0)
-                and M.fmtStr("Gem Pets (%d matched — tap to select):", #matches)
-                or "No gem pets match your search."
-
-            for idx, entry in ipairs(matches) do
-                if idx > 65 then break end
-                local isSel = (entry.name:lower() == curSelName:lower())
-                local rowBtn = UILib.new("TextButton", {
-                    Size = UDim2.new(1, -4, 0, 24),
-                    BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(22, 16, 34),
-                    BackgroundTransparency = isSel and 0.12 or (Runtime.UI.HasBgImage and 0.40 or 0.15),
-                    Text = "", AutoButtonColor = false, LayoutOrder = idx, ZIndex = 5,
-                }, petListFrame)
-                UILib.corner(rowBtn, UDim.new(0, 5))
-                UILib.stroke(rowBtn, isSel and Theme.CyberCyan or Theme.Stroke, isSel and 1.2 or 1, isSel and 0.10 or 0.55)
-
-                local liveDot = entry.isLive and "● " or "○ "
-                UILib.new("TextLabel", {
-                    Size = UDim2.new(0.58, -6, 1, 0), Position = UDim2.fromOffset(7, 0),
-                    BackgroundTransparency = 1,
-                    Text = liveDot .. entry.name,
-                    TextColor3 = isSel and Theme.Text or Theme.SakuraSoft,
-                    Font = Enum.Font.GothamBold, TextSize = 8,
-                    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 6,
-                }, rowBtn)
-
-                UILib.new("TextLabel", {
-                    Size = UDim2.new(0.22, 0, 1, 0), Position = UDim2.new(0.58, 0, 0, 0),
-                    BackgroundTransparency = 1,
-                    Text = entry.crystal:gsub(" Crystal", ""),
-                    TextColor3 = isSel and Theme.Text or Theme.Muted,
-                    Font = Enum.Font.GothamMedium, TextSize = 7,
-                    TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 6,
-                }, rowBtn)
-
-                UILib.new("TextLabel", {
-                    Size = UDim2.new(0.20, -6, 1, 0), Position = UDim2.new(0.80, 0, 0, 0),
-                    BackgroundTransparency = 1,
-                    Text = (entry.price and entry.price > 0) and ("💎 " .. Core.fmtCompact(entry.price)) or "💎 Live",
-                    TextColor3 = isSel and Theme.Yellow or Theme.CyberCyan,
-                    Font = Enum.Font.GothamBold, TextSize = 8,
-                    TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6,
-                }, rowBtn)
-
-                rowBtn.MouseButton1Click:Connect(function()
-                    Core.playMeowSFX()
-                    Config.SelectedPet = entry.name
-                    updateSelectedSummary()
-                    rebuildPetList(PetEngine.searchQuery)
-                end)
-                petRowBtns[#petRowBtns + 1] = rowBtn
-            end
-            petListFrame.CanvasPosition = Vector2.new(0, 0)
-        end
-
-        searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-            local q = searchBox.Text or ""
-            local matches = PetEngine.filterCatalog(q)
-            if q ~= "" and #matches > 0 then
-                local curLow = tostring(Config.SelectedPet or ""):lower()
-                local curStillVisible = false
-                for _, m in ipairs(matches) do
-                    if m.name:lower() == curLow then curStillVisible = true; break end
-                end
-                if not curStillVisible or #matches == 1 then
-                    Config.SelectedPet = matches[1].name
-                end
-            end
-            rebuildPetList(q)
-            updateSelectedSummary()
-        end)
-
-        clearSearchBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
-            searchBox.Text = ""
-            rebuildPetList("")
-        end)
-
-        buyNowBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
-            PetEngine.buySelectedPet(false)
-            updateSelectedSummary()
-        end)
-
-        refreshShopBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
-            local liveN = PetEngine.syncLiveCatalog(true)
-            PetEngine.lastResult = M.fmtStr("Synced %d live gem pets from cPetShopFolder", liveN)
-            rebuildPetList(PetEngine.searchQuery)
-            updateSelectedSummary()
-        end)
-
-        UI.rebuildPetList = rebuildPetList
-        rebuildPetList(PetEngine.searchQuery)
-        updateSelectedSummary()
-    end
-
     function UIBuilders.Reward(P, ctx)
         local UI = ctx.UI
         local createStatusLabel, createToggle = ctx.createStatusLabel, ctx.createToggle
@@ -12841,8 +12040,8 @@ local function buildUI(onRefresh, onKill)
     local UI, Setters, Pages, TabButtons = Runtime.UI, Runtime.Setters, Runtime.Pages, Runtime.TabButtons
     local myGen = Runtime.Gen
 
-    local TabNames = {"Strength", "Rebirth", "Punch", "Boss", "Pets", "Reward", "Visual", "Perf Stats", "Misc", "Settings"}
-    local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 496, 340, 34)
+    local TabNames = {"Strength", "Rebirth", "Punch", "Boss", "Reward", "Visual", "Perf Stats", "Misc", "Settings"}
+    local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 478, 340, 34)
     local switchTab = UILib.createTabPages(UI, Pages, TabButtons, TabNames, TabBtnHolder, ActiveTabPill)
 
     local orderIdx = 0
@@ -12864,7 +12063,6 @@ local function buildUI(onRefresh, onKill)
         {"Rebirth", UIBuilders.Rebirth},
         {"Punch", UIBuilders.Punch},
         {"Boss", UIBuilders.Boss},
-        {"Pets", UIBuilders.Pets},
         {"Reward", UIBuilders.Reward},
         {"Visual", UIBuilders.Visual},
         {"Perf Stats", UIBuilders.PerfStats},
@@ -13639,24 +12837,6 @@ local function startLoops()
             end
         end
 
-        function HudUpdaters.Pets(UI)
-            local sel = PetEngine.getSelectedEntry()
-            local gems = PetEngine.getGemsBalance()
-            if UI.petStatusLine then
-                local st = Config.AutoBuyPet and "Auto-Buying" or (PetEngine.shopRemote and "Online" or "Searching Remote")
-                UI.petStatusLine.Text = M.fmtStr("Shop: %s | Bought: %d | Live Synced: %d/%d", st, PetEngine.boughtCount, PetEngine.liveCount, #PetEngine.catalog)
-                UI.petStatusLine.TextColor3 = Config.AutoBuyPet and Theme.Green or Theme.CyberCyan
-            end
-            if UI.petGemsLine and sel then
-                local owned = PetEngine.countOwnedPets()
-                local pDisp = (sel.price and sel.price > 0) and (Core.fmtCompact(sel.price) .. " Gems") or "Live Shop"
-                UI.petGemsLine.Text = M.fmtStr("Gems: %s | Owned: %d | %s (%s)", Core.fmtCompact(gems), owned, sel.name, pDisp)
-            end
-            if UI.petResultLine then
-                UI.petResultLine.Text = "Last: " .. tostring(PetEngine.lastResult or "Ready")
-            end
-        end
-
         function HudUpdaters.Reward(UI, now)
             if (now - lastRewardSpinScan) >= 2.5 then
                 lastRewardSpinScan = now
@@ -14047,9 +13227,6 @@ local function startLoops()
                     hideSweepAcc = 0
                 end
 
-                if Config.AutoBuyPet then
-                    PetEngine.buySelectedPet(true)
-                end
                 if Config.AutoCollectRewards then
                     collectAcc += dt
                     if collectAcc >= 1.8 then collectAcc = 0; task.spawn(RewardEngine.runAutoCollectPass, false) end
@@ -14119,12 +13296,6 @@ local function resetAllFeaturesToNormal()
     RewardEngine.spinsLeftCached = nil
     RewardEngine.cachedSpinsVal = nil
     RewardEngine.cachedSpinsLabel = nil
-    PetEngine.buyInFlight = false
-    PetEngine.shopRemote = nil
-    PetEngine.shopFolder = nil
-    PetEngine.petsSubFolder = nil
-    PetEngine.workingMode = nil
-    PetEngine.lastSyncAt = -100
 
     for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
     pcall(Combat.restoreJoints)
