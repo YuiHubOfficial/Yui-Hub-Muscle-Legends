@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (EARLY ACCESS - Universal ML & All Copies Remote-Only Engine, Rebirth Target, Late Yellow-Ult Evade, Turbo Anti-Twist Punch, OLED Black 3D Saver & AI Scanner v5) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS - Universal ML & All Copies Remote-Only Engine, Rebirth Target, Late Yellow-Ult Evade, Turbo Anti-Twist Punch, OLED Black 3D Saver & AI Scanner v5) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Easy mobile 2-column selector: Common, Rare, Epic, Legendary, Mythic, Rainbow/Admin & All Bosses (Auto)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
@@ -878,7 +878,7 @@ do
         local item = {
             stroke = st, grad = grad, baseTrans = baseTransparency or 0.28,
             activeTrans = activeTransparency or 0.02, isActive = false, phase = phaseOffset or 0,
-            pageTag = pageTag,
+            pageTag = pageTag, lastRot = -999, lastTrans = baseTransparency or 0.28,
         }
         Runtime.RGBLightningItems[#Runtime.RGBLightningItems + 1] = item
         return item
@@ -985,38 +985,59 @@ do
 
     function UILib.startRGBLoop(UI, myGen, mainStrokeGrad, statusLED)
         task.spawn(function()
-            local t = 0
+            local startClock = M.clock()
+            local lastMainRot, lastOrbRot = -999, -999
             while Config.Active and myGen == Runtime.Gen and UI.Main and UI.Main.Parent do
                 local vis = UI.Main.Visible
                 local mainVis = vis and not Config.Minimized
-                local waitDt = mainVis and 0.045 or (vis and 0.08 or 0.12)
-                t += waitDt
-                local baseRot = (t * 175) % 360
+                local waitDt = mainVis and 0.085 or (vis and 0.16 or 0.24)
+                local t = M.clock() - startClock
+                -- Calm, slow RGB sweep (42 deg/s) + dirty-checked writes to eliminate UI batch lag
+                local baseRot = (t * 42) % 360
                 if vis then
-                    mainStrokeGrad.Rotation = (baseRot * 0.85) % 360
+                    local mRot = M.floor(((baseRot * 0.85) % 360) * 2 + 0.5) * 0.5
+                    if mRot ~= lastMainRot then
+                        lastMainRot = mRot
+                        mainStrokeGrad.Rotation = mRot
+                    end
                     if type(statusLED) == "table" then
                         if statusLED.img and statusLED.img.Parent then
-                            statusLED.img.Rotation = (t * 115) % 360
+                            local oRot = M.floor(((t * 40) % 360) * 2 + 0.5) * 0.5
+                            if oRot ~= lastOrbRot then
+                                lastOrbRot = oRot
+                                statusLED.img.Rotation = oRot
+                            end
                         end
                         if statusLED.scale and statusLED.scale.Parent then
-                            statusLED.scale.Scale = 1.0 + 0.05 * M.sin(t * 3.6)
+                            statusLED.scale.Scale = 1.0 + 0.035 * M.sin(t * 1.8)
                         end
                     elseif statusLED and statusLED.Parent then
-                        statusLED.BackgroundTransparency = 0.16 + M.abs(M.sin(t * 2.8)) * 0.48
+                        statusLED.BackgroundTransparency = 0.20 + M.abs(M.sin(t * 1.4)) * 0.40
                     end
                 end
                 local activeTab = Runtime.activeTabName
-                local pulseGlow = 0.5 + 0.5 * M.sin(t * 5.2)
+                local pulseGlow = 0.5 + 0.5 * M.sin(t * 1.6)
                 for i = 1, #Runtime.RGBLightningItems do
                     local item = Runtime.RGBLightningItems[i]
                     if item.stroke and item.stroke.Parent then
                         local isAlways = (item.pageTag == "_ALWAYS")
                         if isAlways or (mainVis and item.pageTag == activeTab) then
-                            -- Rotate UIGradient only (never mutate Thickness -> smooth RGB with ~0ms mobile cost)
-                            item.grad.Rotation = (baseRot + item.phase) % 360
-                            item.stroke.Transparency = item.isActive
-                                and (item.activeTrans + (1 - pulseGlow) * 0.14)
-                                or item.baseTrans
+                            if item.isActive or isAlways then
+                                local targetRot = M.floor(((baseRot + item.phase) % 360) * 2 + 0.5) * 0.5
+                                if targetRot ~= item.lastRot then
+                                    item.lastRot = targetRot
+                                    item.grad.Rotation = targetRot
+                                end
+                                local targetTr = item.activeTrans + (1 - pulseGlow) * 0.12
+                                if M.abs(targetTr - (item.lastTrans or -1)) >= 0.015 then
+                                    item.lastTrans = targetTr
+                                    item.stroke.Transparency = targetTr
+                                end
+                            elseif item.lastTrans ~= item.baseTrans then
+                                -- Inactive toggles stay static until enabled (saves ~80% RGB GPU/UI overhead)
+                                item.lastTrans = item.baseTrans
+                                item.stroke.Transparency = item.baseTrans
+                            end
                         end
                     end
                 end
@@ -1207,7 +1228,7 @@ do
         }, Header)
         UILib.new("TextLabel", {
             Size = UDim2.fromOffset(78, 14), Position = UDim2.new(1, -138, 0.5, -7), BackgroundTransparency = 1,
-            Text = "EARLY ACCESS", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6,
+            Text = "PAID ACCESS", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6,
         }, Header)
 
         local MinBtn = UILib.new("TextButton", {
@@ -4282,7 +4303,7 @@ local Telemetry = {
     strStartTime = M.clock(), rebStartTime = M.clock(), punStartTime = M.clock(),
     baseStr = nil, baseDura = nil, baseReb = nil,
     strPredictor = nil, duraPredictor = nil, repTracker = nil, punchTracker = nil,
-    punchesTotal = 0, rebCooldownLeft = 0, rebHasServerCd = false,
+    punchesTotal = 0, rebCooldownLeft = 0, rebCooldownStamp = 0, rebHasServerCd = false,
     rebCycleDuration = LEGIT_GAMEPASS_REBIRTH_COOLDOWN, lastRebGainPerCycle = 0,
     lastRebFire = 0, lastConfirmedRebirthTime = 0, lastKnownRebirthCount = nil,
     rebInvokeInFlight = false, rebInvokeStart = 0, rebConfirmedSeq = 0,
@@ -10329,8 +10350,9 @@ do
         if not isActive then tr.smoothRate = 0; return 0 end
         local sum = 0
         for i = 1, 20 do sum += tr.buckets[i] end
-        tr.smoothRate += (sum - tr.smoothRate) * M.clamp(dt * 14, 0.14, 0.60)
-        if M.abs(sum - tr.smoothRate) < 0.5 then tr.smoothRate = sum end
+        local alpha = 1 - math.exp(-M.clamp(dt or 0.016, 0.001, 0.25) * 10)
+        tr.smoothRate += (sum - tr.smoothRate) * alpha
+        if M.abs(sum - tr.smoothRate) < 0.15 then tr.smoothRate = sum end
         return tr.smoothRate
     end
 
@@ -12625,6 +12647,28 @@ local function startLoops()
             end
         end
 
+        local function setLbl(lbl, txt, col)
+            if not lbl then return end
+            if txt ~= nil and lbl.Text ~= txt then lbl.Text = txt end
+            if col ~= nil and lbl.TextColor3 ~= col then lbl.TextColor3 = col end
+        end
+
+        local HudSmooth = {
+            str = nil, strGain = nil, dura = nil, duraGain = nil, strRate = 0, duraRate = 0,
+            rebPct = nil, punches = nil, bossDmg = 0, bossDps = 0,
+            netRecv = 0, netSend = 0, luaWorkMs = 0,
+            bossHpMap = setmetatable({}, {__mode = "k"}),
+        }
+        local function smoothNum(prev, target, dt, rate, snapOnDrop)
+            if prev == nil or target == nil or target ~= target then return target or 0 end
+            if snapOnDrop and target < prev then return target end
+            if M.abs(target - prev) > M.max(1000, M.abs(target) * 0.45) then return target end
+            local a = 1 - math.exp(-M.clamp(dt or 0.016, 0.001, 0.25) * (rate or 14))
+            local nextV = prev + (target - prev) * a
+            if M.abs(target - nextV) <= M.max(0.05, M.abs(target) * 0.0002) then return target end
+            return nextV
+        end
+
         local HudUpdaters = {}
         function HudUpdaters.Strength(UI, now, hudDt)
             local repActive = Runtime.RepGateOpen and (Config.AutoRep or Config.AIFastRep or Config.FastRep)
@@ -12635,34 +12679,45 @@ local function startLoops()
             local strElapsed = M.max(0.01, now - Telemetry.strStartTime)
             local strGained  = Telemetry.baseStr and M.max(0, curStr - Telemetry.baseStr) or 0
             local duraGained = Telemetry.baseDura and M.max(0, curDura - Telemetry.baseDura) or 0
-            local strRate  = Telemetry.updateGainPred(Telemetry.strPredictor, curStr, now, repActive, strGained, strElapsed)
-            local duraRate = Telemetry.updateGainPred(Telemetry.duraPredictor, curDura, now, repActive, duraGained, strElapsed)
+            local strRateRaw  = Telemetry.updateGainPred(Telemetry.strPredictor, curStr, now, repActive, strGained, strElapsed)
+            local duraRateRaw = Telemetry.updateGainPred(Telemetry.duraPredictor, curDura, now, repActive, duraGained, strElapsed)
+
+            HudSmooth.str      = repActive and smoothNum(HudSmooth.str, curStr, hudDt, 14, true) or curStr
+            HudSmooth.strGain  = repActive and smoothNum(HudSmooth.strGain, strGained, hudDt, 14, true) or strGained
+            HudSmooth.dura     = repActive and smoothNum(HudSmooth.dura, curDura, hudDt, 14, true) or curDura
+            HudSmooth.duraGain = repActive and smoothNum(HudSmooth.duraGain, duraGained, hudDt, 14, true) or duraGained
+            HudSmooth.strRate  = repActive and smoothNum(HudSmooth.strRate, strRateRaw, hudDt, 8, false) or 0
+            HudSmooth.duraRate = repActive and smoothNum(HudSmooth.duraRate, duraRateRaw, hudDt, 8, false) or 0
 
             if UI.strStatus then
-                if not repActive then UI.strStatus.Text = "Status: Inactive | reps/sec: 0"; UI.strStatus.TextColor3 = Theme.Red
+                if not repActive then
+                    setLbl(UI.strStatus, "Status: Inactive | reps/sec: 0", Theme.Red)
                 else
                     local isOpen = Config.FastRep and (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge)
                     local rDisp = isOpen and ("OPEN (" .. Core.fmtCompact(smoothRepRate) .. ")") or Core.fmtExactInt(M.floor(smoothRepRate + 0.5))
-                    UI.strStatus.Text = M.fmtStr("Status: Farming | reps/sec: %s | Ping: %d ms", rDisp, Telemetry.livePing)
-                    UI.strStatus.TextColor3 = Theme.Green
+                    setLbl(UI.strStatus, M.fmtStr("Status: Farming | reps/sec: %s | Ping: %d ms", rDisp, Telemetry.livePing), Theme.Green)
                 end
             end
-            if UI.strRuntime then UI.strRuntime.Text = "Runtime: " .. Core.fmtTime(repActive and strElapsed or 0) end
-            if UI.strValLine then UI.strValLine.Text = M.fmtStr("Strength: %s | Gained: %s", Core.fmt(curStr), Core.fmt(strGained)) end
-            if UI.durValLine then UI.durValLine.Text = M.fmtStr("Durability: %s | Gained: %s", Core.fmt(curDura), Core.fmt(duraGained)) end
+            setLbl(UI.strRuntime, "Runtime: " .. Core.fmtTime(repActive and strElapsed or 0))
+            setLbl(UI.strValLine, M.fmtStr("Strength: %s | Gained: %s", Core.fmt(HudSmooth.str), Core.fmt(HudSmooth.strGain)))
+            setLbl(UI.durValLine, M.fmtStr("Durability: %s | Gained: %s", Core.fmt(HudSmooth.dura), Core.fmt(HudSmooth.duraGain)))
             if UI.strAvgLine then
-                UI.strAvgLine.Text = (repActive and strRate > 0)
+                local sr = HudSmooth.strRate
+                local sTxt = (repActive and sr > 0)
                     and M.fmtStr("Str Ø: +%s/s | +%s/m | +%s/h | +%s/d | +%s/w | +%s/mo | +%s/y",
-                        Core.fmtCompact(strRate), Core.fmtCompact(strRate * 60), Core.fmtCompact(strRate * 3600),
-                        Core.fmtCompact(strRate * 86400), Core.fmtCompact(strRate * 604800), Core.fmtCompact(strRate * 2592000), Core.fmtCompact(strRate * 31536000))
+                        Core.fmtCompact(sr), Core.fmtCompact(sr * 60), Core.fmtCompact(sr * 3600),
+                        Core.fmtCompact(sr * 86400), Core.fmtCompact(sr * 604800), Core.fmtCompact(sr * 2592000), Core.fmtCompact(sr * 31536000))
                     or "Str Ø: --/s | --/m | --/h | --/d | --/w | --/mo | --/y"
+                setLbl(UI.strAvgLine, sTxt)
             end
             if UI.durAvgLine then
-                UI.durAvgLine.Text = (repActive and duraRate > 0)
+                local dr = HudSmooth.duraRate
+                local dTxt = (repActive and dr > 0)
                     and M.fmtStr("Dura Ø: +%s/s | +%s/m | +%s/h | +%s/d | +%s/w | +%s/mo | +%s/y",
-                        Core.fmtCompact(duraRate), Core.fmtCompact(duraRate * 60), Core.fmtCompact(duraRate * 3600),
-                        Core.fmtCompact(duraRate * 86400), Core.fmtCompact(duraRate * 604800), Core.fmtCompact(duraRate * 2592000), Core.fmtCompact(duraRate * 31536000))
+                        Core.fmtCompact(dr), Core.fmtCompact(dr * 60), Core.fmtCompact(dr * 3600),
+                        Core.fmtCompact(dr * 86400), Core.fmtCompact(dr * 604800), Core.fmtCompact(dr * 2592000), Core.fmtCompact(dr * 31536000))
                     or "Dura Ø: --/s | --/m | --/h | --/d | --/w | --/mo | --/y"
+                setLbl(UI.durAvgLine, dTxt)
             end
             if UI.recSpeedLabel then
                 local modeDisp
@@ -12675,70 +12730,74 @@ local function startLoops()
                 else
                     modeDisp = tostring(Config.RepBurstMode or "Default") .. " (" .. Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468)) .. "/s)"
                 end
-                local newRec = M.fmtStr("Mode: %s | Anti-Lag: %s | Limiter: %s",
-                    modeDisp, Config.RepAntiLag and "ON" or "OFF", Config.RepLimiterOpen and "100% OPEN" or "LOCKED")
-                if UI.recSpeedLabel.Text ~= newRec then UI.recSpeedLabel.Text = newRec end
+                setLbl(UI.recSpeedLabel, M.fmtStr("Mode: %s | Anti-Lag: %s | Limiter: %s",
+                    modeDisp, Config.RepAntiLag and "ON" or "OFF", Config.RepLimiterOpen and "100% OPEN" or "LOCKED"))
             end
         end
 
-        function HudUpdaters.Rebirth(UI, now)
+        function HudUpdaters.Rebirth(UI, now, hudDt)
             local curStr, curReb = Telemetry.getStatNum("Strength"), Telemetry.getStatNum("Rebirths")
             if Telemetry.baseReb == nil and curReb > 0 then Telemetry.baseReb = curReb end
             local rebEl = M.max(0.01, now - Telemetry.rebStartTime)
             local rebGain = Telemetry.baseReb and M.max(0, curReb - Telemetry.baseReb) or 0
             local reqStr = Telemetry.getNextRebirthReq(curReb)
-            local pctReady = M.clamp((curStr / M.max(1, reqStr)) * 100, 0, 100)
+            local pctRaw = M.clamp((curStr / M.max(1, reqStr)) * 100, 0, 100)
+            HudSmooth.rebPct = smoothNum(HudSmooth.rebPct, pctRaw, hudDt, 14, true)
+            local pctReady = M.clamp(HudSmooth.rebPct or pctRaw, 0, 100)
             local strRate = Telemetry.strPredictor.emaRatePerSec
             local missingStr = M.max(0, reqStr - curStr)
             local strEta = (missingStr <= 0) and 0 or ((strRate > 0) and (missingStr / strRate) or M.huge)
 
+            -- Continuous real-time Rebirth countdown interpolation every frame
+            local liveCd = Telemetry.rebCooldownLeft
+            if liveCd > 0 and (Telemetry.rebCooldownStamp or 0) > 0 then
+                liveCd = M.max(0, liveCd - M.max(0, now - Telemetry.rebCooldownStamp))
+            end
+
             if UI.rebStatus then
                 if Config.RebirthTargetEnabled and Telemetry.rebTargetReached then
                     local tgtStr = (Config.RebirthTargetValue == M.huge) and "Inf" or Core.fmt(Config.RebirthTargetValue)
-                    UI.rebStatus.Text = M.fmtStr("Status: Target Reached (%s / %s)", Core.fmt(curReb), tgtStr)
-                    UI.rebStatus.TextColor3 = Theme.CyberCyan
-                elseif not Config.AutoRebirth then UI.rebStatus.Text = "Status: Inactive"; UI.rebStatus.TextColor3 = Theme.Red
-                elseif Telemetry.rebCooldownLeft > 0 then
-                    UI.rebStatus.Text = M.fmtStr("Status: %s | %.2fs / 6.00s", Telemetry.rebHasServerCd and "Server CD" or "Gamepass CD", Telemetry.rebCooldownLeft)
-                    UI.rebStatus.TextColor3 = Theme.Green
+                    setLbl(UI.rebStatus, M.fmtStr("Status: Target Reached (%s / %s)", Core.fmt(curReb), tgtStr), Theme.CyberCyan)
+                elseif not Config.AutoRebirth then
+                    setLbl(UI.rebStatus, "Status: Inactive", Theme.Red)
+                elseif liveCd > 0.01 then
+                    setLbl(UI.rebStatus, M.fmtStr("Status: %s | %.2fs / 6.00s", Telemetry.rebHasServerCd and "Server CD" or "Gamepass CD", liveCd), Theme.Green)
                 elseif Config.SmartRebirthGuard and curStr < reqStr then
-                    UI.rebStatus.Text = M.fmtStr("Status: Charging Strength (%.1f%%)", pctReady); UI.rebStatus.TextColor3 = Theme.Yellow
-                else UI.rebStatus.Text = "Status: Rebirthing (6.00s Cycle Ready)"; UI.rebStatus.TextColor3 = Theme.Green end
+                    setLbl(UI.rebStatus, M.fmtStr("Status: Charging Strength (%.1f%%)", pctReady), Theme.Yellow)
+                else
+                    setLbl(UI.rebStatus, "Status: Rebirthing (6.00s Cycle Ready)", Theme.Green)
+                end
             end
-            if UI.rebRuntime then UI.rebRuntime.Text = "Runtime: " .. Core.fmtTime(Config.AutoRebirth and rebEl or 0) end
+            setLbl(UI.rebRuntime, "Runtime: " .. Core.fmtTime(Config.AutoRebirth and rebEl or 0))
             if UI.rebValLine then
                 local mt = (Telemetry.lastRebGainPerCycle > 0) and M.fmtStr(" (+%s/reb)", Core.fmtCompact(Telemetry.lastRebGainPerCycle)) or ""
-                UI.rebValLine.Text = M.fmtStr("Rebirths: %s | Gained: %s%s", Core.fmt(curReb), Core.fmt(rebGain), mt)
+                setLbl(UI.rebValLine, M.fmtStr("Rebirths: %s | Gained: %s%s", Core.fmt(curReb), Core.fmt(rebGain), mt))
             end
             if UI.rebTargetLine then
                 if not Config.RebirthTargetEnabled then
-                    UI.rebTargetLine.Text = "Rebirth Target: OFF"
-                    UI.rebTargetLine.TextColor3 = Theme.Muted
+                    setLbl(UI.rebTargetLine, "Rebirth Target: OFF", Theme.Muted)
                 elseif Config.RebirthTargetValue == M.huge then
-                    UI.rebTargetLine.Text = M.fmtStr("Rebirth Target: %s / Inf (Non-Stop)", Core.fmt(curReb))
-                    UI.rebTargetLine.TextColor3 = Theme.SakuraSoft
+                    setLbl(UI.rebTargetLine, M.fmtStr("Rebirth Target: %s / Inf (Non-Stop)", Core.fmt(curReb)), Theme.SakuraSoft)
                 elseif curReb >= (tonumber(Config.RebirthTargetValue) or 0) then
                     local gpTag = Telemetry.gamepassAutoRebDisabled and " | Gamepass OFF" or ""
-                    UI.rebTargetLine.Text = M.fmtStr("Rebirth Target: REACHED (%s / %s)%s", Core.fmt(curReb), Core.fmt(Config.RebirthTargetValue), gpTag)
-                    UI.rebTargetLine.TextColor3 = Theme.Green
+                    setLbl(UI.rebTargetLine, M.fmtStr("Rebirth Target: REACHED (%s / %s)%s", Core.fmt(curReb), Core.fmt(Config.RebirthTargetValue), gpTag), Theme.Green)
                 else
                     local left = M.max(0, (tonumber(Config.RebirthTargetValue) or 0) - curReb)
-                    UI.rebTargetLine.Text = M.fmtStr("Rebirth Target: %s / %s (%s left)", Core.fmt(curReb), Core.fmt(Config.RebirthTargetValue), Core.fmt(left))
-                    UI.rebTargetLine.TextColor3 = Theme.SakuraSoft
+                    setLbl(UI.rebTargetLine, M.fmtStr("Rebirth Target: %s / %s (%s left)", Core.fmt(curReb), Core.fmt(Config.RebirthTargetValue), Core.fmt(left)), Theme.SakuraSoft)
                 end
             end
-            if UI.rebProgLine then
-                UI.rebProgLine.Text = M.fmtStr("Next Rebirth: %.1f%% (%s / %s Str) | ETA: %s",
-                    pctReady, Core.fmtCompact(curStr), Core.fmtCompact(reqStr), (strEta == M.huge) and "Farm Str" or Core.fmtShortEta(strEta))
-            end
+            setLbl(UI.rebProgLine, M.fmtStr("Next Rebirth: %.1f%% (%s / %s Str) | ETA: %s",
+                pctReady, Core.fmtCompact(curStr), Core.fmtCompact(reqStr), (strEta == M.huge) and "Farm Str" or Core.fmtShortEta(strEta)))
             if UI.rebAvgLine then
                 if Config.AutoRebirth and (rebGain > 0 or Telemetry.lastRebGainPerCycle > 0) then
                     local g6 = (Telemetry.lastRebGainPerCycle > 0) and Telemetry.lastRebGainPerCycle or ((rebGain / M.max(1, rebEl)) * LEGIT_GAMEPASS_REBIRTH_COOLDOWN)
                     local rps = (rebGain > 0 and rebEl >= LEGIT_GAMEPASS_REBIRTH_COOLDOWN) and (rebGain / rebEl) or (g6 / M.max(1, Telemetry.rebCycleDuration))
-                    UI.rebAvgLine.Text = M.fmtStr("Average: +%s/6s | +%s/h | +%s/d | +%s/w | +%s/mo | +%s/y",
+                    setLbl(UI.rebAvgLine, M.fmtStr("Average: +%s/6s | +%s/h | +%s/d | +%s/w | +%s/mo | +%s/y",
                         Core.fmtCompact(g6), Core.fmtCompact(rps * 3600), Core.fmtCompact(rps * 86400),
-                        Core.fmtCompact(rps * 604800), Core.fmtCompact(rps * 2592000), Core.fmtCompact(rps * 31536000))
-                else UI.rebAvgLine.Text = "Average: --/6s | --/h | --/d | --/w | --/mo | --/y" end
+                        Core.fmtCompact(rps * 604800), Core.fmtCompact(rps * 2592000), Core.fmtCompact(rps * 31536000)))
+                else
+                    setLbl(UI.rebAvgLine, "Average: --/6s | --/h | --/d | --/w | --/mo | --/y")
+                end
             end
         end
 
@@ -12747,31 +12806,28 @@ local function startLoops()
             local smoothPunchRate = Telemetry.sampleRate(Telemetry.punchTracker, hudDt, punActive)
             local punEl = M.max(0.01, now - Telemetry.punStartTime)
             local rInt = M.floor(smoothPunchRate + 0.5)
+            HudSmooth.punches = punActive and smoothNum(HudSmooth.punches, Telemetry.punchesTotal, hudDt, 16, true) or Telemetry.punchesTotal
             if UI.punStatus then
                 if punActive then
-                    UI.punStatus.Text = M.fmtStr(CharPhysics.freezeEnabled and "Status: Punching (Frozen) | %s/s | Ping: %d ms" or "Status: Punching | %s/s | Ping: %d ms", Core.fmtExactInt(rInt), Telemetry.livePing)
-                    UI.punStatus.TextColor3 = Theme.Green
+                    setLbl(UI.punStatus, M.fmtStr(CharPhysics.freezeEnabled and "Status: Punching (Frozen) | %s/s | Ping: %d ms" or "Status: Punching | %s/s | Ping: %d ms", Core.fmtExactInt(rInt), Telemetry.livePing), Theme.Green)
                 elseif CharPhysics.freezeEnabled then
-                    UI.punStatus.Text = "Status: Frozen (Movement Locked)"; UI.punStatus.TextColor3 = Theme.CyberCyan
+                    setLbl(UI.punStatus, "Status: Frozen (Movement Locked)", Theme.CyberCyan)
                 else
-                    UI.punStatus.Text = "Status: Inactive"; UI.punStatus.TextColor3 = Theme.Red
+                    setLbl(UI.punStatus, "Status: Inactive", Theme.Red)
                 end
             end
-            if UI.punRuntime then UI.punRuntime.Text = "Runtime: " .. Core.fmtTime(punActive and punEl or 0) end
-            if UI.punValLine then UI.punValLine.Text = M.fmtStr("Punches: %s | Rate: %s/s", Core.fmt(Telemetry.punchesTotal), Core.fmtExactInt(rInt)) end
+            setLbl(UI.punRuntime, "Runtime: " .. Core.fmtTime(punActive and punEl or 0))
+            setLbl(UI.punValLine, M.fmtStr("Punches: %s | Rate: %s/s", Core.fmt(M.floor((HudSmooth.punches or 0) + 0.5)), Core.fmtExactInt(rInt)))
         end
 
-        function HudUpdaters.Boss(UI)
+        function HudUpdaters.Boss(UI, now, hudDt)
             if not Config.AutoKillBoss then BossEngine.pollPassiveStatus() end
             if UI.bossStatusLine then
-                if UI.bossStatusLine.Text ~= BossEngine.statusText then
-                    UI.bossStatusLine.Text = BossEngine.statusText
-                end
                 local stCol = (not Config.AutoKillBoss and Theme.Red)
                     or (BossEngine.evadingAOE and Theme.Yellow)
                     or (BossEngine.currentBossModel and Theme.Green)
                     or Theme.CyberCyan
-                if UI.bossStatusLine.TextColor3 ~= stCol then UI.bossStatusLine.TextColor3 = stCol end
+                setLbl(UI.bossStatusLine, BossEngine.statusText, stCol)
             end
             if UI.bossSpawnedLine then
                 local newSpTxt, newSpCol
@@ -12783,8 +12839,10 @@ local function startLoops()
                         if b.hpPending then
                             parts[#parts + 1] = M.fmtStr("%s %s (Syncing HP...)", kind, b.name)
                         else
-                            local pct = (b.maxHp > 0) and M.clamp((b.hp / b.maxHp) * 100, 0, 100) or 0
-                            parts[#parts + 1] = M.fmtStr("%s %s (%s/%s · %.0f%%)", kind, b.name, Core.fmtCompact(b.hp), Core.fmtCompact(b.maxHp), pct)
+                            local dispHp = smoothNum(HudSmooth.bossHpMap[b.model], b.hp, hudDt, 16, false)
+                            HudSmooth.bossHpMap[b.model] = dispHp
+                            local pct = (b.maxHp > 0) and M.clamp((dispHp / b.maxHp) * 100, 0, 100) or 0
+                            parts[#parts + 1] = M.fmtStr("%s %s (%s/%s · %.1f%%)", kind, b.name, Core.fmtCompact(dispHp), Core.fmtCompact(b.maxHp), pct)
                         end
                     end
                     newSpTxt = "Spawned: " .. table.concat(parts, " | ")
@@ -12793,17 +12851,17 @@ local function startLoops()
                     newSpTxt = "Spawned: None | HP: --"
                     newSpCol = Theme.Muted
                 end
-                if UI.bossSpawnedLine.Text ~= newSpTxt then UI.bossSpawnedLine.Text = newSpTxt end
-                if UI.bossSpawnedLine.TextColor3 ~= newSpCol then UI.bossSpawnedLine.TextColor3 = newSpCol end
+                setLbl(UI.bossSpawnedLine, newSpTxt, newSpCol)
             end
             if UI.bossDamageLine then
+                HudSmooth.bossDmg = smoothNum(HudSmooth.bossDmg, BossEngine.damageDealt, hudDt, 16, true)
+                HudSmooth.bossDps = smoothNum(HudSmooth.bossDps, BossEngine.liveDps, hudDt, 10, false)
                 local tgtName = BossEngine.currentBossModel and BossEngine.currentBossModel.Name or tostring(Config.SelectedBoss)
-                local dTxt = M.fmtStr("Boss Damage: %s (DPS: %s/s) | Targeted: %s",
-                    Core.fmtCompact(BossEngine.damageDealt), Core.fmtCompact(BossEngine.liveDps), tgtName)
-                if UI.bossDamageLine.Text ~= dTxt then UI.bossDamageLine.Text = dTxt end
+                setLbl(UI.bossDamageLine, M.fmtStr("Boss Damage: %s (DPS: %s/s) | Targeted: %s",
+                    Core.fmtCompact(HudSmooth.bossDmg), Core.fmtCompact(HudSmooth.bossDps), tgtName))
             end
             if UI.bossChargeLine then
-                local nowC = M.clock()
+                local nowC = now or M.clock()
                 local cTxt, cCol
                 if BossEngine.evadingAOE then
                     local kind = BossEngine.chargeKind or "Skill"
@@ -12828,13 +12886,9 @@ local function startLoops()
                     cTxt = M.fmtStr("Charge Tracker: %s | Skills: %d · Ults: %d", etaPart, BossEngine.skillChargeCount, BossEngine.ultChargeCount)
                     cCol = Theme.CyberCyan
                 end
-                if UI.bossChargeLine.Text ~= cTxt then UI.bossChargeLine.Text = cTxt end
-                if UI.bossChargeLine.TextColor3 ~= cCol then UI.bossChargeLine.TextColor3 = cCol end
+                setLbl(UI.bossChargeLine, cTxt, cCol)
             end
-            if UI.bossKillsLine then
-                local kTxt = M.fmtStr("Bosses Killed: %d", BossEngine.kills)
-                if UI.bossKillsLine.Text ~= kTxt then UI.bossKillsLine.Text = kTxt end
-            end
+            setLbl(UI.bossKillsLine, M.fmtStr("Bosses Killed: %d", BossEngine.kills))
         end
 
         function HudUpdaters.Reward(UI, now)
@@ -12843,20 +12897,13 @@ local function startLoops()
                 pcall(RewardEngine.refreshSpinsCache)
             end
             local activeRew = Config.AutoCollectRewards or Config.AutoSpinReward
-            if UI.rewStatusLine then
-                UI.rewStatusLine.Text = M.fmtStr("Status: %s | Collected: %d (Remote-Only)", activeRew and "Active (Gated)" or "Idle", RewardEngine.collectedCount)
-                UI.rewStatusLine.TextColor3 = activeRew and Theme.Green or Theme.CyberCyan
-            end
-            if UI.rewLastLine then
-                UI.rewLastLine.Text = M.fmtStr("Last Claimed: %s | Spins Left: %s",
-                    RewardEngine.lastRewardLabel, RewardEngine.spinsLeftCached ~= nil and tostring(RewardEngine.spinsLeftCached) or "--")
-            end
-            if UI.spinStatLine then
-                UI.spinStatLine.Text = M.fmtStr("Spins Completed: %d | Last Wheel Prize: %s", RewardEngine.spinsCompleted, RewardEngine.lastSpinLabel)
-            end
+            setLbl(UI.rewStatusLine, M.fmtStr("Status: %s | Collected: %d (Remote-Only)", activeRew and "Active (Gated)" or "Idle", RewardEngine.collectedCount), activeRew and Theme.Green or Theme.CyberCyan)
+            setLbl(UI.rewLastLine, M.fmtStr("Last Claimed: %s | Spins Left: %s",
+                RewardEngine.lastRewardLabel, RewardEngine.spinsLeftCached ~= nil and tostring(RewardEngine.spinsLeftCached) or "--"))
+            setLbl(UI.spinStatLine, M.fmtStr("Spins Completed: %d | Last Wheel Prize: %s", RewardEngine.spinsCompleted, RewardEngine.lastSpinLabel))
         end
 
-        HudUpdaters["Perf Stats"] = function(UI)
+        HudUpdaters["Perf Stats"] = function(UI, _, hudDt)
             local activeJump = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 100)
             local capVal = tonumber(Config.FPSCap) or 120
             local cRate = M.clamp(M.floor(tonumber(Config.CycleRate) or 100), 50, 1000)
@@ -12864,42 +12911,31 @@ local function startLoops()
             local capStr = (capVal <= 0 or activeJump > 1 or Config.AIPerfMode) and "UNCAP" or tostring(capVal)
             local aiState = Config.AIPerfMode and Perf.aiSchedulerMode or (Config.ScriptZeroLag and "Zero-Freeze" or "OFF")
 
-            if UI.miscFpsLine then
-                UI.miscFpsLine.Text = M.fmtStr("FPS: %d (1%% Low: %d · Peak: %d) | Jump: %dx (+%d)",
-                    Telemetry.liveRawFPS, Perf.low1PctFps, Perf.peakFps, activeJump, fpsJumpDelta)
-                UI.miscFpsLine.TextColor3 = (Telemetry.liveRawFPS >= 50) and Theme.Green or ((Telemetry.liveRawFPS >= 30) and Theme.Yellow or Theme.Red)
-            end
-            if UI.miscPingLine then
-                UI.miscPingLine.Text = M.fmtStr("Ping: %d ms (±%d ms)%s | Frame: %.1f ms | Drops: %d",
-                    Telemetry.livePing, Perf.pingJitterMs, Config.PingBoost and " [BOOST]" or "", Telemetry.liveFrameMs, Perf.frameDropCount)
-            end
-            if UI.miscNetLine then
-                local netState = (Telemetry.livePing > 180) and "HIGH PING" or ((Perf.pingJitterMs > 35) and "JITTER" or "OPTIMAL")
-                UI.miscNetLine.Text = M.fmtStr("Net I/O: ↓ %.1f KB/s · ↑ %.1f KB/s | %s (%s/s)",
-                    Perf.netRecvKbps, Perf.netSendKbps, netState, Core.fmtCompact(Perf.actualCyclesPerSec))
-                UI.miscNetLine.TextColor3 = (netState == "OPTIMAL") and Theme.CyberCyan or Theme.Yellow
-            end
-            if UI.miscMemLine then
-                UI.miscMemLine.Text = M.fmtStr("Memory: %d MB Total | Lua Heap: %.2f MB | GC: +%s KB",
-                    Perf.totalMemMb, Perf.luaHeapMb, Core.fmtCompact(Perf.aiGcSteppedKb))
-            end
-            if UI.miscHwLine then
-                UI.miscHwLine.Text = M.fmtStr("Slice: %.2f/%.1fms | Rate: %d%% (%dW) | Cap: %s | AI: %s",
-                    Perf.lastLuaWorkMs, Perf.frameBudgetSec * 1000, cRate, Perf.activeWorkers, capStr, aiState)
-            end
+            HudSmooth.netRecv   = smoothNum(HudSmooth.netRecv, Perf.netRecvKbps, hudDt, 10, false)
+            HudSmooth.netSend   = smoothNum(HudSmooth.netSend, Perf.netSendKbps, hudDt, 10, false)
+            HudSmooth.luaWorkMs = smoothNum(HudSmooth.luaWorkMs, Perf.lastLuaWorkMs, hudDt, 8, false)
+
+            setLbl(UI.miscFpsLine, M.fmtStr("FPS: %d (1%% Low: %d · Peak: %d) | Jump: %dx (+%d)",
+                Telemetry.liveRawFPS, Perf.low1PctFps, Perf.peakFps, activeJump, fpsJumpDelta),
+                (Telemetry.liveRawFPS >= 50) and Theme.Green or ((Telemetry.liveRawFPS >= 30) and Theme.Yellow or Theme.Red))
+            setLbl(UI.miscPingLine, M.fmtStr("Ping: %d ms (±%d ms)%s | Frame: %.1f ms | Drops: %d",
+                Telemetry.livePing, Perf.pingJitterMs, Config.PingBoost and " [BOOST]" or "", Telemetry.liveFrameMs, Perf.frameDropCount))
+            local netState = (Telemetry.livePing > 180) and "HIGH PING" or ((Perf.pingJitterMs > 35) and "JITTER" or "OPTIMAL")
+            setLbl(UI.miscNetLine, M.fmtStr("Net I/O: ↓ %.1f KB/s · ↑ %.1f KB/s | %s (%s/s)",
+                HudSmooth.netRecv, HudSmooth.netSend, netState, Core.fmtCompact(Perf.actualCyclesPerSec)),
+                (netState == "OPTIMAL") and Theme.CyberCyan or Theme.Yellow)
+            setLbl(UI.miscMemLine, M.fmtStr("Memory: %d MB Total | Lua Heap: %.2f MB | GC: +%s KB",
+                Perf.totalMemMb, Perf.luaHeapMb, Core.fmtCompact(Perf.aiGcSteppedKb)))
+            setLbl(UI.miscHwLine, M.fmtStr("Slice: %.2f/%.1fms | Rate: %d%% (%dW) | Cap: %s | AI: %s",
+                HudSmooth.luaWorkMs, Perf.frameBudgetSec * 1000, cRate, Perf.activeWorkers, capStr, aiState))
         end
 
         function HudUpdaters.Settings(UI)
-            if UI.setCopyLabel then
-                UI.setCopyLabel.Text = "Copy Target: " .. Remotes.copyProfile
-            end
-            if UI.setAfkLabel then
-                local tTxt = Config.AntiAFK
-                    and M.fmtStr("Anti-AFK: ACTIVE (Protected · %d kicks blocked)", Runtime.antiAfkBlocked)
-                    or "Anti-AFK: OFF (Idle kick unprotected)"
-                if UI.setAfkLabel.Text ~= tTxt then UI.setAfkLabel.Text = tTxt end
-                UI.setAfkLabel.TextColor3 = Config.AntiAFK and Theme.Green or Theme.Yellow
-            end
+            setLbl(UI.setCopyLabel, "Copy Target: " .. Remotes.copyProfile)
+            local tTxt = Config.AntiAFK
+                and M.fmtStr("Anti-AFK: ACTIVE (Protected · %d kicks blocked)", Runtime.antiAfkBlocked)
+                or "Anti-AFK: OFF (Idle kick unprotected)"
+            setLbl(UI.setAfkLabel, tTxt, Config.AntiAFK and Theme.Green or Theme.Yellow)
         end
 
         Core.track(RunService.Stepped:Connect(function(_, stepDt)
@@ -12978,21 +13014,22 @@ local function startLoops()
                 end
             end
 
-            if now - lastPingSample >= 0.45 then
+            if now - lastPingSample >= 0.20 then
                 lastPingSample = now
                 sampleLivePerfTelemetry()
             end
 
-            if now - Perf.lastCycleMeasureTime >= 1.0 then
+            if now - Perf.lastCycleMeasureTime >= 0.50 then
                 local el = now - Perf.lastCycleMeasureTime
                 Perf.actualCyclesPerSec = M.floor((Perf.realCyclesThisSec / el) + 0.5)
                 Perf.realCyclesThisSec = 0; Perf.lastCycleMeasureTime = now
             end
 
             local UI = Runtime.UI
-            local hudInterval = (Config.ScriptZeroLag or jumpActive or Config.AutoKillBoss) and 0.36 or 0.28
-            if UI.Main and UI.Main.Visible and not Config.Minimized and (now - lastHudRefresh >= hudInterval) then
-                local hudDt = now - lastHudRefresh
+            -- Continuous smooth per-frame live status updates (dirty-checked setLbl -> fluid motion, zero choppy stepping)
+            local hudMinGap = (Telemetry.liveFrameMs > 28) and 0.033 or 0
+            if UI.Main and UI.Main.Visible and not Config.Minimized and (hudMinGap == 0 or (now - lastHudRefresh >= hudMinGap)) then
+                local hudDt = (lastHudRefresh > 0) and M.clamp(now - lastHudRefresh, 0.001, 0.25) or M.clamp(renderDt or 0.016, 0.001, 0.25)
                 lastHudRefresh = now
                 local updater = HudUpdaters[Runtime.activeTabName]
                 if updater then pcall(updater, UI, now, hudDt) end
@@ -13050,6 +13087,7 @@ local function startLoops()
                         rem = (anchor > 0) and M.max(0, LEGIT_GAMEPASS_REBIRTH_COOLDOWN - (now - anchor)) or 0
                     end
                     Telemetry.rebCooldownLeft = rem
+                    Telemetry.rebCooldownStamp = now
                     local justZero = wasCool and (rem <= 0)
                     if rem > 0 then wasCool = true end
 
@@ -13117,7 +13155,7 @@ local function startLoops()
                         end
                     end
                 elseif wasCool or rebTriedAt ~= nil or Telemetry.rebCooldownLeft ~= 0 then
-                    wasCool = false; rebTriedAt = nil; rebTriedSeq = 0; Telemetry.rebCooldownLeft = 0; Telemetry.rebHasServerCd = false
+                    wasCool = false; rebTriedAt = nil; rebTriedSeq = 0; Telemetry.rebCooldownLeft = 0; Telemetry.rebCooldownStamp = M.clock(); Telemetry.rebHasServerCd = false
                 end
             end
         end
