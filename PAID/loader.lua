@@ -236,6 +236,7 @@ local Services = {
     HttpService       = SafeService("HttpService"),
     TextChatService   = SafeService("TextChatService"),
     Marketplace       = SafeService("MarketplaceService"),
+    TeleportService   = SafeService("TeleportService"),
 }
 
 local Players           = Services.Players
@@ -306,7 +307,7 @@ local DefaultConfig = {
     FastRep = false,
     RepBurstMode = "Default",
     RepAntiLag = true,
-    RepSpeed = 468,
+    RepSpeed = 200,
     RepLimiterOpen = false,
 
     AutoRebirth = false,
@@ -1081,12 +1082,10 @@ do
             return b
         end
 
-        local function createToggle(parent, pageTag, labelText, key, exclusiveGroup, onToggle, descText)
+        local function createToggle(parent, pageTag, labelText, key, exclusiveGroup, onToggle)
             local ord = nextOrder()
-            local hasDesc = (descText ~= nil and descText ~= "")
-            local rowH = hasDesc and 36 or 26
             local row = UILib.new("TextButton", {
-                Size = UDim2.new(1, -6, 0, rowH), BackgroundColor3 = Theme.Card,
+                Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = Theme.Card,
                 BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0, BorderSizePixel = 0,
                 Text = "", AutoButtonColor = false, LayoutOrder = ord, ZIndex = 4,
             }, parent)
@@ -1095,17 +1094,10 @@ do
             rowRgb.isActive = (Config[key] == true)
 
             UILib.new("TextLabel", {
-                Size = UDim2.new(1, -54, 0, hasDesc and 17 or rowH), Position = UDim2.fromOffset(9, hasDesc and 3 or 0),
+                Size = UDim2.new(1, -54, 1, 0), Position = UDim2.fromOffset(9, 0),
                 BackgroundTransparency = 1, Text = labelText, TextColor3 = Theme.Text, Font = Enum.Font.GothamSemibold,
                 TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5,
             }, row)
-            if hasDesc then
-                UILib.new("TextLabel", {
-                    Size = UDim2.new(1, -54, 0, 13), Position = UDim2.fromOffset(9, 19), BackgroundTransparency = 1,
-                    Text = descText, TextColor3 = Theme.Muted, Font = Enum.Font.GothamMedium, TextSize = 8,
-                    TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5,
-                }, row)
-            end
 
             local pill = UILib.new("Frame", {
                 Size = UDim2.fromOffset(34, 16), Position = UDim2.new(1, -41, 0.5, -8),
@@ -1355,6 +1347,7 @@ do
             if Config.Minimized then
                 UI.TabBar.Visible = false; UI.Content.Visible = false; CyberAccentLine.Visible = false
                 if UI.KillConfirmTab then UI.KillConfirmTab.Visible = false end
+                if UI.RejoinConfirmTab then UI.RejoinConfirmTab.Visible = false end
                 if UI.HeaderTitleConstraint then UI.HeaderTitleConstraint.MaxSize = Vector2.new(210, 34) end
                 if UI.MinPerfLabel then
                     local okF, txt = pcall(formatMinPerfRichText)
@@ -4370,9 +4363,10 @@ local Telemetry = {
     rebInvokeInFlight = false, rebInvokeStart = 0, rebConfirmedSeq = 0,
     rebTargetReached = false, gamepassAutoRebDisabled = false, lastGamepassDisableT = 0,
     cachedGuiRebReq = nil, cachedGuiRebReqForCount = nil, lastGuiRebScan = 0,
-    liveRawFPS = 60, smoothFPS = 60, livePing = 0, smoothPing = 0, baselinePing = 65,
+    liveRawFPS = 60, smoothFPS = 60, livePing = 0, rawPing = 0, smoothPing = 0, baselinePing = 65,
     liveFrameMs = 16.6, smoothFrameMs = 16.6, aiCurrentRepRate = 180,
     aiState = "CALIBRATING", aiOptimalCap = 0,
+    fastRepEffRate = 200, fastRepState = "LOCKED",
 }
 Runtime.Telemetry = Telemetry
 
@@ -11287,7 +11281,7 @@ do
                 benchUs = M.floor((M.clock() - t0) * 1000000)
                 pcall(function() ping = math.round(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
                 pcall(function() memMb = M.floor(Stats:GetTotalMemoryUsageMb() + 0.5) end)
-                Telemetry.livePing = ping; Telemetry.smoothPing = ping; Telemetry.baselinePing = M.max(30, ping)
+                Telemetry.livePing = ping; Telemetry.rawPing = ping; Telemetry.smoothPing = ping; Telemetry.baselinePing = M.max(30, ping)
                 Perf.totalMemMb = memMb
                 Perf.luaHeapMb = collectgarbage("count") / 1024
             end)
@@ -11461,6 +11455,682 @@ do
 end
 
 ----------------------------------------------------------------
+-- Cyberpunk Hacker-Cute Key System Gate (Pre-AI Scanner, Key = "YUI")
+----------------------------------------------------------------
+local KeyGate = {
+    activeGui = nil,
+    abortActive = nil,
+}
+do
+    local VALID_ACCESS_KEY = "YUI"
+
+    function KeyGate.run(onUnlock, onAbort)
+        if KeyGate.abortActive then
+            pcall(KeyGate.abortActive)
+            KeyGate.abortActive = nil
+        end
+
+        local KeyGui = UILib.new("ScreenGui", {
+            ResetOnSpawn = false,
+            DisplayOrder = 520,
+            IgnoreGuiInset = true,
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        })
+        Core.protectGui(KeyGui)
+        KeyGate.activeGui = KeyGui
+
+        local Backdrop = UILib.new("Frame", {
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundColor3 = Color3.fromRGB(4, 3, 9),
+            BackgroundTransparency = 0.08,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, KeyGui)
+        UILib.gradient(Backdrop, Color3.fromRGB(22, 7, 36), Color3.fromRGB(4, 4, 12), 135)
+
+        -- Subtle Hacker Matrix / Hex Rain Backdrop Layer
+        local MatrixLayer = UILib.new("Frame", {
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1,
+            ClipsDescendants = true,
+            ZIndex = 2,
+        }, Backdrop)
+
+        local MATRIX_GLYPHS = {
+            "0xYUI\n10110\nユイ\n7F::A9\n01101",
+            "SYS//\nC0DE\n🌸\n11001\nNE0N",
+            "A9::FF\n01010\nユイ\n⚡\nKEY::?",
+            "0x4B\n11100\n💖\nGATE\n00110",
+            "NET//\n8F::2C\nユイ\n10011\n🌸",
+            "CYBER\n01110\n✨\nAUTH\n0xFF",
+        }
+        local matrixCols = {}
+        for idx = 1, 14 do
+            local isCyan = (idx % 2 == 0)
+            local col = UILib.new("TextLabel", {
+                Size = UDim2.fromOffset(58, 92),
+                Position = UDim2.new((idx - 0.5) / 14, -29, -0.18 - (idx % 4) * 0.14, 0),
+                BackgroundTransparency = 1,
+                Text = MATRIX_GLYPHS[((idx - 1) % #MATRIX_GLYPHS) + 1],
+                TextColor3 = isCyan and Theme.CyberCyan or Theme.SakuraPink,
+                TextTransparency = 0.78,
+                Font = Enum.Font.Code,
+                TextSize = 11,
+                TextYAlignment = Enum.TextYAlignment.Top,
+                ZIndex = 2,
+            }, MatrixLayer)
+            matrixCols[idx] = {
+                lbl = col,
+                xScale = (idx - 0.5) / 14,
+                y = -0.15 - (idx % 5) * 0.22,
+                spd = 0.14 + (idx % 4) * 0.045,
+            }
+        end
+
+        -- Centered Draggable Cyberpunk + Cute Key Card
+        local Card = UILib.new("Frame", {
+            Size = UDim2.fromOffset(424, 316),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            BackgroundColor3 = Color3.fromRGB(5, 4, 11),
+            BackgroundTransparency = 0.02,
+            BorderSizePixel = 0,
+            Active = true,
+            ZIndex = 10,
+        }, Backdrop)
+        UILib.corner(Card, UDim.new(0, 14))
+        UILib.gradient(Card, Color3.fromRGB(16, 7, 28), Color3.fromRGB(4, 4, 10), 135)
+
+        local OuterGlow = UILib.new("Frame", {
+            Size = UDim2.new(1, 14, 1, 14),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            BackgroundColor3 = Theme.SakuraPink,
+            BackgroundTransparency = 0.86,
+            BorderSizePixel = 0,
+            ZIndex = 9,
+        }, Card)
+        UILib.corner(OuterGlow, UDim.new(0, 18))
+        local outerGlowGrad = UILib.gradient(OuterGlow, Theme.SakuraPink, Theme.CyberCyan, 45)
+
+        local cardStroke = UILib.new("UIStroke", {
+            Color = Color3.new(1, 1, 1),
+            Thickness = 2.0,
+            Transparency = 0.04,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, Card)
+        local cardStrokeGrad = UILib.new("UIGradient", {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0.00, Theme.SakuraPink),
+                ColorSequenceKeypoint.new(0.35, Theme.CyberCyan),
+                ColorSequenceKeypoint.new(0.70, Color3.fromRGB(178, 72, 255)),
+                ColorSequenceKeypoint.new(1.00, Theme.SakuraPink),
+            }),
+            Rotation = 0,
+        }, cardStroke)
+
+        local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+        local minDim = M.min(vp.X, vp.Y)
+        local baseScale = minDim < 520 and M.clamp(minDim / 470, 0.72, 1) or 1
+        local cardScale = UILib.new("UIScale", {Scale = baseScale * 0.86}, Card)
+        TweenService:Create(cardScale, TweenInfo.new(0.30, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = baseScale}):Play()
+
+        -- Inner Clipped Scanline + Cyber Grid Layer
+        local InnerFx = UILib.new("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            ClipsDescendants = true,
+            ZIndex = 11,
+        }, Card)
+        UILib.corner(InnerFx, UDim.new(0, 14))
+
+        local ScanTrail = UILib.new("Frame", {
+            Size = UDim2.new(1, 0, 0, 22),
+            Position = UDim2.new(0, 0, -0.1, 0),
+            BackgroundColor3 = Theme.CyberCyan,
+            BackgroundTransparency = 0.80,
+            BorderSizePixel = 0,
+            ZIndex = 11,
+        }, InnerFx)
+        UILib.new("UIGradient", {
+            Rotation = 90,
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.85, 0.75),
+                NumberSequenceKeypoint.new(1, 0.20),
+            }),
+        }, ScanTrail)
+        UILib.new("Frame", {
+            Size = UDim2.new(1, 0, 0, 2),
+            Position = UDim2.new(0, 0, 1, -2),
+            BackgroundColor3 = Theme.CyberCyan,
+            BackgroundTransparency = 0.25,
+            BorderSizePixel = 0,
+            ZIndex = 12,
+        }, ScanTrail)
+
+        -- Glitch Flash Overlay (used on wrong/empty key)
+        local GlitchFlash = UILib.new("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Theme.ThreatRed,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 24,
+        }, InnerFx)
+
+        -- Expanding Unlock Shockwave Ring
+        local UnlockRing = UILib.new("Frame", {
+            Size = UDim2.fromOffset(20, 20),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.48),
+            BackgroundTransparency = 1,
+            Visible = false,
+            ZIndex = 25,
+        }, Card)
+        UILib.corner(UnlockRing, UDim.new(1, 0))
+        local unlockRingStroke = UILib.stroke(UnlockRing, Theme.CyberCyan, 3.0, 0.05)
+
+        -- 4 Cyberpunk HUD Corner Brackets
+        local function addBracket(xScale, xOff, yScale, yOff, flipX, flipY, col)
+            UILib.new("Frame", {
+                Size = UDim2.fromOffset(14, 2),
+                Position = UDim2.new(xScale, flipX and (xOff - 14) or xOff, yScale, yOff),
+                BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = 14,
+            }, Card)
+            UILib.new("Frame", {
+                Size = UDim2.fromOffset(2, 14),
+                Position = UDim2.new(xScale, flipX and (xOff - 2) or xOff, yScale, flipY and (yOff - 12) or yOff),
+                BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = 14,
+            }, Card)
+        end
+        addBracket(0, 8, 0, 42, false, false, Theme.CyberCyan)
+        addBracket(1, -8, 0, 42, true, false, Theme.SakuraPink)
+        addBracket(0, 8, 1, -10, false, true, Theme.SakuraPink)
+        addBracket(1, -8, 1, -10, true, true, Theme.CyberCyan)
+
+        -- Floating Cute Cyber-Sakura Perimeter VFX Layer
+        local KeyVfxLayer = UILib.new("Frame", {
+            Size = UDim2.new(1, 64, 1, 64),
+            Position = UDim2.fromOffset(-32, -32),
+            BackgroundTransparency = 1,
+            ClipsDescendants = false,
+            ZIndex = 22,
+        }, Card)
+        local keyPetals = {}
+        local keyEmojis = {"🌸", "✨", "⚡", "💖", "🐾", "💮", "✨", "🌸"}
+        for idx = 1, 8 do
+            keyPetals[idx] = UILib.new("TextLabel", {
+                Size = UDim2.fromOffset(20, 20),
+                BackgroundTransparency = 1,
+                Text = keyEmojis[idx],
+                TextSize = 15,
+                TextTransparency = 1,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Visible = false,
+                ZIndex = 22,
+            }, KeyVfxLayer)
+        end
+
+        -- Header Bar + Top-Right Un-Execute Close Button ("X")
+        local TopBar = UILib.new("Frame", {
+            Size = UDim2.new(1, 0, 0, 36),
+            BackgroundColor3 = Color3.fromRGB(10, 6, 20),
+            BackgroundTransparency = 0.08,
+            BorderSizePixel = 0,
+            Active = true,
+            ZIndex = 15,
+        }, Card)
+        UILib.corner(TopBar, UDim.new(0, 14))
+        UILib.gradient(TopBar, Color3.fromRGB(54, 16, 72), Color3.fromRGB(12, 16, 36), 0)
+
+        local HeaderDivider = UILib.new("Frame", {
+            Size = UDim2.new(1, -20, 0, 1),
+            Position = UDim2.fromOffset(10, 36),
+            BackgroundColor3 = Theme.CyberCyan,
+            BackgroundTransparency = 0.35,
+            BorderSizePixel = 0,
+            ZIndex = 15,
+        }, Card)
+        UILib.gradient(HeaderDivider, Theme.SakuraPink, Theme.CyberCyan, 0)
+
+        local OrbFrame = UILib.new("Frame", {
+            Size = UDim2.fromOffset(20, 20),
+            Position = UDim2.fromOffset(10, 8),
+            BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+            ZIndex = 16,
+        }, TopBar)
+        UILib.corner(OrbFrame, UDim.new(1, 0))
+        UILib.stroke(OrbFrame, Theme.CyberCyan, 1.2, 0.15)
+        local orbImg = UILib.new("ImageLabel", {
+            Size = UDim2.new(1.24, 0, 1.24, 0),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            BackgroundTransparency = 1,
+            ScaleType = Enum.ScaleType.Crop,
+            Image = "",
+            Visible = false,
+            ZIndex = 17,
+        }, OrbFrame)
+        UILib.corner(orbImg, UDim.new(1, 0))
+        pcall(function()
+            local getAsset = getcustomasset or getsynasset
+            if getAsset and isfile and isfile(YUI_ORB_FILE) then
+                orbImg.Image = getAsset(YUI_ORB_FILE)
+                orbImg.Visible = true
+            end
+        end)
+
+        UILib.new("TextLabel", {
+            Size = UDim2.new(1, -142, 1, 0),
+            Position = UDim2.fromOffset(36, 0),
+            BackgroundTransparency = 1,
+            Text = "🌸 YUI HUB  //  CYBER KEY GATE",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 16,
+        }, TopBar)
+
+        local LockBadge = UILib.new("TextLabel", {
+            Size = UDim2.fromOffset(72, 18),
+            Position = UDim2.new(1, -108, 0.5, -9),
+            BackgroundColor3 = Color3.fromRGB(28, 12, 42),
+            Text = "🔒 LOCKED",
+            TextColor3 = Theme.SakuraPink,
+            Font = Enum.Font.GothamBold,
+            TextSize = 8,
+            ZIndex = 16,
+        }, TopBar)
+        UILib.corner(LockBadge, UDim.new(1, 0))
+        local lockBadgeStroke = UILib.stroke(LockBadge, Theme.SakuraPink, 1, 0.25)
+
+        local CloseKeyBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(24, 20),
+            Position = UDim2.new(1, -30, 0.5, -10),
+            BackgroundColor3 = Color3.fromRGB(165, 28, 68),
+            Text = "X",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            ZIndex = 18,
+        }, TopBar)
+        UILib.corner(CloseKeyBtn, UDim.new(0, 6))
+        UILib.stroke(CloseKeyBtn, Theme.SakuraSoft, 1, 0.55)
+        UILib.attachPressSpring(CloseKeyBtn)
+
+        -- Cute Cyber-Sakura Center Avatar Emblem
+        local EmblemHolder = UILib.new("Frame", {
+            Size = UDim2.fromOffset(76, 76),
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, 48),
+            BackgroundTransparency = 1,
+            ZIndex = 14,
+        }, Card)
+        local EmblemRing = UILib.new("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.fromRGB(12, 8, 24),
+            BorderSizePixel = 0,
+            ZIndex = 14,
+        }, EmblemHolder)
+        UILib.corner(EmblemRing, UDim.new(1, 0))
+        local emblemStroke = UILib.new("UIStroke", {
+            Color = Color3.new(1, 1, 1),
+            Thickness = 2.4,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, EmblemRing)
+        local emblemStrokeGrad = UILib.gradient(emblemStroke, Theme.CyberCyan, Theme.SakuraPink, 0)
+
+        local AvatarCrop = UILib.new("Frame", {
+            Size = UDim2.new(1, -8, 1, -8),
+            Position = UDim2.fromOffset(4, 4),
+            BackgroundTransparency = 1,
+            ClipsDescendants = true,
+            ZIndex = 15,
+        }, EmblemRing)
+        UILib.corner(AvatarCrop, UDim.new(1, 0))
+        local AvatarImg = UILib.new("ImageLabel", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            ScaleType = Enum.ScaleType.Crop,
+            Image = "rbxassetid://6023426915",
+            ZIndex = 15,
+        }, AvatarCrop)
+        UILib.corner(AvatarImg, UDim.new(1, 0))
+        pcall(function()
+            local getAsset = getcustomasset or getsynasset
+            if getAsset and isfile and isfile(YUI_AVATAR_FILE) then
+                AvatarImg.Image = getAsset(YUI_AVATAR_FILE)
+            end
+        end)
+
+        local CuteTag = UILib.new("TextLabel", {
+            Size = UDim2.fromOffset(22, 22),
+            Position = UDim2.new(1, -16, 1, -18),
+            BackgroundColor3 = Color3.fromRGB(22, 10, 36),
+            Text = "🌸",
+            TextSize = 12,
+            ZIndex = 17,
+        }, EmblemHolder)
+        UILib.corner(CuteTag, UDim.new(1, 0))
+        UILib.stroke(CuteTag, Theme.SakuraPink, 1.2, 0.20)
+
+        UILib.new("TextLabel", {
+            Size = UDim2.new(1, -32, 0, 18),
+            Position = UDim2.fromOffset(16, 130),
+            BackgroundTransparency = 1,
+            Text = "PAID ACCESS  ✦  NEURAL VERIFICATION",
+            TextColor3 = Theme.SakuraSoft,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            ZIndex = 15,
+        }, Card)
+
+        -- Hacker Terminal Status Output Box
+        local TermBox = UILib.new("Frame", {
+            Size = UDim2.new(1, -40, 0, 26),
+            Position = UDim2.fromOffset(20, 154),
+            BackgroundColor3 = Color3.fromRGB(8, 7, 16),
+            BackgroundTransparency = 0.12,
+            BorderSizePixel = 0,
+            ZIndex = 15,
+        }, Card)
+        UILib.corner(TermBox, UDim.new(0, 7))
+        local termStroke = UILib.stroke(TermBox, Theme.Stroke, 1, 0.35)
+
+        local termBaseText = "> [SYS] AWAITING PAID KEY INPUT"
+        local TermLabel = UILib.new("TextLabel", {
+            Size = UDim2.new(1, -14, 1, 0),
+            Position = UDim2.fromOffset(8, 0),
+            BackgroundTransparency = 1,
+            Text = termBaseText .. "_",
+            TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.Code,
+            TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 16,
+        }, TermBox)
+
+        -- Key Input Box
+        local InputWrap = UILib.new("Frame", {
+            Size = UDim2.new(1, -40, 0, 38),
+            Position = UDim2.fromOffset(20, 190),
+            BackgroundColor3 = Color3.fromRGB(10, 8, 22),
+            BorderSizePixel = 0,
+            ZIndex = 15,
+        }, Card)
+        UILib.corner(InputWrap, UDim.new(0, 9))
+        local inputStroke = UILib.stroke(InputWrap, Theme.SakuraPink, 1.4, 0.25)
+
+        UILib.new("TextLabel", {
+            Size = UDim2.fromOffset(28, 38),
+            Position = UDim2.fromOffset(6, 0),
+            BackgroundTransparency = 1,
+            Text = "🔑",
+            TextSize = 14,
+            ZIndex = 16,
+        }, InputWrap)
+
+        local KeyInput = UILib.new("TextBox", {
+            Size = UDim2.new(1, -44, 1, -4),
+            Position = UDim2.fromOffset(36, 2),
+            BackgroundTransparency = 1,
+            Text = "",
+            PlaceholderText = "Type access key here...",
+            PlaceholderColor3 = Theme.Muted,
+            TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.Code,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ClearTextOnFocus = false,
+            ZIndex = 16,
+        }, InputWrap)
+
+        -- Strictly ONE button under where the key is typed in
+        local VerifyBtn = UILib.new("TextButton", {
+            Size = UDim2.new(1, -40, 0, 38),
+            Position = UDim2.fromOffset(20, 240),
+            BackgroundColor3 = Theme.HeaderAccent,
+            Text = "⚡ VERIFY & UNLOCK 🌸",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+            AutoButtonColor = false,
+            ZIndex = 16,
+        }, Card)
+        UILib.corner(VerifyBtn, UDim.new(0, 9))
+        UILib.gradient(VerifyBtn, Color3.fromRGB(245, 62, 148), Color3.fromRGB(98, 42, 188), 0)
+        local verifyStroke = UILib.stroke(VerifyBtn, Theme.CyberCyan, 1.5, 0.12)
+        UILib.attachPressSpring(VerifyBtn)
+
+        local dragConns = {}
+        local c1, c2 = Core.makeWindowDraggable(Card, {TopBar})
+        dragConns[1], dragConns[2] = c1, c2
+
+        local running, unlocked, closed, busy = true, false, false, false
+
+        local function cleanupKeyGate()
+            running = false
+            for i = #dragConns, 1, -1 do
+                pcall(function() dragConns[i]:Disconnect() end)
+                dragConns[i] = nil
+            end
+            if KeyGate.activeGui == KeyGui then KeyGate.activeGui = nil end
+            if KeyGate.abortActive then KeyGate.abortActive = nil end
+            pcall(function() KeyGui:Destroy() end)
+        end
+
+        KeyGate.abortActive = function()
+            closed = true
+            cleanupKeyGate()
+        end
+
+        -- Cyberpunk Neon Rotation + Matrix Rain + Scanline + Blink Loop
+        task.spawn(function()
+            local t0 = M.clock()
+            local lastBlink = 0
+            local cursorOn = true
+            while running and KeyGui.Parent do
+                local now = M.clock()
+                local t = now - t0
+                local rot = (t * 68) % 360
+                cardStrokeGrad.Rotation = rot
+                outerGlowGrad.Rotation = (rot * 0.7) % 360
+                emblemStrokeGrad.Rotation = (-rot * 1.15) % 360
+                if orbImg.Visible then
+                    orbImg.Rotation = (t * 54) % 360
+                end
+                OuterGlow.BackgroundTransparency = 0.84 + 0.08 * M.sin(t * 2.4)
+
+                -- Smooth cyberpunk laser scanline sweep
+                local scanPhase = (t * 0.44) % 1.25
+                ScanTrail.Position = UDim2.new(0, 0, -0.08 + scanPhase, 0)
+
+                -- Matrix code rain update
+                for i = 1, #matrixCols do
+                    local mc = matrixCols[i]
+                    mc.y += mc.spd * 0.045
+                    if mc.y > 1.08 then
+                        mc.y = -0.22
+                        mc.lbl.Text = MATRIX_GLYPHS[math.random(1, #MATRIX_GLYPHS)]
+                    end
+                    mc.lbl.Position = UDim2.new(mc.xScale, -29, mc.y, 0)
+                end
+
+                -- Blinking hacker terminal cursor
+                if now - lastBlink >= 0.42 then
+                    lastBlink = now
+                    cursorOn = not cursorOn
+                    TermLabel.Text = termBaseText .. (cursorOn and "_" or " ")
+                end
+                task.wait(0.045)
+            end
+        end)
+
+        -- Cute Cyber-Sakura Perimeter Particles Loop
+        task.spawn(function()
+            local pIdx = 1
+            while running and KeyGui.Parent do
+                local petal = keyPetals[pIdx]
+                pIdx = (pIdx % #keyPetals) + 1
+                local side = math.random(1, 4)
+                local sx = (side <= 2) and math.random(10, 460) or ((side == 3) and 8 or 476)
+                local sy = (side >= 3) and math.random(10, 360) or ((side == 1) and 8 or 370)
+                petal.Position = UDim2.fromOffset(sx, sy)
+                petal.TextTransparency = 0.10
+                petal.Rotation = 0
+                petal.Visible = true
+                TweenService:Create(petal, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+                    Position = UDim2.fromOffset(sx + math.random(-48, 48), sy + ((side == 1) and 68 or -68)),
+                    TextTransparency = 1,
+                    Rotation = math.random(-150, 150),
+                }):Play()
+                task.wait(0.32)
+            end
+        end)
+
+        local attemptVerify
+        KeyInput.Focused:Connect(function()
+            if not running or unlocked then return end
+            TweenService:Create(inputStroke, TweenInfo.new(0.16), {Color = Theme.CyberCyan, Transparency = 0.02}):Play()
+        end)
+        KeyInput.FocusLost:Connect(function(enterPressed)
+            if not running or unlocked then return end
+            TweenService:Create(inputStroke, TweenInfo.new(0.16), {Color = Theme.SakuraPink, Transparency = 0.25}):Play()
+            if enterPressed and attemptVerify then
+                task.spawn(attemptVerify)
+            end
+        end)
+
+        local function playDenyVfx(errMsg)
+            termBaseText = errMsg
+            TermLabel.Text = errMsg .. "_"
+            TermLabel.TextColor3 = Theme.ThreatRed
+            termStroke.Color = Theme.ThreatRed
+            inputStroke.Color = Theme.ThreatRed
+            verifyStroke.Color = Theme.ThreatRed
+            LockBadge.Text = "❌ DENIED"
+            LockBadge.TextColor3 = Theme.ThreatRed
+            lockBadgeStroke.Color = Theme.ThreatRed
+            GlitchFlash.BackgroundTransparency = 0.72
+            TweenService:Create(GlitchFlash, TweenInfo.new(0.30, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                BackgroundTransparency = 1,
+            }):Play()
+
+            -- Rapid cyber-shake VFX
+            local basePos = Card.Position
+            for _, dx in ipairs({-10, 10, -8, 8, -4, 0}) do
+                if not running or not Card.Parent then break end
+                Card.Position = UDim2.new(basePos.X.Scale, basePos.X.Offset + dx, basePos.Y.Scale, basePos.Y.Offset)
+                task.wait(0.035)
+            end
+            task.delay(0.85, function()
+                if running and not unlocked and KeyGui.Parent then
+                    LockBadge.Text = "🔒 LOCKED"
+                    LockBadge.TextColor3 = Theme.SakuraPink
+                    lockBadgeStroke.Color = Theme.SakuraPink
+                    termStroke.Color = Theme.Stroke
+                    inputStroke.Color = Theme.SakuraPink
+                    verifyStroke.Color = Theme.CyberCyan
+                end
+            end)
+        end
+
+        attemptVerify = function()
+            if not running or unlocked or closed or busy then return end
+            Core.playMeowSFX()
+            local typed = tostring(KeyInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            if typed == "" then
+                busy = true
+                playDenyVfx("> [ERR] KEY EMPTY — ENTER ACCESS KEY")
+                busy = false
+                return
+            end
+            if typed ~= VALID_ACCESS_KEY then
+                busy = true
+                playDenyVfx("> [ERR] WRONG KEY — ACCESS DENIED")
+                busy = false
+                return
+            end
+
+            -- Exact Key "YUI" Verified -> Cyber Unlock VFX Burst -> Launch AI Scanner
+            unlocked = true
+            busy = true
+            KeyInput.TextEditable = false
+            VerifyBtn.Active = false
+            VerifyBtn.Text = "✨ ACCESS GRANTED ✨"
+            termBaseText = "> [OK] KEY VERIFIED :: LAUNCHING AI SCANNER"
+            TermLabel.Text = termBaseText .. "..."
+            TermLabel.TextColor3 = Theme.Green
+            termStroke.Color = Theme.Green
+            inputStroke.Color = Theme.Green
+            verifyStroke.Color = Theme.Green
+            LockBadge.Text = "🔓 UNLOCKED"
+            LockBadge.TextColor3 = Theme.Green
+            lockBadgeStroke.Color = Theme.Green
+
+            -- Expanding Neon Shockwave Ring + Cute Sakura Burst
+            UnlockRing.Visible = true
+            UnlockRing.Size = UDim2.fromOffset(30, 30)
+            unlockRingStroke.Color = Theme.CyberCyan
+            unlockRingStroke.Transparency = 0.05
+            TweenService:Create(UnlockRing, TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                Size = UDim2.fromOffset(480, 480),
+            }):Play()
+            TweenService:Create(unlockRingStroke, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                Transparency = 1,
+            }):Play()
+
+            for i = 1, #keyPetals do
+                local p = keyPetals[i]
+                local ang = ((i - 1) / #keyPetals) * (2 * M.pi)
+                p.Position = UDim2.fromOffset(244, 190)
+                p.TextTransparency = 0
+                p.Visible = true
+                TweenService:Create(p, TweenInfo.new(0.48, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                    Position = UDim2.fromOffset(244 + M.cos(ang) * 185, 190 + M.sin(ang) * 145),
+                    TextTransparency = 1,
+                    Rotation = math.random(-180, 180),
+                }):Play()
+            end
+
+            task.delay(0.48, function()
+                if closed then return end
+                TweenService:Create(cardScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Scale = baseScale * 0.80}):Play()
+                TweenService:Create(Backdrop, TweenInfo.new(0.22), {BackgroundTransparency = 1}):Play()
+                task.wait(0.24)
+                if closed then return end
+                cleanupKeyGate()
+                if onUnlock then
+                    local okU, errU = xpcall(onUnlock, debug.traceback)
+                    if not okU then warn("[YuiHub] Post-key launch error: " .. tostring(errU)) end
+                end
+            end)
+        end
+
+        VerifyBtn.MouseButton1Click:Connect(function()
+            task.spawn(attemptVerify)
+        end)
+
+        -- Close Button (Top Right) -> Completely Un-Execute Script
+        CloseKeyBtn.MouseButton1Click:Connect(function()
+            if closed or unlocked then return end
+            closed = true
+            Core.playMeowSFX()
+            TweenService:Create(cardScale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = baseScale * 0.82}):Play()
+            TweenService:Create(Backdrop, TweenInfo.new(0.16), {BackgroundTransparency = 1}):Play()
+            task.delay(0.17, function()
+                cleanupKeyGate()
+                if onAbort then pcall(onAbort) end
+            end)
+        end)
+    end
+end
+
+----------------------------------------------------------------
 -- Modular Per-Tab UI Builders (Isolates Compiler Protos & Prevents Blank UI)
 ----------------------------------------------------------------
 local UIBuilders = {}
@@ -11478,15 +12148,15 @@ do
         UI.strAvgLine = createStatusLabel(P, "Str Ø: --/s | --/m | --/h | --/d | --/w | --/mo | --/y", Theme.Text, false, 8)
         UI.durAvgLine = createStatusLabel(P, "Dura Ø: --/s | --/m | --/h | --/d | --/w | --/mo | --/y", Theme.Text, false, 8)
         createSmallBtn(P, "Reset Calcs", Theme.Red, Telemetry.resetStrength)
-        UI.recSpeedLabel = createStatusLabel(P, "Mode: Default (468/s) | Anti-Lag: ON | Limiter: LOCKED", Theme.CyberCyan, false, 9)
+        UI.recSpeedLabel = createStatusLabel(P, "Mode: Default (200/s) | Anti-Lag: ON | Ping Guard: ON", Theme.CyberCyan, false, 9)
 
         local OVERLORD_MODES = {
-            {name = "Default",      label = "Default (468)",      rate = 468},
-            {name = "Ultra",        label = "Ultra (850/s)",      rate = 850},
-            {name = "Ultra Plus",   label = "Ultra Plus (1.65K)", rate = 1650},
-            {name = "Overlord",     label = "Overlord (2.8K)",    rate = 2800},
-            {name = "Overlord Max", label = "Overlord Max (4.8K)", rate = 4800},
-            {name = "Custom",       label = "Custom (Typed)",     rate = nil},
+            {name = "Default",      label = "Default (200/s)",     rate = 200},
+            {name = "Ultra",        label = "Ultra (320/s)",       rate = 320},
+            {name = "Ultra Plus",   label = "Ultra Plus (468/s)",  rate = 468},
+            {name = "Overlord",     label = "Overlord (650/s)",    rate = 650},
+            {name = "Overlord Max", label = "Overlord Max (900/s)", rate = 900},
+            {name = "Custom",       label = "Custom (Typed)",      rate = nil},
         }
         local REP_GROUP = {"AutoRep", "AIFastRep", "FastRep"}
         local function onRepChanged()
@@ -11519,15 +12189,15 @@ do
             end
         end
 
-        createToggle(P, "Strength", "Auto Reps", "AutoRep", REP_GROUP, onRepChanged, "automaticly reps for you")
-        createToggle(P, "Strength", "AI Auto Fast Reps", "AIFastRep", REP_GROUP, onRepChanged, "adaptive ping & FPS governed fast reps")
-        createToggle(P, "Strength", "Fast Reps (Uses Set Speed / Mode)", "FastRep", REP_GROUP, onRepChanged, "runs exact typed Rep Speed or selected Overlord Mode")
+        createToggle(P, "Strength", "Auto Reps", "AutoRep", REP_GROUP, onRepChanged)
+        createToggle(P, "Strength", "AI Auto Fast Reps", "AIFastRep", REP_GROUP, onRepChanged)
+        createToggle(P, "Strength", "Fast Reps", "FastRep", REP_GROUP, onRepChanged)
 
         local overlordOpen = false
         local OverlordToggleBtn = UILib.new("TextButton", {
             Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
             BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0,
-            Text = "⚡ Overlord Mode: Default (468)  v", TextColor3 = Theme.CyberCyan,
+            Text = "⚡ Overlord Mode: Default (200/s)  v", TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
         UILib.corner(OverlordToggleBtn, UDim.new(0, 7))
@@ -11620,7 +12290,7 @@ do
         createToggle(P, "Strength", "Anti-Lag Popups & VFX Shield", "RepAntiLag", nil, function(on)
             Perf.syncRepPopupShield()
             if on then task.defer(Perf.sweepRepPopups) end
-        end, "eliminates Strength, Durability/Endurance & Agility popup lag at extreme rep speeds")
+        end)
 
         local function applyTypedRepSpeed(rawText, isFinalCommit)
             local parsed = Core.parseSmartInput(rawText)
@@ -11655,23 +12325,23 @@ do
                 return (n >= 10000000) and Core.fmt(n) or tostring(n)
             elseif isFinalCommit then
                 Config.RepLimiterOpen = false
-                Config.RepSpeed = 468
+                Config.RepSpeed = 200
                 Config.RepBurstMode = "Default"
                 refreshOverlordUI()
-                return "468"
+                return "200"
             end
             return nil
         end
 
-        UI.repSpeedInput = createNumberInput(P, "Set Rep Speed (Default: 468 | 100% = Open)", "RepSpeed", 1, nil, true, function()
+        UI.repSpeedInput = createNumberInput(P, "Set Rep Speed", "RepSpeed", 1, nil, true, function()
             Runtime.SessionTokens.rep += 1; Core.forceKillAllRepWorkers()
             Runtime.RepGateOpen = (Config.AutoRep or Config.AIFastRep or Config.FastRep)
         end, false, function(valOrParsed)
             if type(valOrParsed) == "number" then
-                return (Config.RepLimiterOpen or valOrParsed == M.huge) and "100% [OPEN]" or tostring(M.floor(valOrParsed))
+                return (Config.RepLimiterOpen or valOrParsed == M.huge) and "100% [SAFE MAX]" or tostring(M.floor(valOrParsed))
             end
             programmaticSpeedEdit = true
-            local formatted = applyTypedRepSpeed(UI.repSpeedInput and UI.repSpeedInput.Text or "468", true) or "468"
+            local formatted = applyTypedRepSpeed(UI.repSpeedInput and UI.repSpeedInput.Text or "200", true) or "200"
             if UI.repSpeedInput then UI.repSpeedInput.TextColor3 = Theme.CyberCyan end
             task.defer(function() programmaticSpeedEdit = false end)
             return formatted
@@ -11701,7 +12371,7 @@ do
         UI.rebProgLine   = createStatusLabel(P, "Next Rebirth: 0% (0 / 25K Str) | ETA: --", Theme.CyberCyan, false, 8)
         UI.rebAvgLine    = createStatusLabel(P, "Average: --/6s | --/h | --/d | --/w | --/mo | --/y", Theme.Text, false, 8)
         createSmallBtn(P, "Reset Calcs", Theme.Red, Telemetry.resetRebirth)
-        createToggle(P, "Rebirth", "Auto Rebirth (6.00s Legit Gamepass Pace)", "AutoRebirth", nil, function(state)
+        createToggle(P, "Rebirth", "Auto Rebirth", "AutoRebirth", nil, function(state)
             Runtime.SessionTokens.reb += 1
             Telemetry.rebCycleDuration = LEGIT_GAMEPASS_REBIRTH_COOLDOWN
             if state and Telemetry.enforceRebirthTarget(Telemetry.getStatNum("Rebirths"), true) then
@@ -11709,7 +12379,7 @@ do
             end
             task.defer(Remotes.refresh, false)
         end)
-        createToggle(P, "Rebirth", "Threshold Guard (Wait Until Str Ready)", "SmartRebirthGuard", nil, nil)
+        createToggle(P, "Rebirth", "Threshold Guard", "SmartRebirthGuard", nil, nil)
         createToggle(P, "Rebirth", "Target Rebirth", "RebirthTargetEnabled", nil, function(state)
             if state then
                 Telemetry.gamepassAutoRebDisabled = false
@@ -11718,7 +12388,7 @@ do
                 Telemetry.rebTargetReached = false
                 Telemetry.gamepassAutoRebDisabled = false
             end
-        end, "stops Auto Rebirth & gamepass Auto Rebirth once target is met")
+        end)
 
         local programmaticTargetEdit = false
         local function formatRebTarget(n)
@@ -11752,7 +12422,7 @@ do
             return nil
         end
 
-        UI.rebTargetInput = createNumberInput(P, "Rebirth Target (0 - Googol | Inf)", "RebirthTargetValue", 0, nil, true, function()
+        UI.rebTargetInput = createNumberInput(P, "Rebirth Target", "RebirthTargetValue", 0, nil, true, function()
             if Config.RebirthTargetEnabled then
                 Telemetry.enforceRebirthTarget(Telemetry.getStatNum("Rebirths"), true)
             end
@@ -11799,10 +12469,10 @@ do
             end
         end
 
-        createToggle(P, "Punch", "Auto Punch", "AutoPunch", nil, onPunchChanged, "turbo alternating punch + anti-twist smooth animation")
+        createToggle(P, "Punch", "Auto Punch", "AutoPunch", nil, onPunchChanged)
         createToggle(P, "Punch", "Freeze Character", "FreezeCharacter", nil, function(on)
             CharPhysics.applyFreeze(on)
-        end, "locks character firmly in place (toggle on/off anytime)")
+        end)
     end
 
     function UIBuilders.Boss(P, ctx)
@@ -11889,7 +12559,7 @@ do
             refreshBossChoiceHighlights()
         end)
 
-        createToggle(P, "Boss", "Auto Kill Boss (Auto Evade + Fast Punch)", "AutoKillBoss", nil, function(on)
+        createToggle(P, "Boss", "Auto Kill Boss", "AutoKillBoss", nil, function(on)
             Runtime.SessionTokens.boss += 1
             BossEngine.evadingAOE = false
             BossEngine.evadeHoldCF = nil
@@ -11930,7 +12600,7 @@ do
                 end
                 Combat.restoreJoints()
             end
-        end, "targets live bosses, evades detected attacks at floor level, then resumes punching")
+        end)
     end
 
     function UIBuilders.Reward(P, ctx)
@@ -11955,8 +12625,8 @@ do
                     RewardEngine.runAutoCollectPass(true)
                 end)
             end
-        end, "remote-only: collects only when quest/daily/time reward is ready")
-        createToggle(P, "Reward", "Auto Spin Reward (Fortune Wheel)", "AutoSpinReward", nil, function(on)
+        end)
+        createToggle(P, "Reward", "Auto Spin Reward", "AutoSpinReward", nil, function(on)
             Runtime.SessionTokens.spin += 1; RewardEngine.isWheelSpinning = false
             if on then
                 RewardEngine.lastSpinAttempt = 0
@@ -11965,7 +12635,7 @@ do
                 RewardEngine.invalidateGuiCache(true)
                 task.spawn(RewardEngine.stepAutoSpin)
             end
-        end, "remote-only: spins fortune wheel only when spins > 0")
+        end)
     end
 
     function UIBuilders.Visual(P, ctx)
@@ -12006,33 +12676,29 @@ do
         purgeBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); Perf.purgeMemory() end)
         rstBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); Perf.resetBaseline() end)
 
-        createToggle(P, "Perf Stats", "⚡ Zero-Freeze Script Optimizer (Auto Anti-Lag)", "ScriptZeroLag", nil, Perf.setScriptZeroLag,
-            "hard frame-slice guard + pauses heavy UI VFX & background scans under load")
-        createToggle(P, "Perf Stats", "🧠 AI Performance Mode (Zero-GFX Governor)", "AIPerfMode", nil, Perf.setAIPerfMode,
-            "headroom-only incremental GC, physics sleep & frame-protect (no gfx change)")
-        createToggle(P, "Perf Stats", "🥔 FPS Booster (Chunked Potato GFX · Zero-Freeze)", "FPSBoost", nil, Perf.setFPSBoost,
-            "time-budgeted apply & restore so toggling ON/OFF never freezes")
-        createToggle(P, "Perf Stats", "🖥️ Disable 3D Rendering (OLED Black Battery Saver)", "Disable3DRender", nil, Perf.setDisable3DRender,
-            "pure pitch-black screen + 3D off for max AFK FPS & battery health")
+        createToggle(P, "Perf Stats", "⚡ Zero-Freeze Script Optimizer", "ScriptZeroLag", nil, Perf.setScriptZeroLag)
+        createToggle(P, "Perf Stats", "🧠 AI Performance Mode", "AIPerfMode", nil, Perf.setAIPerfMode)
+        createToggle(P, "Perf Stats", "🥔 FPS Booster", "FPSBoost", nil, Perf.setFPSBoost)
+        createToggle(P, "Perf Stats", "🖥️ Disable 3D Rendering", "Disable3DRender", nil, Perf.setDisable3DRender)
         createToggle(P, "Perf Stats", "🌫️ Remove Fog & Atmosphere", "RemoveFog", nil, Perf.setRemoveFog)
-        createToggle(P, "Perf Stats", "📡 Ping Booster (Replication Focus & 0ms Lag)", "PingBoost", nil, Perf.setPingBoost)
-        createNumberInput(P, "FPS Cap (0 = Unlocked | Max: 1000)", "FPSCap", 0, 1000, false, function(v) Perf.applyFPSCap(v, false) end)
-        createNumberInput(P, "Cycle Jump / FPS Jump (1x - 100x Real Uncap)", "CycleJump", 1, 100, false, Perf.applyCycleSettings)
-        createNumberInput(P, "Cycle Rate (CPU Slice & Workers: 50% - 1000%)", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
+        createToggle(P, "Perf Stats", "📡 Ping Booster", "PingBoost", nil, Perf.setPingBoost)
+        createNumberInput(P, "FPS Cap", "FPSCap", 0, 1000, false, function(v) Perf.applyFPSCap(v, false) end)
+        createNumberInput(P, "Cycle Jump / FPS Jump", "CycleJump", 1, 100, false, Perf.applyCycleSettings)
+        createNumberInput(P, "Cycle Rate", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
     end
 
     function UIBuilders.Misc(P, ctx)
         local createStatusLabel, createToggle, createNumberInput = ctx.createStatusLabel, ctx.createToggle, ctx.createNumberInput
         createStatusLabel(P, "Character Physics, Movement & Size Overrides", Theme.CyberCyan, false, 9)
-        createToggle(P, "Misc", "Fly (3D Camera Flight · Space/Shift)", "FlyEnabled", nil, function(on) if not on then CharPhysics.destroyFly() end end)
-        createNumberInput(P, "Fly Speed (0 to Inf | Default: 80)", "FlySpeed", 0, nil, true)
-        createToggle(P, "Misc", "Walk on Water (Terrain & Ocean Surface)", "WalkOnWater", nil, CharPhysics.setWalkOnWater)
-        createToggle(P, "Misc", "Walk Speed (Bypass Agility Requirement)", "WalkSpeedEnabled", nil, CharPhysics.applyWalkSpeed)
-        createNumberInput(P, "Walk Speed Value (0 to Inf | Default: 100)", "WalkSpeedValue", 0, nil, true, function()
+        createToggle(P, "Misc", "Fly", "FlyEnabled", nil, function(on) if not on then CharPhysics.destroyFly() end end)
+        createNumberInput(P, "Fly Speed", "FlySpeed", 0, nil, true)
+        createToggle(P, "Misc", "Walk on Water", "WalkOnWater", nil, CharPhysics.setWalkOnWater)
+        createToggle(P, "Misc", "Walk Speed", "WalkSpeedEnabled", nil, CharPhysics.applyWalkSpeed)
+        createNumberInput(P, "Walk Speed Value", "WalkSpeedValue", 0, nil, true, function()
             if Config.WalkSpeedEnabled then CharPhysics.applyWalkSpeed() end
         end)
-        createToggle(P, "Misc", "Size Override (Bypass Strength Requirement)", "SizeEnabled", nil, CharPhysics.applySize)
-        createNumberInput(P, "Character Size (NaN / 0 to Inf | Default: 2)", "SizeValue", 0, nil, true, function()
+        createToggle(P, "Misc", "Size Override", "SizeEnabled", nil, CharPhysics.applySize)
+        createNumberInput(P, "Character Size", "SizeValue", 0, nil, true, function()
             if Config.SizeEnabled then CharPhysics.applySize() end
         end, true)
     end
@@ -12043,21 +12709,21 @@ do
         UI.setCopyLabel = createStatusLabel(P, "Copy Target: " .. Remotes.copyProfile, Theme.CyberCyan, false, 9)
         UI.setAfkLabel  = createStatusLabel(P, Config.AntiAFK and "Anti-AFK: ACTIVE (Protected · 0 kicks blocked)" or "Anti-AFK: OFF (Idle kick unprotected)", Config.AntiAFK and Theme.Green or Theme.Yellow, true, 9)
 
-        createToggle(P, "Settings", "🛡️ Anti-AFK (Prevent 20m Idle Kick)", "AntiAFK", nil, function(on)
+        createToggle(P, "Settings", "🛡️ Anti-AFK", "AntiAFK", nil, function(on)
             if UI.setAfkLabel then
                 UI.setAfkLabel.Text = on
                     and M.fmtStr("Anti-AFK: ACTIVE (Protected · %d kicks blocked)", Runtime.antiAfkBlocked)
                     or "Anti-AFK: OFF (Idle kick unprotected)"
                 UI.setAfkLabel.TextColor3 = on and Theme.Green or Theme.Yellow
             end
-        end, "blocks Roblox 20m idle disconnect via VirtualUser + periodic keepalive")
+        end)
 
         local realName = (Player.DisplayName and Player.DisplayName ~= "") and Player.DisplayName or Player.Name
         local drawerOpen = false
         local HideBtn = UILib.new("TextButton", {
             Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
             BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0,
-            Text = Config.HideNameEnabled and ("🎭 Hide Name: " .. Config.HideNameAlias .. "  v") or "🎭 Hide Name: OFF (Click to Choose)  v",
+            Text = Config.HideNameEnabled and ("🎭 Hide Name: " .. Config.HideNameAlias .. "  v") or "🎭 Hide Name: OFF  v",
             TextColor3 = Config.HideNameEnabled and Theme.SakuraPink or Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
         UILib.corner(HideBtn, UDim.new(0, 7))
@@ -12086,7 +12752,7 @@ do
                 BtnJp.BackgroundColor3 = (Config.HideNameAlias == "アノニマス") and Theme.TabPill or Color3.fromRGB(48, 28, 74)
                 BtnReal.BackgroundColor3 = Color3.fromRGB(28, 52, 64)
             else
-                HideBtn.Text = M.fmtStr("🎭 Hide Name: %s (Original)  %s", realName, drawerOpen and "^" or "v")
+                HideBtn.Text = M.fmtStr("🎭 Hide Name: %s  %s", realName, drawerOpen and "^" or "v")
                 HideBtn.TextColor3 = Theme.Text
                 BtnEn.BackgroundColor3 = Color3.fromRGB(48, 28, 74); BtnJp.BackgroundColor3 = Color3.fromRGB(48, 28, 74); BtnReal.BackgroundColor3 = Theme.TabPill
             end
@@ -12096,11 +12762,91 @@ do
         BtnJp.MouseButton1Click:Connect(function() Core.playMeowSFX(); Config.HideNameEnabled = true; Config.HideNameAlias = "アノニマス"; refreshHideUi(); Visuals.refreshHideNames() end)
         BtnReal.MouseButton1Click:Connect(function() Core.playMeowSFX(); Config.HideNameEnabled = false; Visuals.restoreHiddenNames(); refreshHideUi() end)
 
-        local RefreshBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(48, 28, 74), Text = "🔄 Refresh Script (Reset All OFF & Reload Clean)", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
+        local RejoinBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(22, 46, 72), Text = "🔁 Rejoin Server", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
+        UILib.corner(RejoinBtn, UDim.new(0, 7)); UILib.stroke(RejoinBtn, Theme.CyberCyan, 1.15); UILib.attachPressSpring(RejoinBtn)
+
+        local RefreshBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(48, 28, 74), Text = "🔄 Refresh Script", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
         UILib.corner(RefreshBtn, UDim.new(0, 7)); UILib.stroke(RefreshBtn, Theme.CyberCyan, 1); UILib.attachPressSpring(RefreshBtn)
 
-        local KillBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Theme.Red, Text = "💀 Kill Switch (Turn Off All & Restore Default Gfx)", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
+        local KillBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Theme.Red, Text = "💀 Kill Switch", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
         UILib.corner(KillBtn, UDim.new(0, 7)); UILib.attachPressSpring(KillBtn)
+
+        -- Exact Same-Server Rejoin Confirmation Modal
+        UI.RejoinConfirmTab = UILib.new("Frame", {Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(9, 7, 15), BackgroundTransparency = 0.05, Visible = false, Active = true, ZIndex = 50}, UI.Main)
+        UILib.corner(UI.RejoinConfirmTab, UDim.new(0, 12))
+        local RejoinCard = UILib.new("Frame", {Size = UDim2.fromOffset(296, 150), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = Theme.BgGlass, BorderSizePixel = 0, ZIndex = 51}, UI.RejoinConfirmTab)
+        UILib.corner(RejoinCard, UDim.new(0, 10)); UILib.stroke(RejoinCard, Theme.CyberCyan, 1.8)
+        UILib.new("TextLabel", {
+            Size = UDim2.new(1, -24, 0, 68), Position = UDim2.fromOffset(12, 14), BackgroundTransparency = 1,
+            Text = "Are you sure you want to rejoin?", TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold, TextSize = 15, TextWrapped = true, ZIndex = 52,
+        }, RejoinCard)
+
+        local RejoinNoBtn = UILib.new("TextButton", {Size = UDim2.fromOffset(118, 34), Position = UDim2.new(0, 16, 1, -46), BackgroundColor3 = Theme.Card, Text = "No", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 52}, RejoinCard)
+        UILib.corner(RejoinNoBtn, UDim.new(0, 7)); UILib.stroke(RejoinNoBtn, Theme.Stroke, 1.2); UILib.attachPressSpring(RejoinNoBtn)
+        local RejoinYesBtn = UILib.new("TextButton", {Size = UDim2.fromOffset(118, 34), Position = UDim2.new(1, -134, 1, -46), BackgroundColor3 = Color3.fromRGB(28, 128, 114), Text = "Yes", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 52}, RejoinCard)
+        UILib.corner(RejoinYesBtn, UDim.new(0, 7)); UILib.stroke(RejoinYesBtn, Theme.CyberCyan, 1.2); UILib.attachPressSpring(RejoinYesBtn)
+
+        local rejoinInFlight = false
+        local function executeExactServerRejoin()
+            if rejoinInFlight then return end
+            rejoinInFlight = true
+            RejoinBtn.Active = false
+            RejoinBtn.Text = "🔁 Rejoining Same Server..."
+            local placeId = game.PlaceId
+            local jobId = game.JobId
+            if not jobId or jobId == "" then
+                RejoinBtn.Text = "⚠️ No Server JobId Found"
+                task.delay(2.0, function()
+                    rejoinInFlight = false
+                    if RejoinBtn and RejoinBtn.Parent then
+                        RejoinBtn.Active = true
+                        RejoinBtn.Text = "🔁 Rejoin Server"
+                    end
+                end)
+                return
+            end
+
+            local tpSvc = Services.TeleportService
+            local retries = 0
+            local failConn = nil
+            local function doTeleportExact()
+                local okT, errT = pcall(function()
+                    tpSvc:TeleportToPlaceInstance(placeId, jobId, Player)
+                end)
+                if not okT then
+                    retries += 1
+                    if retries <= 3 then
+                        task.delay(1.2, doTeleportExact)
+                    else
+                        if failConn then pcall(function() failConn:Disconnect() end); failConn = nil end
+                        rejoinInFlight = false
+                        if RejoinBtn and RejoinBtn.Parent then
+                            RejoinBtn.Active = true
+                            RejoinBtn.Text = "🔁 Rejoin Server"
+                        end
+                    end
+                end
+            end
+
+            pcall(function()
+                failConn = Core.track(tpSvc.TeleportInitFailed:Connect(function(plr)
+                    if plr ~= Player or not rejoinInFlight then return end
+                    retries += 1
+                    if retries <= 3 then
+                        task.delay(1.2, doTeleportExact)
+                    else
+                        if failConn then pcall(function() failConn:Disconnect() end); failConn = nil end
+                        rejoinInFlight = false
+                        if RejoinBtn and RejoinBtn.Parent then
+                            RejoinBtn.Active = true
+                            RejoinBtn.Text = "🔁 Rejoin Server"
+                        end
+                    end
+                end))
+            end)
+            doTeleportExact()
+        end
 
         UI.KillConfirmTab = UILib.new("Frame", {Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(9, 7, 15), BackgroundTransparency = 0.05, Visible = false, Active = true, ZIndex = 50}, UI.Main)
         UILib.corner(UI.KillConfirmTab, UDim.new(0, 12))
@@ -12113,8 +12859,17 @@ do
         local YesBtn = UILib.new("TextButton", {Size = UDim2.fromOffset(112, 34), Position = UDim2.new(1, -126, 1, -44), BackgroundColor3 = Theme.Red, Text = "yes🙂‍↕️", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 52}, ConfirmCard)
         UILib.corner(YesBtn, UDim.new(0, 7)); UILib.attachPressSpring(YesBtn)
 
+        RejoinBtn.MouseButton1Click:Connect(function()
+            if rejoinInFlight then return end
+            Core.playMeowSFX()
+            UI.KillConfirmTab.Visible = false
+            UI.RejoinConfirmTab.Visible = true
+        end)
+        RejoinNoBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.RejoinConfirmTab.Visible = false end)
+        RejoinYesBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.RejoinConfirmTab.Visible = false; task.spawn(executeExactServerRejoin) end)
+
         RefreshBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); task.spawn(onRefresh) end)
-        KillBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.KillConfirmTab.Visible = true end)
+        KillBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.RejoinConfirmTab.Visible = false; UI.KillConfirmTab.Visible = true end)
         NoBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.KillConfirmTab.Visible = false end)
         YesBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.KillConfirmTab.Visible = false; task.spawn(onKill) end)
     end
@@ -12425,16 +13180,17 @@ local function startLoops()
     -- 1. ZERO-LAG BURST REPS + TELEMETRY + LOW-LAG RENDER STEP
     do
         local carryRemainder, autoRepAcc, activeToken = 0, 0, Runtime.SessionTokens.rep
-        local repPingScale = 1.0
-        local aiEvalT, aiStartT, aiPrevPing, aiPrevStatSum = 0, 0, 0, 0
+        local fastRepCap, fastRepEvalT, fastRepPrevPing, fastRepDrainUntil, fastRepDrainHardEnd = 200, 0, 0, 0, 0
+        local fastRepStableSec = 0
+        local aiEvalT, aiStartT, aiPrevPing, aiPrevStatSum, aiDrainUntil = 0, 0, 0, 0, 0
         local aiBestSafeRate, aiBestGainRate, aiFlatGainStreak, aiStableSec = 180, 0, 0, 0
         local calibCheckT, calibPrevSum, lastRewardSpinScan = M.clock(), 0, 0
         local REP_PRESET_RATES = {
-            Default = 468,
-            Ultra = 850,
-            ["Ultra Plus"] = 1650,
-            Overlord = 2800,
-            ["Overlord Max"] = 4800,
+            Default = 200,
+            Ultra = 320,
+            ["Ultra Plus"] = 468,
+            Overlord = 650,
+            ["Overlord Max"] = 900,
         }
 
         local function runRepCalibration(remote, nowT)
@@ -12517,8 +13273,19 @@ local function startLoops()
                 Core.forceKillAllRepWorkers()
                 Runtime.RepGateOpen = (Config.FastRep or Config.AIFastRep or Config.AutoRep)
                 Perf.syncRepPopupShield()
-                carryRemainder = 0; autoRepAcc = 0; repPingScale = 1.0
+                carryRemainder = 0; autoRepAcc = 0
                 local nowInit = M.clock()
+                local rawTargetInit = tonumber(Config.RepSpeed) or 200
+                local initPreset = (Config.RepBurstMode ~= "Custom") and REP_PRESET_RATES[Config.RepBurstMode] or nil
+                local initGoal = (Config.RepLimiterOpen or rawTargetInit == M.huge) and 1200 or M.min(1200, initPreset or M.max(1, M.floor(rawTargetInit)))
+                -- Soft ramp start at <= 320/s so switching to Overlord/Max never causes an instant cold-start ping spike
+                fastRepCap = M.min(initGoal, 320)
+                fastRepEvalT = nowInit
+                fastRepPrevPing = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
+                fastRepDrainUntil = 0; fastRepDrainHardEnd = 0; fastRepStableSec = 0
+                aiDrainUntil = 0
+                Telemetry.fastRepEffRate = fastRepCap
+                Telemetry.fastRepState = (fastRepCap < initGoal) and "RAMPING" or "LOCKED"
                 calibCheckT = nowInit
                 calibPrevSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
                 if Config.AIFastRep then
@@ -12560,52 +13327,110 @@ local function startLoops()
             local budgetSec = Perf.frameBudgetSec
 
             if Config.FastRep then
-                local rawTarget = tonumber(Config.RepSpeed) or 468
+                local rawTarget = tonumber(Config.RepSpeed) or 200
                 local isCustom = (Config.RepBurstMode == "Custom")
                 local isUnlimited = Config.RepLimiterOpen or (rawTarget == M.huge)
                 local presetRate = (not isCustom) and REP_PRESET_RATES[Config.RepBurstMode] or nil
-                local targetPerSec = isUnlimited and 24000 or (presetRate or M.max(1, M.floor(rawTarget)))
+                -- Hard RakNet bufferbloat ceiling (1,200/s max) so no mode/custom number can flood outbound sockets
+                local targetPerSec = isUnlimited and 1200 or M.min(1200, presetRate or M.max(1, M.floor(rawTarget)))
 
-                -- Smooth Freeze Guard: protects against hard stalls without choking Overlord / Overlord Max
-                local liveP = tonumber(Telemetry.livePing) or 0
-                local baseP = M.max(20, tonumber(Telemetry.baselinePing) or liveP)
-                local pingDelta = M.max(0, liveP - baseP)
-                if pingDelta > 260 or Telemetry.liveFrameMs > 68 then
-                    repPingScale = M.max(0.45, repPingScale * 0.90)
-                elseif pingDelta > 170 or Telemetry.liveFrameMs > 48 then
-                    repPingScale = M.max(0.75, repPingScale * 0.96)
-                elseif pingDelta <= 120 and Telemetry.liveFrameMs <= 38 then
-                    repPingScale = M.min(1.0, repPingScale + safeDt * 1.15)
+                -- Real-Time Zero-Ping-Spike Governor (Instant Raw Ping + Outbound KB/s + Drain Circuit Breaker)
+                local curPing = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
+                local baseP = M.clamp(tonumber(Telemetry.baselinePing) or curPing, 20, 180)
+                local pingDelta = M.max(0, curPing - baseP)
+                local sendKbps = tonumber(Perf.netSendKbps) or 0
+                local frameMs = M.max(tonumber(Telemetry.liveFrameMs) or 16.6, tonumber(Telemetry.smoothFrameMs) or 16.6)
+                local hardSpike = (pingDelta >= 42) or (baseP < 140 and curPing >= 195) or (sendKbps >= 38)
+
+                if hardSpike then
+                    if nowT >= fastRepDrainUntil then
+                        fastRepCap = M.max(60, M.floor(M.min(fastRepCap, targetPerSec) * 0.62))
+                        fastRepDrainHardEnd = nowT + 1.40
+                    end
+                    fastRepDrainUntil = M.max(fastRepDrainUntil, nowT + 0.35)
+                    fastRepStableSec = 0
+                    carryRemainder = 0
+                    Telemetry.fastRepEffRate = 0
+                    Telemetry.fastRepState = "DRAINING"
+                    return
                 end
 
-                local effectiveRate = M.max(1, M.floor(targetPerSec * repPingScale + 0.5))
-                local isHighTier = isUnlimited or (effectiveRate >= 2400)
-                local maxFrameCap = isUnlimited and 420 or M.clamp(M.ceil(effectiveRate * safeDt * 1.45) + 4, 4, 220)
-                local maxCarry = M.min(maxFrameCap, M.max(12, M.ceil(effectiveRate * 0.025)))
+                if nowT < fastRepDrainUntil or (fastRepDrainHardEnd > nowT and pingDelta >= 26) then
+                    carryRemainder = 0
+                    Telemetry.fastRepEffRate = 0
+                    Telemetry.fastRepState = "DRAINING"
+                    return
+                end
+
+                local fEvalDt = nowT - fastRepEvalT
+                if fEvalDt >= 0.25 then
+                    fastRepEvalT = nowT
+                    local pingSlope = curPing - (fastRepPrevPing or curPing)
+                    fastRepPrevPing = curPing
+                    local jitter = tonumber(Perf.pingJitterMs) or 0
+
+                    local mildStress = (pingDelta >= 16) or (pingSlope >= 7) or (jitter >= 20) or (sendKbps >= 26) or (frameMs > 30)
+                    local spotless   = (pingDelta <= 9) and (pingSlope <= 2) and (jitter <= 12) and (sendKbps < 22) and (frameMs <= 25)
+
+                    if mildStress then
+                        fastRepStableSec = 0
+                        fastRepCap = M.max(60, M.floor(M.min(fastRepCap, targetPerSec) * 0.80))
+                        Telemetry.fastRepState = "SAFE-CAP"
+                    elseif spotless then
+                        fastRepStableSec += fEvalDt
+                        if fastRepCap < targetPerSec and fastRepStableSec >= 0.45 then
+                            local stepUp = (fastRepCap < 300) and 28 or 20
+                            fastRepCap = M.min(targetPerSec, fastRepCap + stepUp)
+                        end
+                        Telemetry.fastRepState = (fastRepCap < targetPerSec) and "RAMPING" or "LOCKED"
+                    else
+                        Telemetry.fastRepState = (fastRepCap < targetPerSec) and "SAFE-CAP" or "LOCKED"
+                    end
+                end
+
+                local effectiveRate = M.clamp(M.floor(M.min(targetPerSec, fastRepCap) + 0.5), 1, 1200)
+                Telemetry.fastRepEffRate = effectiveRate
+                local maxFrameCap = M.clamp(M.ceil(effectiveRate * safeDt * 1.15), 1, 18)
                 local quota = (effectiveRate * safeDt) + carryRemainder
                 local needed = M.min(M.floor(quota), maxFrameCap)
                 local done = 0
 
                 if needed > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
-                    local baseSlice = isHighTier and 0.0056 or M.clamp(budgetSec * 2.2, 0.0026, 0.0048)
-                    if Config.ScriptZeroLag and (Telemetry.liveFrameMs > 42 or Perf.frameProtectActive) then
-                        baseSlice = M.min(baseSlice, isHighTier and 0.0032 or 0.0022)
+                    local baseSlice = M.clamp(budgetSec * 1.6, 0.0014, 0.0030)
+                    if Config.ScriptZeroLag and (frameMs > 26 or Perf.frameProtectActive) then
+                        baseSlice = M.min(baseSlice, 0.0016)
                     end
-                    local rfCap = M.clamp(needed, 1, isHighTier and 96 or 48)
+                    local rfCap = M.clamp(needed, 1, 16)
                     done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap)
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
                 local rem = quota - done
                 if rem ~= rem or rem < 0 then rem = 0 end
-                carryRemainder = M.clamp(rem, 0, maxCarry)
+                carryRemainder = M.clamp(rem, 0, 2)
 
             elseif Config.AIFastRep then
-                -- True Closed-Loop Telemetry AI Rep Optimizer (evaluates every 0.35s — NEVER blindly ramps every frame!)
+                -- True Closed-Loop Telemetry AI Rep Optimizer (with instant rawPing + DataSendKbps drain protection)
+                local aiLiveP = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
+                local aiBaseP = M.clamp(tonumber(Telemetry.baselinePing) or aiLiveP, 20, 180)
+                local aiDeltaNow = M.max(0, aiLiveP - aiBaseP)
+                local aiSendKbps = tonumber(Perf.netSendKbps) or 0
+                if aiDeltaNow >= 40 or aiSendKbps >= 38 then
+                    aiDrainUntil = M.max(aiDrainUntil, nowT + 0.35)
+                    Telemetry.aiState = "DRAINING"
+                    Telemetry.aiCurrentRepRate = M.max(60, M.floor((tonumber(Telemetry.aiCurrentRepRate) or 180) * 0.72))
+                    carryRemainder = 0
+                    return
+                elseif nowT < aiDrainUntil then
+                    carryRemainder = 0
+                    Telemetry.aiState = "DRAINING"
+                    return
+                end
+
                 local evalDt = nowT - aiEvalT
                 if evalDt >= 0.35 then
                     aiEvalT = nowT
-                    local liveP = tonumber(Telemetry.livePing) or 0
-                    local baseP = M.max(20, tonumber(Telemetry.baselinePing) or liveP)
+                    local liveP = aiLiveP
+                    local baseP = aiBaseP
                     if baseP <= 20 and liveP > 0 then baseP = liveP; Telemetry.baselinePing = liveP end
                     local pingDelta = M.max(0, liveP - baseP)
                     local pingSlope = liveP - (aiPrevPing or liveP)
@@ -12617,12 +13442,12 @@ local function startLoops()
                     aiPrevStatSum = curSum
 
                     local scaleBoost = M.clamp((tonumber(Config.CycleRate) or 100) / 100, 0.5, 2.0)
-                    local hardMaxAi = M.min(680, M.max(260, M.floor(520 * scaleBoost)))
+                    local hardMaxAi = M.min(540, M.max(240, M.floor(420 * scaleBoost)))
                     local minAiRate = 60
 
-                    local severeStress = (pingDelta > 32) or (pingSlope > 12) or (jitter > 28) or (frameMs > 32) or (safeDt > 0.048)
-                    local mildStress   = (pingDelta > 16) or (pingSlope > 6)  or (jitter > 18) or (frameMs > 24)
-                    local spotless     = (pingDelta <= 10) and (pingSlope <= 3) and (jitter <= 12) and (frameMs <= 21)
+                    local severeStress = (pingDelta > 26) or (pingSlope > 10) or (jitter > 24) or (aiSendKbps >= 32) or (frameMs > 30) or (safeDt > 0.048)
+                    local mildStress   = (pingDelta > 14) or (pingSlope > 5)  or (jitter > 16) or (aiSendKbps >= 25) or (frameMs > 24)
+                    local spotless     = (pingDelta <= 9) and (pingSlope <= 2) and (jitter <= 12) and (aiSendKbps < 22) and (frameMs <= 21)
 
                     if (nowT - aiStartT) < 0.70 then
                         Telemetry.aiState = "CALIBRATING"
@@ -12794,13 +13619,22 @@ local function startLoops()
                     local capTag = (Telemetry.aiOptimalCap and Telemetry.aiOptimalCap > 0) and (" | Opt " .. tostring(Telemetry.aiOptimalCap)) or ""
                     modeDisp = M.fmtStr("AI [%s] (%d/s%s)", tostring(Telemetry.aiState or "OPTIMAL"), M.floor(tonumber(Telemetry.aiCurrentRepRate) or 180), capTag)
                 elseif Config.RepBurstMode == "Custom" then
-                    local spdDisp = (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge) and "OPEN" or Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468))
+                    local spdDisp = (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge) and "SAFE MAX" or Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 200))
                     modeDisp = "Custom (" .. spdDisp .. "/s)"
                 else
-                    modeDisp = tostring(Config.RepBurstMode or "Default") .. " (" .. Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468)) .. "/s)"
+                    modeDisp = tostring(Config.RepBurstMode or "Default") .. " (" .. Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 200)) .. "/s)"
                 end
-                setLbl(UI.recSpeedLabel, M.fmtStr("Mode: %s | Anti-Lag: %s | Limiter: %s",
-                    modeDisp, Config.RepAntiLag and "ON" or "OFF", Config.RepLimiterOpen and "100% OPEN" or "LOCKED"))
+                local guardTag = "ON"
+                if Config.FastRep then
+                    local fState = tostring(Telemetry.fastRepState or "LOCKED")
+                    if fState == "DRAINING" then
+                        guardTag = "DRAINING PING"
+                    elseif fState == "SAFE-CAP" or fState == "RAMPING" then
+                        guardTag = M.fmtStr("%s %d/s", fState, M.floor(tonumber(Telemetry.fastRepEffRate) or 0))
+                    end
+                end
+                setLbl(UI.recSpeedLabel, M.fmtStr("Mode: %s | Anti-Lag: %s | Ping Guard: %s",
+                    modeDisp, Config.RepAntiLag and "ON" or "OFF", guardTag))
             end
         end
 
@@ -13029,10 +13863,19 @@ local function startLoops()
                         Perf.pingJitterMs = M.floor(Perf.pingJitterMs * 0.6 + diff * 0.4 + 0.5)
                     end
                     Perf.lastRawPing = rawP
-                    Telemetry.smoothPing += (rawP - Telemetry.smoothPing) * 0.35
+                    Telemetry.rawPing = M.max(0, M.floor(rawP + 0.5))
+                    if Telemetry.smoothPing <= 0 then
+                        Telemetry.smoothPing = rawP
+                    else
+                        Telemetry.smoothPing += (rawP - Telemetry.smoothPing) * 0.45
+                    end
                     Telemetry.livePing = M.max(0, M.floor(Telemetry.smoothPing + 0.5))
-                    if not Runtime.RepGateOpen and not Config.AutoPunch and Telemetry.livePing > 0 then
-                        Telemetry.baselinePing += (Telemetry.livePing - Telemetry.baselinePing) * 0.15
+                    if not Runtime.RepGateOpen and not Config.AutoPunch and rawP > 0 and rawP < 250 then
+                        if Telemetry.baselinePing <= 0 then
+                            Telemetry.baselinePing = rawP
+                        else
+                            Telemetry.baselinePing += (rawP - Telemetry.baselinePing) * 0.18
+                        end
                     end
                 end
             end
@@ -13083,7 +13926,7 @@ local function startLoops()
                 end
             end
 
-            if now - lastPingSample >= 0.20 then
+            if now - lastPingSample >= 0.12 then
                 lastPingSample = now
                 sampleLivePerfTelemetry()
             end
@@ -13498,6 +14341,8 @@ end
 
 destroyAll = function()
     Config.Active = false
+    if KeyGate.abortActive then pcall(KeyGate.abortActive) end
+    if KeyGate.activeGui then pcall(function() KeyGate.activeGui:Destroy() end); KeyGate.activeGui = nil end
     resetAllFeaturesToNormal()
     teardownUIOnly()
     if Runtime.SoundContainer then pcall(function() Runtime.SoundContainer:Destroy() end) end
@@ -13507,7 +14352,11 @@ end
 
 Env.YuiHubEA = destroyAll
 
-ThreatScanner.runLoadingScanner(function()
-    buildUI(hardRefresh, destroyAll)
-    startLoops()
+KeyGate.run(function()
+    if not Config.Active then return end
+    ThreatScanner.runLoadingScanner(function()
+        if not Config.Active then return end
+        buildUI(hardRefresh, destroyAll)
+        startLoops()
+    end, destroyAll)
 end, destroyAll)
