@@ -307,7 +307,7 @@ local DefaultConfig = {
     FastRep = false,
     RepBurstMode = "Default",
     RepAntiLag = true,
-    RepSpeed = 200,
+    RepSpeed = 468,
     RepLimiterOpen = false,
 
     AutoRebirth = false,
@@ -333,7 +333,7 @@ local DefaultConfig = {
     Disable3DRender = false,
     RemoveFog = false,
     PingBoost = false,
-    FPSCap = 120,
+    FPSCap = 240,
     CycleJump = 1,
     CycleRate = 100,
 
@@ -4349,6 +4349,8 @@ local Perf = {
     totalMemMb = 0,
     luaHeapMb = 0,
     frameProtectActive = false,
+    desiredFpsCap = 240,
+    jumpTargetFps = 240,
     potatoGen = 0,
     lastSweepT = 0,
 }
@@ -4366,7 +4368,7 @@ local Telemetry = {
     liveRawFPS = 60, smoothFPS = 60, livePing = 0, rawPing = 0, smoothPing = 0, baselinePing = 65,
     liveFrameMs = 16.6, smoothFrameMs = 16.6, aiCurrentRepRate = 180,
     aiState = "CALIBRATING", aiOptimalCap = 0,
-    fastRepEffRate = 200, fastRepState = "LOCKED",
+    fastRepEffRate = 468, fastRepState = "EXACT",
 }
 Runtime.Telemetry = Telemetry
 
@@ -9151,57 +9153,92 @@ do
         end
     end
 
+    local function resolveExecFn(name, fallbackGlobal)
+        if type(fallbackGlobal) == "function" then return fallbackGlobal end
+        if Env and type(Env[name]) == "function" then return Env[name] end
+        local g = getfenv and getfenv(0)
+        if g and type(g[name]) == "function" then return g[name] end
+        return nil
+    end
+
     function Perf.applyFPSCap(val, isRestore)
         local cap = tonumber(val)
-        if cap == nil then cap = 120 end
+        if cap == nil then cap = 240 end
         local restoreMode = (isRestore == true)
-        local unlockMode = (cap <= 0)
-        local execCap = unlockMode and (restoreMode and 0 or 999) or M.clamp(M.floor(cap), 1, 1000)
+        local unlockMode = (cap <= 0) or (cap == M.huge) or (cap >= 9999)
+        local execCap = unlockMode and 0 or M.clamp(M.floor(cap), 1, 10000)
+
+        local fnSetFpsCap = resolveExecFn("setfpscap", setfpscap)
+        local fnSetFpsCap2 = resolveExecFn("set_fps_cap", set_fps_cap)
+        local fnSetFps = resolveExecFn("setfps", setfps)
+        local fnUnlockFps = resolveExecFn("unlockfps", unlockfps)
+        local fnSetFFlag = resolveExecFn("setfflag", setfflag)
 
         if restoreMode then
             lastAppliedFFlagCap = nil
-            if setfflag then
+            Perf.desiredFpsCap = execCap
+            pcall(function()
+                local ugs = UserSettings():GetService("UserGameSettings")
+                pcall(function() ugs.FramerateCap = OriginalState.FramerateCap end)
+                pcall(function() ugs.VSync = OriginalState.VSync end)
+            end)
+            if fnSetFFlag then
                 for flagName, rec in pairs(OriginalState.ModifiedFFlags) do
                     if rec.known and rec.orig ~= nil and rec.orig ~= "" then
-                        pcall(setfflag, flagName, rec.orig)
+                        pcall(fnSetFFlag, flagName, rec.orig)
                     elseif flagName:sub(1, 5) == "FFlag" then
-                        pcall(setfflag, flagName, "True")
+                        pcall(fnSetFFlag, flagName, "True")
                     elseif flagName:find("TargetFps") then
-                        pcall(setfflag, flagName, tostring(execCap))
+                        pcall(fnSetFFlag, flagName, tostring(OriginalState.FramerateCap or 60))
                     end
                 end
             end
-            if setfpscap then pcall(setfpscap, execCap) end
-            if set_fps_cap then pcall(set_fps_cap, execCap) end
-            if setfps then pcall(setfps, execCap) end
-            if unlockfps and unlockMode then pcall(unlockfps) end
-            pcall(function()
-                local ugs = UserSettings():GetService("UserGameSettings")
-                pcall(function() ugs.FramerateCap = execCap end)
-                pcall(function() ugs.VSync = OriginalState.VSync end)
-            end)
+            if fnSetFpsCap then pcall(fnSetFpsCap, execCap) end
+            if fnSetFpsCap2 then pcall(fnSetFpsCap2, execCap) end
+            if fnSetFps then pcall(fnSetFps, execCap) end
             return
         end
 
-        local fflagTarget = tostring(execCap)
-        if setfflag and lastAppliedFFlagCap ~= fflagTarget then
-            lastAppliedFFlagCap = fflagTarget
-            OriginalState.saveFFlag("FFlagTaskSchedulerLimitTargetFpsTo2402")
-            OriginalState.saveFFlag("TaskSchedulerTargetFps")
-            OriginalState.saveFFlag("DFIntTaskSchedulerTargetFps")
-            pcall(setfflag, "FFlagTaskSchedulerLimitTargetFpsTo2402", "False")
-            pcall(setfflag, "TaskSchedulerTargetFps", fflagTarget)
-            pcall(setfflag, "DFIntTaskSchedulerTargetFps", fflagTarget)
-        end
-        if setfpscap then pcall(setfpscap, execCap) end
-        if set_fps_cap then pcall(set_fps_cap, execCap) end
-        if setfps then pcall(setfps, execCap) end
-        if unlockfps and unlockMode then pcall(unlockfps) end
+        Perf.desiredFpsCap = execCap
+
+        -- Step 1: Raise native Roblox UserGameSettings FIRST (clamped <= 240 so Roblox never rejects or clamps setfpscap after!)
         pcall(function()
             local ugs = UserSettings():GetService("UserGameSettings")
-            pcall(function() ugs.FramerateCap = execCap end)
-            if unlockMode or execCap > 60 then pcall(function() ugs.VSync = false end) end
+            local nativeCap = unlockMode and 240 or M.min(execCap, 240)
+            pcall(function() ugs.FramerateCap = nativeCap end)
+            if unlockMode or execCap > 60 then
+                pcall(function() ugs.VSync = false end)
+            end
         end)
+
+        -- Step 2: Override TaskScheduler FastFlags past Roblox's 240 FPS wall (for 240++ / 1000 / Uncapped)
+        local fflagTarget = unlockMode and "9999" or tostring(execCap)
+        if fnSetFFlag and lastAppliedFFlagCap ~= fflagTarget then
+            lastAppliedFFlagCap = fflagTarget
+            OriginalState.saveFFlag("FFlagTaskSchedulerLimitTargetFpsTo2402")
+            OriginalState.saveFFlag("FFlagGameBasicSettingsFramerateCap5")
+            OriginalState.saveFFlag("TaskSchedulerTargetFps")
+            OriginalState.saveFFlag("DFIntTaskSchedulerTargetFps")
+            pcall(fnSetFFlag, "FFlagTaskSchedulerLimitTargetFpsTo2402", "False")
+            pcall(fnSetFFlag, "FFlagGameBasicSettingsFramerateCap5", "False")
+            pcall(fnSetFFlag, "TaskSchedulerTargetFps", fflagTarget)
+            pcall(fnSetFFlag, "DFIntTaskSchedulerTargetFps", fflagTarget)
+        end
+
+        -- Step 3: Apply executor FPS unlocker LAST so it always wins over native Roblox settings
+        if fnUnlockFps and (unlockMode or execCap > 240) then pcall(fnUnlockFps) end
+        if fnSetFpsCap then
+            pcall(fnSetFpsCap, unlockMode and 0 or execCap)
+            -- Some executors treat 0 as no-op and require a high integer (e.g. 9999)
+            if unlockMode and type(getfpscap) == "function" then
+                local okG, curG = pcall(getfpscap)
+                if okG and type(curG) == "number" and curG > 0 and curG <= 240 then
+                    pcall(fnSetFpsCap, 9999)
+                end
+            end
+        end
+        if fnSetFpsCap2 then pcall(fnSetFpsCap2, unlockMode and 0 or execCap) end
+        if fnSetFps then pcall(fnSetFps, unlockMode and 9999 or execCap) end
     end
 
     function Perf.setRemoveFog(on)
@@ -9436,32 +9473,27 @@ do
         local rateRatio = cRate / 100
         Perf.frameBudgetSec = M.clamp(0.0016 * rateRatio, 0.0007, 0.0085)
         Perf.activeWorkers = M.clamp(M.floor(rateRatio * 1.5 + 0.5), 1, 12)
+
+        local typedCap = tonumber(Config.FPSCap)
+        local isUncapped = (typedCap ~= nil and (typedCap <= 0 or typedCap == M.huge))
+        local refBase = M.max(60, M.floor(((Perf.baselineFPS and Perf.baselineFPS >= 30) and Perf.baselineFPS or (Telemetry.liveRawFPS or 60)) + 0.5))
+        local jumpTarget = M.clamp(refBase * jump, 60, 10000)
+        Perf.jumpTargetFps = jumpTarget
+
         if jump > 1 or Config.AIPerfMode then
-            local baseCap = tonumber(Config.FPSCap)
-            local targetCap = (Config.AIPerfMode or (baseCap ~= nil and baseCap <= 0)) and 999 or M.min(999, 60 * jump)
-            local fflagTarget = tostring(targetCap)
-            if setfflag and lastAppliedFFlagCap ~= fflagTarget then
-                lastAppliedFFlagCap = fflagTarget
-                OriginalState.saveFFlag("FFlagTaskSchedulerLimitTargetFpsTo2402")
-                OriginalState.saveFFlag("TaskSchedulerTargetFps")
-                OriginalState.saveFFlag("DFIntTaskSchedulerTargetFps")
-                pcall(setfflag, "FFlagTaskSchedulerLimitTargetFpsTo2402", "False")
-                pcall(setfflag, "TaskSchedulerTargetFps", fflagTarget)
-                pcall(setfflag, "DFIntTaskSchedulerTargetFps", fflagTarget)
+            local finalCap
+            if Config.AIPerfMode or isUncapped or jumpTarget >= 9999 then
+                finalCap = 0
+            else
+                finalCap = M.max(typedCap or 240, jumpTarget)
             end
-            if setfpscap then pcall(setfpscap, targetCap) end
-            if set_fps_cap then pcall(set_fps_cap, targetCap) end
-            if setfps then pcall(setfps, targetCap) end
-            if unlockfps and targetCap >= 240 then pcall(unlockfps) end
+            Perf.applyFPSCap(finalCap, false)
             pcall(function()
-                local ugs = UserSettings():GetService("UserGameSettings")
-                pcall(function() ugs.FramerateCap = targetCap end)
-                pcall(function() ugs.VSync = false end)
                 if not Config.PingBoost then pcall(function() settings().Physics.AllowSleep = true end) end
                 pcall(function() workspace.InterpolationThrottling = Enum.InterpolationThrottlingMode.Enabled end)
             end)
         else
-            Perf.applyFPSCap(Config.FPSCap, false)
+            Perf.applyFPSCap(typedCap or 240, false)
         end
     end
 end
@@ -11463,11 +11495,88 @@ local KeyGate = {
 }
 do
     local VALID_ACCESS_KEY = "YUI"
+    local KEY_AUTH_FILE = "yui_hub_key_verified.json"
+    local KEY_AUTH_SALT = "YUI_HUB_PAID_PERMANENT_V1"
+
+    -- Salted 32-bit FNV-1a account signature (never writes plaintext key to disk; bound strictly to Player.UserId)
+    local function computeAccountSig(uid)
+        local payload = tostring(uid) .. "::" .. VALID_ACCESS_KEY .. "::" .. KEY_AUTH_SALT
+        local h1, h2 = 2166136261, 3735928559
+        for i = 1, #payload do
+            local b = string.byte(payload, i)
+            h1 = bit32.band(bit32.bxor(h1, b) * 16777619, 0xFFFFFFFF)
+            h2 = bit32.band(bit32.bxor(h2, b + i) * 2654435761, 0xFFFFFFFF)
+        end
+        return M.fmtStr("%08x%08x", h1, h2)
+    end
+
+    local function readVerifiedAccounts()
+        local map = {}
+        if type(isfile) == "function" and type(readfile) == "function" then
+            local okEx, exists = pcall(isfile, KEY_AUTH_FILE)
+            if okEx and exists then
+                local okR, raw = pcall(readfile, KEY_AUTH_FILE)
+                if okR and type(raw) == "string" and raw ~= "" then
+                    local okJ, parsed = pcall(HttpService.JSONDecode, HttpService, raw)
+                    if okJ and type(parsed) == "table" then
+                        map = parsed
+                    end
+                end
+            end
+        end
+        return map
+    end
+
+    function KeyGate.isAccountVerified()
+        local uid = tonumber(Player and Player.UserId) or 0
+        if uid <= 0 then return false end
+        if Env and Env._YuiHubVerifiedUid == uid then
+            return true
+        end
+        local expected = computeAccountSig(uid)
+        local map = readVerifiedAccounts()
+        local rec = map[tostring(uid)]
+        if type(rec) == "table" and rec.sig == expected then
+            if Env then Env._YuiHubVerifiedUid = uid end
+            return true
+        end
+        return false
+    end
+
+    function KeyGate.saveAccountVerified()
+        local uid = tonumber(Player and Player.UserId) or 0
+        if uid <= 0 then return false end
+        if Env then Env._YuiHubVerifiedUid = uid end
+        if type(writefile) ~= "function" then return true end
+        local map = readVerifiedAccounts()
+        map[tostring(uid)] = {
+            sig = computeAccountSig(uid),
+            ver = 1,
+            ts = os.time(),
+        }
+        local okEnc, encoded = pcall(HttpService.JSONEncode, HttpService, map)
+        if okEnc and type(encoded) == "string" then
+            pcall(writefile, KEY_AUTH_FILE, encoded)
+            return true
+        end
+        return false
+    end
 
     function KeyGate.run(onUnlock, onAbort)
         if KeyGate.abortActive then
             pcall(KeyGate.abortActive)
             KeyGate.abortActive = nil
+        end
+
+        -- One-Time Permanent Account Check: skip Key Gate automatically if this Roblox account already verified!
+        if KeyGate.isAccountVerified() then
+            if onUnlock then
+                task.defer(function()
+                    local okU, errU = xpcall(onUnlock, debug.traceback)
+                    if not okU then warn("[YuiHub] Auto-unlock launch error: " .. tostring(errU)) end
+                end)
+            end
+            return
         end
 
         local KeyGui = UILib.new("ScreenGui", {
@@ -12056,13 +12165,14 @@ do
                 return
             end
 
-            -- Exact Key "YUI" Verified -> Cyber Unlock VFX Burst -> Launch AI Scanner
+            -- Exact Key "YUI" Verified -> Save Permanently for This Roblox Account -> Launch AI Scanner
             unlocked = true
             busy = true
+            pcall(KeyGate.saveAccountVerified)
             KeyInput.TextEditable = false
             VerifyBtn.Active = false
             VerifyBtn.Text = "✨ ACCESS GRANTED ✨"
-            termBaseText = "> [OK] KEY VERIFIED :: LAUNCHING AI SCANNER"
+            termBaseText = "> [OK] KEY SAVED TO ACCOUNT :: LAUNCHING AI SCANNER"
             TermLabel.Text = termBaseText .. "..."
             TermLabel.TextColor3 = Theme.Green
             termStroke.Color = Theme.Green
@@ -12148,15 +12258,15 @@ do
         UI.strAvgLine = createStatusLabel(P, "Str Ø: --/s | --/m | --/h | --/d | --/w | --/mo | --/y", Theme.Text, false, 8)
         UI.durAvgLine = createStatusLabel(P, "Dura Ø: --/s | --/m | --/h | --/d | --/w | --/mo | --/y", Theme.Text, false, 8)
         createSmallBtn(P, "Reset Calcs", Theme.Red, Telemetry.resetStrength)
-        UI.recSpeedLabel = createStatusLabel(P, "Mode: Default (200/s) | Anti-Lag: ON | Ping Guard: ON", Theme.CyberCyan, false, 9)
+        UI.recSpeedLabel = createStatusLabel(P, "Mode: Default (468/s) | Anti-Lag: ON | 3-Phase Pacing", Theme.CyberCyan, false, 9)
 
         local OVERLORD_MODES = {
-            {name = "Default",      label = "Default (200/s)",     rate = 200},
-            {name = "Ultra",        label = "Ultra (320/s)",       rate = 320},
-            {name = "Ultra Plus",   label = "Ultra Plus (468/s)",  rate = 468},
-            {name = "Overlord",     label = "Overlord (650/s)",    rate = 650},
-            {name = "Overlord Max", label = "Overlord Max (900/s)", rate = 900},
-            {name = "Custom",       label = "Custom (Typed)",      rate = nil},
+            {name = "Default",      label = "Default (468/s)",       rate = 468},
+            {name = "Ultra",        label = "Ultra (750/s)",         rate = 750},
+            {name = "Ultra Plus",   label = "Ultra Plus (1K/s)",     rate = 1000},
+            {name = "Overlord",     label = "Overlord (1.5K/s)",     rate = 1500},
+            {name = "Overlord Max", label = "Overlord Max (2.5K/s)", rate = 2500},
+            {name = "Custom",       label = "Custom (Typed)",        rate = nil},
         }
         local REP_GROUP = {"AutoRep", "AIFastRep", "FastRep"}
         local function onRepChanged()
@@ -12197,7 +12307,7 @@ do
         local OverlordToggleBtn = UILib.new("TextButton", {
             Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
             BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0,
-            Text = "⚡ Overlord Mode: Default (200/s)  v", TextColor3 = Theme.CyberCyan,
+            Text = "⚡ Overlord Mode: Default (468/s)  v", TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
         UILib.corner(OverlordToggleBtn, UDim.new(0, 7))
@@ -12325,10 +12435,10 @@ do
                 return (n >= 10000000) and Core.fmt(n) or tostring(n)
             elseif isFinalCommit then
                 Config.RepLimiterOpen = false
-                Config.RepSpeed = 200
+                Config.RepSpeed = 468
                 Config.RepBurstMode = "Default"
                 refreshOverlordUI()
-                return "200"
+                return "468"
             end
             return nil
         end
@@ -12338,10 +12448,10 @@ do
             Runtime.RepGateOpen = (Config.AutoRep or Config.AIFastRep or Config.FastRep)
         end, false, function(valOrParsed)
             if type(valOrParsed) == "number" then
-                return (Config.RepLimiterOpen or valOrParsed == M.huge) and "100% [SAFE MAX]" or tostring(M.floor(valOrParsed))
+                return (Config.RepLimiterOpen or valOrParsed == M.huge) and "100% [OPEN]" or tostring(M.floor(valOrParsed))
             end
             programmaticSpeedEdit = true
-            local formatted = applyTypedRepSpeed(UI.repSpeedInput and UI.repSpeedInput.Text or "200", true) or "200"
+            local formatted = applyTypedRepSpeed(UI.repSpeedInput and UI.repSpeedInput.Text or "468", true) or "468"
             if UI.repSpeedInput then UI.repSpeedInput.TextColor3 = Theme.CyberCyan end
             task.defer(function() programmaticSpeedEdit = false end)
             return formatted
@@ -12682,7 +12792,7 @@ do
         createToggle(P, "Perf Stats", "🖥️ Disable 3D Rendering", "Disable3DRender", nil, Perf.setDisable3DRender)
         createToggle(P, "Perf Stats", "🌫️ Remove Fog & Atmosphere", "RemoveFog", nil, Perf.setRemoveFog)
         createToggle(P, "Perf Stats", "📡 Ping Booster", "PingBoost", nil, Perf.setPingBoost)
-        createNumberInput(P, "FPS Cap", "FPSCap", 0, 1000, false, function(v) Perf.applyFPSCap(v, false) end)
+        createNumberInput(P, "FPS Cap", "FPSCap", 0, 10000, true, function() Perf.applyCycleSettings() end)
         createNumberInput(P, "Cycle Jump / FPS Jump", "CycleJump", 1, 100, false, Perf.applyCycleSettings)
         createNumberInput(P, "Cycle Rate", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
     end
@@ -13180,17 +13290,16 @@ local function startLoops()
     -- 1. ZERO-LAG BURST REPS + TELEMETRY + LOW-LAG RENDER STEP
     do
         local carryRemainder, autoRepAcc, activeToken = 0, 0, Runtime.SessionTokens.rep
-        local fastRepCap, fastRepEvalT, fastRepPrevPing, fastRepDrainUntil, fastRepDrainHardEnd = 200, 0, 0, 0, 0
-        local fastRepStableSec = 0
+        local fastRepLastClock, fastRepDrainUntil = M.clock(), 0
         local aiEvalT, aiStartT, aiPrevPing, aiPrevStatSum, aiDrainUntil = 0, 0, 0, 0, 0
         local aiBestSafeRate, aiBestGainRate, aiFlatGainStreak, aiStableSec = 180, 0, 0, 0
         local calibCheckT, calibPrevSum, lastRewardSpinScan = M.clock(), 0, 0
         local REP_PRESET_RATES = {
-            Default = 200,
-            Ultra = 320,
-            ["Ultra Plus"] = 468,
-            Overlord = 650,
-            ["Overlord Max"] = 900,
+            Default = 468,
+            Ultra = 750,
+            ["Ultra Plus"] = 1000,
+            Overlord = 1500,
+            ["Overlord Max"] = 2500,
         }
 
         local function runRepCalibration(remote, nowT)
@@ -13275,17 +13384,14 @@ local function startLoops()
                 Perf.syncRepPopupShield()
                 carryRemainder = 0; autoRepAcc = 0
                 local nowInit = M.clock()
-                local rawTargetInit = tonumber(Config.RepSpeed) or 200
+                local rawTargetInit = tonumber(Config.RepSpeed) or 468
                 local initPreset = (Config.RepBurstMode ~= "Custom") and REP_PRESET_RATES[Config.RepBurstMode] or nil
-                local initGoal = (Config.RepLimiterOpen or rawTargetInit == M.huge) and 1200 or M.min(1200, initPreset or M.max(1, M.floor(rawTargetInit)))
-                -- Soft ramp start at <= 320/s so switching to Overlord/Max never causes an instant cold-start ping spike
-                fastRepCap = M.min(initGoal, 320)
-                fastRepEvalT = nowInit
-                fastRepPrevPing = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
-                fastRepDrainUntil = 0; fastRepDrainHardEnd = 0; fastRepStableSec = 0
+                local initGoal = (Config.RepLimiterOpen or rawTargetInit == M.huge) and 12000 or M.max(1, M.floor(initPreset or rawTargetInit))
+                fastRepLastClock = nowInit
+                fastRepDrainUntil = 0
                 aiDrainUntil = 0
-                Telemetry.fastRepEffRate = fastRepCap
-                Telemetry.fastRepState = (fastRepCap < initGoal) and "RAMPING" or "LOCKED"
+                Telemetry.fastRepEffRate = initGoal
+                Telemetry.fastRepState = "EXACT"
                 calibCheckT = nowInit
                 calibPrevSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
                 if Config.AIFastRep then
@@ -13327,86 +13433,56 @@ local function startLoops()
             local budgetSec = Perf.frameBudgetSec
 
             if Config.FastRep then
-                local rawTarget = tonumber(Config.RepSpeed) or 200
+                local rawTarget = tonumber(Config.RepSpeed) or 468
                 local isCustom = (Config.RepBurstMode == "Custom")
                 local isUnlimited = Config.RepLimiterOpen or (rawTarget == M.huge)
                 local presetRate = (not isCustom) and REP_PRESET_RATES[Config.RepBurstMode] or nil
-                -- Hard RakNet bufferbloat ceiling (1,200/s max) so no mode/custom number can flood outbound sockets
-                local targetPerSec = isUnlimited and 1200 or M.min(1200, presetRate or M.max(1, M.floor(rawTarget)))
+                -- Honor exact typed Custom speed or Overlord preset speed (no silent half-speed nerf!)
+                local targetPerSec = isUnlimited and 12000 or M.max(1, M.floor(presetRate or rawTarget))
 
-                -- Real-Time Zero-Ping-Spike Governor (Instant Raw Ping + Outbound KB/s + Drain Circuit Breaker)
+                -- High-precision elapsed time across 3 RunService phases (RenderStepped + Stepped + Heartbeat)
+                local phaseDt = nowT - fastRepLastClock
+                if phaseDt ~= phaseDt or phaseDt < 0 then phaseDt = 0 end
+                phaseDt = M.min(phaseDt, 0.05)
+                fastRepLastClock = nowT
+
+                -- Emergency Disconnect/Freeze Guard ONLY (never chokes normal 1K/Overlord traffic; only flushes extreme 450ms+ stalls)
                 local curPing = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
-                local baseP = M.clamp(tonumber(Telemetry.baselinePing) or curPing, 20, 180)
+                local baseP = M.clamp(tonumber(Telemetry.baselinePing) or curPing, 20, 200)
                 local pingDelta = M.max(0, curPing - baseP)
-                local sendKbps = tonumber(Perf.netSendKbps) or 0
                 local frameMs = M.max(tonumber(Telemetry.liveFrameMs) or 16.6, tonumber(Telemetry.smoothFrameMs) or 16.6)
-                local hardSpike = (pingDelta >= 42) or (baseP < 140 and curPing >= 195) or (sendKbps >= 38)
 
-                if hardSpike then
-                    if nowT >= fastRepDrainUntil then
-                        fastRepCap = M.max(60, M.floor(M.min(fastRepCap, targetPerSec) * 0.62))
-                        fastRepDrainHardEnd = nowT + 1.40
-                    end
-                    fastRepDrainUntil = M.max(fastRepDrainUntil, nowT + 0.35)
-                    fastRepStableSec = 0
+                if pingDelta >= 240 or curPing >= 480 or frameMs >= 95 then
+                    fastRepDrainUntil = M.max(fastRepDrainUntil, nowT + 0.14)
+                    carryRemainder = 0
+                    Telemetry.fastRepEffRate = 0
+                    Telemetry.fastRepState = "DRAINING"
+                    return
+                elseif nowT < fastRepDrainUntil then
                     carryRemainder = 0
                     Telemetry.fastRepEffRate = 0
                     Telemetry.fastRepState = "DRAINING"
                     return
                 end
 
-                if nowT < fastRepDrainUntil or (fastRepDrainHardEnd > nowT and pingDelta >= 26) then
-                    carryRemainder = 0
-                    Telemetry.fastRepEffRate = 0
-                    Telemetry.fastRepState = "DRAINING"
-                    return
-                end
+                Telemetry.fastRepEffRate = targetPerSec
+                Telemetry.fastRepState = "EXACT"
 
-                local fEvalDt = nowT - fastRepEvalT
-                if fEvalDt >= 0.25 then
-                    fastRepEvalT = nowT
-                    local pingSlope = curPing - (fastRepPrevPing or curPing)
-                    fastRepPrevPing = curPing
-                    local jitter = tonumber(Perf.pingJitterMs) or 0
-
-                    local mildStress = (pingDelta >= 16) or (pingSlope >= 7) or (jitter >= 20) or (sendKbps >= 26) or (frameMs > 30)
-                    local spotless   = (pingDelta <= 9) and (pingSlope <= 2) and (jitter <= 12) and (sendKbps < 22) and (frameMs <= 25)
-
-                    if mildStress then
-                        fastRepStableSec = 0
-                        fastRepCap = M.max(60, M.floor(M.min(fastRepCap, targetPerSec) * 0.80))
-                        Telemetry.fastRepState = "SAFE-CAP"
-                    elseif spotless then
-                        fastRepStableSec += fEvalDt
-                        if fastRepCap < targetPerSec and fastRepStableSec >= 0.45 then
-                            local stepUp = (fastRepCap < 300) and 28 or 20
-                            fastRepCap = M.min(targetPerSec, fastRepCap + stepUp)
-                        end
-                        Telemetry.fastRepState = (fastRepCap < targetPerSec) and "RAMPING" or "LOCKED"
-                    else
-                        Telemetry.fastRepState = (fastRepCap < targetPerSec) and "SAFE-CAP" or "LOCKED"
-                    end
-                end
-
-                local effectiveRate = M.clamp(M.floor(M.min(targetPerSec, fastRepCap) + 0.5), 1, 1200)
-                Telemetry.fastRepEffRate = effectiveRate
-                local maxFrameCap = M.clamp(M.ceil(effectiveRate * safeDt * 1.15), 1, 18)
-                local quota = (effectiveRate * safeDt) + carryRemainder
-                local needed = M.min(M.floor(quota), maxFrameCap)
+                -- 3-Phase Sub-Frame Token Bucket: spreads targetPerSec into tiny micro-batches (e.g. 1K/s = ~5-6 calls/tick at 60FPS)
+                local quota = (targetPerSec * phaseDt) + carryRemainder
+                local maxSubCap = isUnlimited and 140 or M.clamp(M.ceil(targetPerSec * 0.012) + 2, 3, 120)
+                local needed = M.min(M.floor(quota), maxSubCap)
                 local done = 0
 
                 if needed > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
-                    local baseSlice = M.clamp(budgetSec * 1.6, 0.0014, 0.0030)
-                    if Config.ScriptZeroLag and (frameMs > 26 or Perf.frameProtectActive) then
-                        baseSlice = M.min(baseSlice, 0.0016)
-                    end
-                    local rfCap = M.clamp(needed, 1, 16)
+                    local baseSlice = (targetPerSec >= 1500 or isUnlimited) and 0.0042 or M.clamp(budgetSec * 1.8, 0.0018, 0.0034)
+                    local rfCap = M.clamp(needed, 1, (targetPerSec >= 1500 or isUnlimited) and 64 or 32)
                     done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap)
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
                 local rem = quota - done
                 if rem ~= rem or rem < 0 then rem = 0 end
-                carryRemainder = M.clamp(rem, 0, 2)
+                carryRemainder = M.clamp(rem, 0, M.max(4, M.ceil(targetPerSec * 0.015)))
 
             elseif Config.AIFastRep then
                 -- True Closed-Loop Telemetry AI Rep Optimizer (with instant rawPing + DataSendKbps drain protection)
@@ -13619,22 +13695,17 @@ local function startLoops()
                     local capTag = (Telemetry.aiOptimalCap and Telemetry.aiOptimalCap > 0) and (" | Opt " .. tostring(Telemetry.aiOptimalCap)) or ""
                     modeDisp = M.fmtStr("AI [%s] (%d/s%s)", tostring(Telemetry.aiState or "OPTIMAL"), M.floor(tonumber(Telemetry.aiCurrentRepRate) or 180), capTag)
                 elseif Config.RepBurstMode == "Custom" then
-                    local spdDisp = (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge) and "SAFE MAX" or Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 200))
+                    local spdDisp = (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge) and "OPEN" or Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468))
                     modeDisp = "Custom (" .. spdDisp .. "/s)"
                 else
-                    modeDisp = tostring(Config.RepBurstMode or "Default") .. " (" .. Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 200)) .. "/s)"
+                    modeDisp = tostring(Config.RepBurstMode or "Default") .. " (" .. Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468)) .. "/s)"
                 end
-                local guardTag = "ON"
-                if Config.FastRep then
-                    local fState = tostring(Telemetry.fastRepState or "LOCKED")
-                    if fState == "DRAINING" then
-                        guardTag = "DRAINING PING"
-                    elseif fState == "SAFE-CAP" or fState == "RAMPING" then
-                        guardTag = M.fmtStr("%s %d/s", fState, M.floor(tonumber(Telemetry.fastRepEffRate) or 0))
-                    end
+                local paceTag = "3-Phase"
+                if Config.FastRep and Telemetry.fastRepState == "DRAINING" then
+                    paceTag = "FLUSHING SPIKE"
                 end
-                setLbl(UI.recSpeedLabel, M.fmtStr("Mode: %s | Anti-Lag: %s | Ping Guard: %s",
-                    modeDisp, Config.RepAntiLag and "ON" or "OFF", guardTag))
+                setLbl(UI.recSpeedLabel, M.fmtStr("Mode: %s | Anti-Lag: %s | Pacing: %s",
+                    modeDisp, Config.RepAntiLag and "ON" or "OFF", paceTag))
             end
         end
 
@@ -13808,18 +13879,19 @@ local function startLoops()
 
         HudUpdaters["Perf Stats"] = function(UI, _, hudDt)
             local activeJump = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 100)
-            local capVal = tonumber(Config.FPSCap) or 120
+            local capVal = tonumber(Perf.desiredFpsCap)
+            if capVal == nil then capVal = tonumber(Config.FPSCap) or 240 end
             local cRate = M.clamp(M.floor(tonumber(Config.CycleRate) or 100), 50, 1000)
-            local fpsJumpDelta = M.max(0, M.floor((Telemetry.liveRawFPS - Perf.baselineFPS) + 0.5))
-            local capStr = (capVal <= 0 or activeJump > 1 or Config.AIPerfMode) and "UNCAP" or tostring(capVal)
+            local jumpTarget = M.floor(tonumber(Perf.jumpTargetFps) or (M.max(60, Perf.baselineFPS) * activeJump))
+            local capStr = (capVal <= 0 or capVal == M.huge) and "UNCAP" or tostring(M.floor(capVal))
             local aiState = Config.AIPerfMode and Perf.aiSchedulerMode or (Config.ScriptZeroLag and "Zero-Freeze" or "OFF")
 
             HudSmooth.netRecv   = smoothNum(HudSmooth.netRecv, Perf.netRecvKbps, hudDt, 10, false)
             HudSmooth.netSend   = smoothNum(HudSmooth.netSend, Perf.netSendKbps, hudDt, 10, false)
             HudSmooth.luaWorkMs = smoothNum(HudSmooth.luaWorkMs, Perf.lastLuaWorkMs, hudDt, 8, false)
 
-            setLbl(UI.miscFpsLine, M.fmtStr("FPS: %d (1%% Low: %d · Peak: %d) | Jump: %dx (+%d)",
-                Telemetry.liveRawFPS, Perf.low1PctFps, Perf.peakFps, activeJump, fpsJumpDelta),
+            setLbl(UI.miscFpsLine, M.fmtStr("FPS: %d (1%% Low: %d · Peak: %d) | Jump: %dx (Target %d)",
+                Telemetry.liveRawFPS, Perf.low1PctFps, Perf.peakFps, activeJump, jumpTarget),
                 (Telemetry.liveRawFPS >= 50) and Theme.Green or ((Telemetry.liveRawFPS >= 30) and Theme.Yellow or Theme.Red))
             setLbl(UI.miscPingLine, M.fmtStr("Ping: %d ms (±%d ms)%s | Frame: %.1f ms | Drops: %d",
                 Telemetry.livePing, Perf.pingJitterMs, Config.PingBoost and " [BOOST]" or "", Telemetry.liveFrameMs, Perf.frameDropCount))
@@ -13844,6 +13916,9 @@ local function startLoops()
         Core.track(RunService.Stepped:Connect(function(_, stepDt)
             if myGen ~= Runtime.Gen or not Config.Active then return end
             Perf.realCyclesThisSec += 1
+            if Config.FastRep and Runtime.RepGateOpen then
+                stepRepEngine(stepDt)
+            end
             if Config.AutoKillBoss then BossEngine.maintainHold() end
             if CharPhysics.freezeEnabled and not Config.AutoKillBoss then CharPhysics.stepFreeze() end
             if Config.AutoPunch or Config.AutoKillBoss or Combat.swingProgress < 1 then
@@ -13895,11 +13970,25 @@ local function startLoops()
             local now = workT0
             Perf.realCyclesThisSec += 1
 
+            if Config.FastRep and Runtime.RepGateOpen then
+                stepRepEngine(renderDt)
+            end
+
             local jumpActive = (tonumber(Config.CycleJump) or 1) > 1 or Config.AIPerfMode
-            if jumpActive and type(getfpscap) == "function" and (now - lastFpsEnforce >= 10.0) then
+            local wantFpsCap = tonumber(Perf.desiredFpsCap) or tonumber(Config.FPSCap) or 240
+            if (now - lastFpsEnforce >= 2.0) then
                 lastFpsEnforce = now
-                local okCap, curCap = pcall(getfpscap)
-                if okCap and type(curCap) == "number" and curCap > 0 and curCap < 120 then
+                local fnGetCap = (type(getfpscap) == "function" and getfpscap) or (Env and type(Env.getfpscap) == "function" and Env.getfpscap) or nil
+                if fnGetCap then
+                    local okCap, curCap = pcall(fnGetCap)
+                    if okCap and type(curCap) == "number" then
+                        local snappedDown = (wantFpsCap == 0 and curCap > 0 and curCap < 900)
+                            or (wantFpsCap > 0 and curCap > 0 and curCap < M.min(wantFpsCap, 999))
+                        if snappedDown then
+                            task.spawn(Perf.applyCycleSettings)
+                        end
+                    end
+                elseif jumpActive then
                     task.spawn(Perf.applyCycleSettings)
                 end
             end
