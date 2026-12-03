@@ -12335,7 +12335,7 @@ do
             for _, opt in ipairs(OVERLORD_MODES) do
                 if opt.name == curName then
                     dispLabel = (opt.name == "Custom")
-                        and M.fmtStr("Custom (%s/s)", (Config.RepLimiterOpen or Config.RepSpeed == M.huge) and "OPEN" or Core.fmtCompact(Config.RepSpeed))
+                        and M.fmtStr("Custom (%s/s)", (Config.RepLimiterOpen or Config.RepSpeed == M.huge) and "Inf" or Core.fmtCompact(Config.RepSpeed))
                         or opt.label
                     break
                 end
@@ -12373,7 +12373,7 @@ do
                     local parsed = Core.parseSmartInput(UI.repSpeedInput.Text)
                     if parsed.opensLimit then
                         Config.RepLimiterOpen = true
-                        Config.RepSpeed = parsed.isInf and M.huge or 1000000
+                        Config.RepSpeed = M.huge
                     elseif parsed.isPercent and parsed.pct > 0 then
                         Config.RepLimiterOpen = false
                         Config.RepSpeed = M.max(1, M.floor((parsed.pct / 100) * 1000000))
@@ -12407,10 +12407,10 @@ do
             if parsed.opensLimit then
                 Config.RepBurstMode = "Custom"
                 Config.RepLimiterOpen = true
-                Config.RepSpeed = parsed.isInf and M.huge or 1000000
+                Config.RepSpeed = M.huge
                 refreshOverlordUI()
                 Runtime.RepGateOpen = (Config.AutoRep or Config.AIFastRep or Config.FastRep)
-                return parsed.isPercent and "100% [OPEN]" or "Inf [OPEN]"
+                return parsed.isPercent and "100% [Inf]" or "Inf"
             elseif parsed.isPercent and parsed.pct > 0 then
                 Config.RepBurstMode = "Custom"
                 Config.RepLimiterOpen = false
@@ -12448,7 +12448,8 @@ do
             Runtime.RepGateOpen = (Config.AutoRep or Config.AIFastRep or Config.FastRep)
         end, false, function(valOrParsed)
             if type(valOrParsed) == "number" then
-                return (Config.RepLimiterOpen or valOrParsed == M.huge) and "100% [OPEN]" or tostring(M.floor(valOrParsed))
+                if Config.RepLimiterOpen or valOrParsed == M.huge then return "Inf" end
+                return (valOrParsed >= 10000000) and Core.fmt(valOrParsed) or tostring(M.floor(valOrParsed))
             end
             programmaticSpeedEdit = true
             local formatted = applyTypedRepSpeed(UI.repSpeedInput and UI.repSpeedInput.Text or "468", true) or "468"
@@ -13289,8 +13290,11 @@ local function startLoops()
 
     -- 1. ZERO-LAG BURST REPS + TELEMETRY + LOW-LAG RENDER STEP
     do
-        local FAST_REP_PING_STOP_MS = 1000
+        local FAST_REP_PING_STOP_MS = 420
         local FAST_REP_PING_RESUME_MS = 300
+        local FAST_REP_PREDICT_PING_MS = 380
+        local FAST_REP_SEND_STOP_KBPS = 52
+        local FAST_REP_SEND_RESUME_KBPS = 36
         local pingStatItem = nil
         pcall(function() pingStatItem = Stats.Network.ServerStatsItem["Data Ping"] end)
         local function readInstantPingMs()
@@ -13316,6 +13320,9 @@ local function startLoops()
 
         local carryRemainder, autoRepAcc, activeToken = 0, 0, Runtime.SessionTokens.rep
         local fastRepLastClock, fastRepPingPaused = M.clock(), false
+        local fastRepEstQueue, fastRepEstDrain = 0, 240
+        local fastRepPauseMinUntil, fastRepNextGrowT = 0, 0
+        local fastRepEvalT, fastRepPrevPing, fastRepPingVel = 0, 0, 0
         local aiEvalT, aiStartT, aiPrevPing, aiPrevStatSum, aiDrainUntil = 0, 0, 0, 0, 0
         local aiBestSafeRate, aiBestGainRate, aiFlatGainStreak, aiStableSec = 180, 0, 0, 0
         local calibCheckT, calibPrevSum, lastRewardSpinScan = M.clock(), 0, 0
@@ -13363,18 +13370,24 @@ local function startLoops()
             return remote
         end
 
-        local function fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, count, sliceSec, maxRf, stopAtPingMs)
+        local function fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, count, sliceSec, maxRf, stopAtPingMs, stopAtSendKbps)
             local done, trippedPing = 0, false
             local t0 = M.clock()
             local function shouldAbort(i)
                 if not Runtime.RepGateOpen or activeToken ~= Runtime.SessionTokens.rep or (M.clock() - t0) > sliceSec then
                     return true
                 end
-                if stopAtPingMs and (i % 12 == 0) then
-                    local liveMs = readInstantPingMs()
-                    if liveMs >= stopAtPingMs then
+                if (stopAtPingMs or stopAtSendKbps) and (i % 12 == 0) then
+                    if stopAtPingMs and readInstantPingMs() >= stopAtPingMs then
                         trippedPing = true
                         return true
+                    end
+                    if stopAtSendKbps then
+                        local okS, sKbps = pcall(function() return Stats.DataSendKbps end)
+                        if okS and type(sKbps) == "number" and sKbps >= stopAtSendKbps then
+                            trippedPing = true
+                            return true
+                        end
                     end
                 end
                 return false
@@ -13428,9 +13441,16 @@ local function startLoops()
                 local nowInit = M.clock()
                 local rawTargetInit = tonumber(Config.RepSpeed) or 468
                 local initPreset = (Config.RepBurstMode ~= "Custom") and REP_PRESET_RATES[Config.RepBurstMode] or nil
-                local initGoal = (Config.RepLimiterOpen or rawTargetInit == M.huge) and 12000 or M.max(1, M.floor(initPreset or rawTargetInit))
+                local initGoal = (Config.RepLimiterOpen or rawTargetInit == M.huge) and M.huge or M.max(1, M.floor(initPreset or rawTargetInit))
                 fastRepLastClock = nowInit
                 fastRepPingPaused = false
+                fastRepEstQueue = 0
+                fastRepEstDrain = 240
+                fastRepPauseMinUntil = 0
+                fastRepNextGrowT = nowInit + 0.60
+                fastRepEvalT = nowInit
+                fastRepPrevPing = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
+                fastRepPingVel = 0
                 aiDrainUntil = 0
                 Telemetry.fastRepEffRate = initGoal
                 Telemetry.fastRepState = "EXACT"
@@ -13452,7 +13472,7 @@ local function startLoops()
                 end
             end
             if not (Config.FastRep or Config.AIFastRep or Config.AutoRep) then
-                Runtime.RepGateOpen = false; carryRemainder = 0; fastRepPingPaused = false; Perf.syncRepPopupShield(); return
+                Runtime.RepGateOpen = false; carryRemainder = 0; fastRepPingPaused = false; fastRepEstQueue = 0; Perf.syncRepPopupShield(); return
             end
             Runtime.RepGateOpen = true
 
@@ -13479,35 +13499,8 @@ local function startLoops()
                 local isCustom = (Config.RepBurstMode == "Custom")
                 local isUnlimited = Config.RepLimiterOpen or (rawTarget == M.huge)
                 local presetRate = (not isCustom) and REP_PRESET_RATES[Config.RepBurstMode] or nil
-                -- Honor exact typed Custom speed or Overlord preset speed (no silent half-speed nerf!)
-                local targetPerSec = isUnlimited and 12000 or M.max(1, M.floor(presetRate or rawTarget))
-
-                -- Instant Zero-Delay Ping Circuit Breaker:
-                -- Stops IMMEDIATELY when live ping >= 1000ms, resumes IMMEDIATELY when live ping < 300ms
-                local curPingMs, curPingRounded = readInstantPingMs()
-                Telemetry.livePing = curPingRounded
-
-                if fastRepPingPaused then
-                    if curPingMs < FAST_REP_PING_RESUME_MS then
-                        -- Ping dropped under 300ms -> turn back on IMMEDIATELY with clean clock (no backlog dump!)
-                        fastRepPingPaused = false
-                        carryRemainder = 0
-                        fastRepLastClock = nowT - M.min(safeDt * 0.34, 0.006)
-                    else
-                        carryRemainder = 0
-                        fastRepLastClock = nowT
-                        Telemetry.fastRepEffRate = 0
-                        Telemetry.fastRepState = "PING-PAUSE"
-                        return
-                    end
-                elseif curPingMs >= FAST_REP_PING_STOP_MS then
-                    fastRepPingPaused = true
-                    carryRemainder = 0
-                    fastRepLastClock = nowT
-                    Telemetry.fastRepEffRate = 0
-                    Telemetry.fastRepState = "PING-PAUSE"
-                    return
-                end
+                -- Uncapped Custom / Overlord target (supports exact 10K, 10B, Inf without artificial 12K ceiling)
+                local targetPerSec = isUnlimited and M.huge or M.max(1, M.floor(presetRate or rawTarget))
 
                 -- High-precision elapsed time across 3 RunService phases (RenderStepped + Stepped + Heartbeat)
                 local phaseDt = nowT - fastRepLastClock
@@ -13515,35 +13508,131 @@ local function startLoops()
                 phaseDt = M.min(phaseDt, 0.05)
                 fastRepLastClock = nowT
 
+                -- Leak estimated outbound RakNet queue at calibrated server drain rate
+                fastRepEstQueue = M.max(0, fastRepEstQueue - (fastRepEstDrain * phaseDt))
+
+                -- Live instant ping + outbound KB/s read
+                local curPingMs, curPingRounded = readInstantPingMs()
+                Telemetry.livePing = curPingRounded
+                local baseP = M.clamp(tonumber(Telemetry.baselinePing) or curPingMs, 20, 220)
+                local pingDelta = M.max(0, curPingMs - baseP)
+                local okS, liveSendKbps = pcall(function() return Stats.DataSendKbps end)
+                local sendKbps = (okS and type(liveSendKbps) == "number") and liveSendKbps or (tonumber(Perf.netSendKbps) or 0)
+
+                -- Predictive Ping-Slope + Adaptive Server Drain Calibration (every 0.12s)
+                local evalDt = nowT - fastRepEvalT
+                if evalDt >= 0.12 then
+                    fastRepEvalT = nowT
+                    local slope = curPingMs - (fastRepPrevPing or curPingMs)
+                    fastRepPingVel = slope / evalDt
+                    fastRepPrevPing = curPingMs
+                    local observedQ = (pingDelta / 1000) * fastRepEstDrain
+                    if observedQ > fastRepEstQueue then fastRepEstQueue = observedQ end
+
+                    if curPingMs >= FAST_REP_PING_STOP_MS or (curPingMs >= 300 and slope >= 35) then
+                        fastRepEstDrain = M.max(120, fastRepEstDrain * 0.78)
+                        fastRepNextGrowT = M.max(fastRepNextGrowT, nowT + 0.75)
+                    elseif curPingMs >= 340 or (curPingMs >= 250 and slope >= 28) then
+                        fastRepEstDrain = M.max(120, fastRepEstDrain * 0.90)
+                        fastRepNextGrowT = M.max(fastRepNextGrowT, nowT + 0.55)
+                    elseif nowT >= fastRepNextGrowT and curPingMs < 250 and slope <= 14 and pingDelta <= 120 then
+                        fastRepEstDrain = M.min(4500, fastRepEstDrain * 1.24)
+                        fastRepNextGrowT = nowT + 0.30
+                    end
+                end
+
+                local projectedPing = curPingMs + M.max(0, fastRepPingVel) * 0.48
+                local isHighSpeed = isUnlimited or (targetPerSec >= 3000)
+                local queueFactor = isHighSpeed and 0.30 or 0.38
+                local dynMaxQ = M.clamp(M.floor(fastRepEstDrain * queueFactor), 45, 540)
+                local resumeQ = M.max(12, M.floor(dynMaxQ * 0.18))
+                local rttHold = M.clamp((baseP / 1000) * 2.8, 0.16, 0.55)
+
+                -- Predictive Pre-Spike Circuit Breaker:
+                -- Cuts off BEFORE ping jumps high (projected spike / 420ms / 52 KB/s / full in-flight queue) so ping drops back <300ms fast!
+                if fastRepPingPaused then
+                    if nowT >= fastRepPauseMinUntil
+                        and curPingMs < FAST_REP_PING_RESUME_MS
+                        and projectedPing < 330
+                        and fastRepPingVel <= 90
+                        and fastRepEstQueue <= resumeQ
+                        and sendKbps < FAST_REP_SEND_RESUME_KBPS then
+                        fastRepPingPaused = false
+                        carryRemainder = 0
+                        fastRepLastClock = nowT - M.min(safeDt * 0.34, 0.006)
+                    else
+                        carryRemainder = 0
+                        Telemetry.fastRepEffRate = 0
+                        Telemetry.fastRepState = (curPingMs >= FAST_REP_PING_STOP_MS) and "PING-PAUSE" or "PREDICT-PAUSE"
+                        return
+                    end
+                else
+                    local predictSpike = (curPingMs >= 240 and projectedPing >= FAST_REP_PREDICT_PING_MS and fastRepPingVel >= 160)
+                        or (isHighSpeed and curPingMs >= 220 and projectedPing >= 340 and fastRepPingVel >= 130)
+                    if curPingMs >= FAST_REP_PING_STOP_MS
+                        or pingDelta >= 200
+                        or predictSpike
+                        or sendKbps >= FAST_REP_SEND_STOP_KBPS
+                        or fastRepEstQueue >= dynMaxQ then
+                        fastRepPingPaused = true
+                        fastRepPauseMinUntil = nowT + rttHold
+                        carryRemainder = 0
+                        Telemetry.fastRepEffRate = 0
+                        Telemetry.fastRepState = (curPingMs >= FAST_REP_PING_STOP_MS) and "PING-PAUSE" or "PREDICT-PAUSE"
+                        return
+                    end
+                end
+
                 Telemetry.fastRepEffRate = targetPerSec
                 Telemetry.fastRepState = "EXACT"
 
-                -- 3-Phase Sub-Frame Token Bucket: delivers exact typed speed (including 10K+) in smooth micro-batches
-                local quota = (targetPerSec * phaseDt) + carryRemainder
-                local maxSubCap = isUnlimited and 320 or M.clamp(M.ceil(targetPerSec * 0.018) + 2, 3, 280)
-                local needed = M.min(M.floor(quota), maxSubCap)
-                local done, trippedPing = 0, false
-
-                if needed > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
-                    local baseSlice = (targetPerSec >= 5000 or isUnlimited) and 0.0055
-                        or ((targetPerSec >= 1500) and 0.0042 or M.clamp(budgetSec * 1.8, 0.0018, 0.0034))
-                    local rfCap = M.clamp(needed, 1, (targetPerSec >= 5000 or isUnlimited) and 96 or ((targetPerSec >= 1500) and 64 or 32))
-                    done, trippedPing = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap, FAST_REP_PING_STOP_MS)
-                    if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
-                end
-
-                if trippedPing then
+                local headroom = M.max(0, M.floor(dynMaxQ - fastRepEstQueue))
+                if headroom <= 0 then
                     fastRepPingPaused = true
+                    fastRepPauseMinUntil = nowT + rttHold
                     carryRemainder = 0
-                    fastRepLastClock = M.clock()
                     Telemetry.fastRepEffRate = 0
-                    Telemetry.fastRepState = "PING-PAUSE"
+                    Telemetry.fastRepState = "PREDICT-PAUSE"
                     return
                 end
 
-                local rem = quota - done
-                if rem ~= rem or rem < 0 then rem = 0 end
-                carryRemainder = M.clamp(rem, 0, M.max(4, M.ceil(targetPerSec * 0.018)))
+                -- 3-Phase Sub-Frame Token Bucket bounded strictly by safe in-flight headroom (supports 10K, 10B, Inf)
+                local quota
+                if isUnlimited or targetPerSec >= 1e9 then
+                    quota = headroom
+                else
+                    quota = (targetPerSec * phaseDt) + carryRemainder
+                end
+                local needed = M.min(M.floor(quota), headroom)
+                local done, trippedPing = 0, false
+
+                if needed > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
+                    local baseSlice = (isUnlimited or targetPerSec >= 5000) and 0.0045
+                        or ((targetPerSec >= 1500) and 0.0038 or M.clamp(budgetSec * 1.8, 0.0018, 0.0034))
+                    local rfCap = M.clamp(needed, 1, 64)
+                    done, trippedPing = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap, FAST_REP_PING_STOP_MS, FAST_REP_SEND_STOP_KBPS)
+                    if done > 0 then
+                        fastRepEstQueue += done
+                        Telemetry.recordEvent(Telemetry.repTracker, done)
+                    end
+                end
+
+                if trippedPing or fastRepEstQueue >= dynMaxQ then
+                    fastRepPingPaused = true
+                    fastRepPauseMinUntil = M.clock() + rttHold
+                    carryRemainder = 0
+                    Telemetry.fastRepEffRate = 0
+                    Telemetry.fastRepState = trippedPing and "PING-PAUSE" or "PREDICT-PAUSE"
+                    return
+                end
+
+                if isUnlimited or targetPerSec >= 1e9 then
+                    carryRemainder = 0
+                else
+                    local rem = quota - done
+                    if rem ~= rem or rem < 0 then rem = 0 end
+                    carryRemainder = M.clamp(rem, 0, headroom)
+                end
 
             elseif Config.AIFastRep then
                 -- True Closed-Loop Telemetry AI Rep Optimizer (with instant rawPing + DataSendKbps drain protection)
@@ -13723,11 +13812,12 @@ local function startLoops()
             if UI.strStatus then
                 if not repActive then
                     setLbl(UI.strStatus, "Status: Inactive | reps/sec: 0", Theme.Red)
-                elseif Config.FastRep and Telemetry.fastRepState == "PING-PAUSE" then
-                    setLbl(UI.strStatus, M.fmtStr("Status: Ping Pause (Resumes <300ms) | Ping: %d ms", Telemetry.rawPing > 0 and Telemetry.rawPing or Telemetry.livePing), Theme.Yellow)
+                elseif Config.FastRep and (Telemetry.fastRepState == "PING-PAUSE" or Telemetry.fastRepState == "PREDICT-PAUSE") then
+                    local pauseTag = (Telemetry.fastRepState == "PREDICT-PAUSE") and "Pre-Spike Drain (<300ms)" or "Ping Pause (Resumes <300ms)"
+                    setLbl(UI.strStatus, M.fmtStr("Status: %s | Ping: %d ms", pauseTag, Telemetry.rawPing > 0 and Telemetry.rawPing or Telemetry.livePing), Theme.Yellow)
                 else
                     local isOpen = Config.FastRep and (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge)
-                    local rDisp = isOpen and ("OPEN (" .. Core.fmtCompact(smoothRepRate) .. ")") or Core.fmtExactInt(M.floor(smoothRepRate + 0.5))
+                    local rDisp = isOpen and ("Inf (" .. Core.fmtCompact(smoothRepRate) .. ")") or Core.fmtExactInt(M.floor(smoothRepRate + 0.5))
                     setLbl(UI.strStatus, M.fmtStr("Status: Farming | reps/sec: %s | Ping: %d ms", rDisp, Telemetry.livePing), Theme.Green)
                 end
             end
@@ -13758,14 +13848,18 @@ local function startLoops()
                     local capTag = (Telemetry.aiOptimalCap and Telemetry.aiOptimalCap > 0) and (" | Opt " .. tostring(Telemetry.aiOptimalCap)) or ""
                     modeDisp = M.fmtStr("AI [%s] (%d/s%s)", tostring(Telemetry.aiState or "OPTIMAL"), M.floor(tonumber(Telemetry.aiCurrentRepRate) or 180), capTag)
                 elseif Config.RepBurstMode == "Custom" then
-                    local spdDisp = (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge) and "OPEN" or Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468))
+                    local rawSpd = tonumber(Config.RepSpeed) or 468
+                    local spdDisp = (Config.RepLimiterOpen or rawSpd == M.huge) and "Inf"
+                        or ((rawSpd >= 1e6) and Core.fmtCompact(rawSpd) or Core.fmtExactInt(M.floor(rawSpd)))
                     modeDisp = "Custom (" .. spdDisp .. "/s)"
                 else
                     modeDisp = tostring(Config.RepBurstMode or "Default") .. " (" .. Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468)) .. "/s)"
                 end
-                local guardTag = "1000/300ms"
-                if Config.FastRep and Telemetry.fastRepState == "PING-PAUSE" then
-                    guardTag = "PAUSED (>=1000ms -> <300ms)"
+                local guardTag = "Predictive (<420ms / <300ms)"
+                if Config.FastRep and Telemetry.fastRepState == "PREDICT-PAUSE" then
+                    guardTag = "PRE-SPIKE DRAIN"
+                elseif Config.FastRep and Telemetry.fastRepState == "PING-PAUSE" then
+                    guardTag = "PAUSED (>=420ms -> <300ms)"
                 end
                 setLbl(UI.recSpeedLabel, M.fmtStr("Mode: %s | Anti-Lag: %s | Ping Guard: %s",
                     modeDisp, Config.RepAntiLag and "ON" or "OFF", guardTag))
