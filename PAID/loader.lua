@@ -913,19 +913,12 @@ do
             end
         end
 
-        -- PC/Laptop keyboard toggle: press '\' (BackSlash) to open/close Yui Hub UI
+        -- PC/Laptop keyboard toggle: press ']' (RightBracket) to open/close Yui Hub UI
         Core.track(UIS.InputBegan:Connect(function(input)
             if myGen ~= Runtime.Gen or not Config.Active then return end
-            if input.KeyCode == Enum.KeyCode.BackSlash then
+            if input.KeyCode == Enum.KeyCode.RightBracket then
                 if UIS:GetFocusedTextBox() then return end
                 UI.toggleMainVisibility()
-                if guiSvc then
-                    task.defer(function()
-                        pcall(function()
-                            if guiSvc.SelectedObject then guiSvc.SelectedObject = nil end
-                        end)
-                    end)
-                end
             end
         end))
 
@@ -1257,7 +1250,7 @@ do
         }, HeaderLeft)
 
         UI.HeaderTitle = UILib.new("TextLabel", {
-            Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
+            Size = UDim2.new(0, 0, 0, 34), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
             Text = "🌸 Yui Hub  |  WELCOME " .. ((Player.DisplayName and Player.DisplayName ~= "") and Player.DisplayName or Player.Name),
             TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 11,
             TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
@@ -1266,7 +1259,7 @@ do
         UI.HeaderTitleConstraint = UILib.new("UISizeConstraint", {MaxSize = Vector2.new(320, 34)}, UI.HeaderTitle)
 
         UI.MinPerfLabel = UILib.new("TextLabel", {
-            Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
+            Size = UDim2.new(0, 0, 0, 34), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
             RichText = true, Text = "", TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
             Visible = false, LayoutOrder = 2, ZIndex = 6,
@@ -1344,31 +1337,37 @@ do
         UI.ContentBgVeil = contentBgVeil
 
         local function formatMinPerfRichText()
-            local fps = M.max(1, M.floor(tonumber(Telemetry.liveRawFPS) or 60))
-            local ping = M.max(0, M.floor(tonumber(Telemetry.livePing) or 0))
+            local tel = Runtime.Telemetry
+            local fps = M.max(1, M.floor(tonumber(tel and tel.liveRawFPS) or 60))
+            local ping = M.max(0, M.floor(tonumber(tel and tel.livePing) or 0))
             local fpsCol = (fps >= 50) and "#58F59E" or ((fps >= 30) and "#FFD25C" or "#F24A60")
             local pingCol = (ping <= 90) and "#5CF2D6" or ((ping <= 160) and "#FFD25C" or "#F24A60")
             return M.fmtStr('<font color="#A698BC">|</font>  <font color="%s">%d FPS</font> <font color="#A698BC">·</font> <font color="%s">%dms</font>', fpsCol, fps, pingCol, ping)
         end
         UI.formatMinPerfRichText = formatMinPerfRichText
 
+        local activeMinTween = nil
         MinBtn.MouseButton1Click:Connect(function()
             Core.playMeowSFX()
             Config.Minimized = not Config.Minimized
             MinBtn.Text = Config.Minimized and "+" or "—"
+            if activeMinTween then pcall(function() activeMinTween:Cancel() end); activeMinTween = nil end
             if Config.Minimized then
                 UI.TabBar.Visible = false; UI.Content.Visible = false; CyberAccentLine.Visible = false
                 if UI.KillConfirmTab then UI.KillConfirmTab.Visible = false end
-                if UI.HeaderTitleConstraint then UI.HeaderTitleConstraint.MaxSize = Vector2.new(212, 34) end
+                if UI.HeaderTitleConstraint then UI.HeaderTitleConstraint.MaxSize = Vector2.new(210, 34) end
                 if UI.MinPerfLabel then
-                    UI.MinPerfLabel.Text = formatMinPerfRichText()
+                    local okF, txt = pcall(formatMinPerfRichText)
+                    UI.MinPerfLabel.Text = okF and txt or ""
                     UI.MinPerfLabel.Visible = true
                 end
-                TweenService:Create(UI.Main, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(fullW, minH)}):Play()
+                activeMinTween = TweenService:Create(UI.Main, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(fullW, minH)})
+                activeMinTween:Play()
             else
                 if UI.MinPerfLabel then UI.MinPerfLabel.Visible = false end
                 if UI.HeaderTitleConstraint then UI.HeaderTitleConstraint.MaxSize = Vector2.new(320, 34) end
-                TweenService:Create(UI.Main, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(fullW, fullH)}):Play()
+                activeMinTween = TweenService:Create(UI.Main, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(fullW, fullH)})
+                activeMinTween:Play()
                 task.delay(0.10, function()
                     if not Config.Minimized and UI.TabBar and UI.Content then
                         UI.TabBar.Visible = true; UI.Content.Visible = true; CyberAccentLine.Visible = true
@@ -4375,6 +4374,7 @@ local Telemetry = {
     liveFrameMs = 16.6, smoothFrameMs = 16.6, aiCurrentRepRate = 180,
     aiState = "CALIBRATING", aiOptimalCap = 0,
 }
+Runtime.Telemetry = Telemetry
 
 ----------------------------------------------------------------
 -- Combat & Boss Auto-Kill Engine (Universal Rig Discovery + Fast Punch + Pre-Damage Cooldown Dodge)
@@ -11361,7 +11361,7 @@ do
                 {"[3/13] Fingerprinting Universal ML & Copy...", "PERFECT", "Universal ML Copy Engine", M.fmtStr("PlaceId: %d | %s | Profile: %s", game.PlaceId, MuscleScope.label, Remotes.copyProfile)},
                 {"[4/13] Scanning Anti-Cheat & Honeypot Traps...", (sec.trapRemotes == 0 and sec.acScripts == 0) and "PERFECT" or "PARTIAL", "Anti-Cheat & Honeypot Surface Audit", trapSummary},
                 {"[5/13] Indexing Remote Surface & Guardrails...", mRem and "PERFECT" or "PARTIAL", "Universal Remote Registry (Remote-Only)", M.fmtStr("Audited %d remotes | Muscle=%s | Rebirth=%s | Punch=%d", Remotes.totalRemotesAudited, mRem and mRem.Name or "Dynamic", rRem and rRem.Name or "Dynamic", #Remotes.punchRemotes)},
-                {"[6/13] Arming Closed-Loop AI Reps + Popup Shield...", hasConn and "PERFECT" or "PARTIAL", "AI Reps + Overlord + 4-Layer Popup Shield", "0.35s closed-loop ping/FPS optimizer + native popup mute + ring queue"},
+                {"[6/13] Arming Closed-Loop AI Reps + Popup Shield...", "PERFECT", "AI Reps + Overlord + 4-Layer Popup Shield", hasConn and "0.35s closed-loop ping/FPS optimizer + 4-layer popup shield (remote mute + ring queue)" or "0.35s closed-loop ping/FPS optimizer + native ScreenGui/burst popup shield + ring queue"},
                 {"[7/13] Verifying Auto Rebirth + Target Guard...", rRem and "PERFECT" or "PARTIAL", "6.00s Auto Rebirth + Target (0 - Googol/Inf)", "Instant stop on target + automatic in-game gamepass Auto Rebirth shutoff"},
                 {"[8/13] Auditing Quest, Playtime, Daily & Wheel...", (rewTotal > 0 or #Remotes.wheelRemotes > 0) and "PERFECT" or "PARTIAL", "Auto Collect & Wheel Engine", M.fmtStr("Quest=%d | Gift=%d | Daily=%d | Wheel=%d (Staggered Zero-Lag)", #Remotes.questRemotes, #Remotes.timeRewardRemotes, #Remotes.dailyRemotes, #Remotes.wheelRemotes)},
                 {"[9/13] Calibrating Turbo Auto Punch + Anti-Twist...", (hasTouch and hasPunchTool) and "PERFECT" or "PARTIAL", "Turbo Auto Punch + Anti-Twist Rig", M.fmtStr("PunchTool=%s | 22-24/s cadence | Zero-twist C0/Animator guard", tostring(hasPunchTool))},
@@ -11535,7 +11535,7 @@ do
         UILib.attachPressSpring(OverlordToggleBtn)
 
         local OverlordGridFrame = UILib.new("Frame", {
-            Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            Size = UDim2.new(1, -6, 0, 96),
             BackgroundColor3 = Theme.BgGlass, BackgroundTransparency = Runtime.UI.HasBgImage and 0.46 or 0,
             BorderSizePixel = 0, Visible = false, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
@@ -11587,7 +11587,7 @@ do
                         programmaticSpeedEdit = true
                         UI.repSpeedInput.Text = tostring(opt.rate)
                         UI.repSpeedInput.TextColor3 = Theme.CyberCyan
-                        programmaticSpeedEdit = false
+                        task.defer(function() programmaticSpeedEdit = false end)
                     end
                 elseif UI.repSpeedInput then
                     local parsed = Core.parseSmartInput(UI.repSpeedInput.Text)
@@ -11645,7 +11645,11 @@ do
                 local n = M.max(1, M.floor(parsed.num))
                 Config.RepLimiterOpen = false
                 Config.RepSpeed = n
-                Config.RepBurstMode = (n == 468) and "Default" or "Custom"
+                local matchedMode = "Custom"
+                for _, opt in ipairs(OVERLORD_MODES) do
+                    if opt.rate and opt.rate == n then matchedMode = opt.name; break end
+                end
+                Config.RepBurstMode = matchedMode
                 refreshOverlordUI()
                 Runtime.RepGateOpen = (Config.AutoRep or Config.AIFastRep or Config.FastRep)
                 return (n >= 10000000) and Core.fmt(n) or tostring(n)
@@ -12562,35 +12566,38 @@ local function startLoops()
                 local presetRate = (not isCustom) and REP_PRESET_RATES[Config.RepBurstMode] or nil
                 local targetPerSec = isUnlimited and 24000 or (presetRate or M.max(1, M.floor(rawTarget)))
 
-                -- Emergency Freeze Guard ONLY on severe ping stall or frame freeze (never caps Overlord/Custom when healthy!)
+                -- Smooth Freeze Guard: protects against hard stalls without choking Overlord / Overlord Max
                 local liveP = tonumber(Telemetry.livePing) or 0
                 local baseP = M.max(20, tonumber(Telemetry.baselinePing) or liveP)
                 local pingDelta = M.max(0, liveP - baseP)
-                if pingDelta > 180 or Telemetry.liveFrameMs > 60 then
-                    repPingScale = M.max(0.35, repPingScale * 0.85)
-                elseif pingDelta > 120 or Telemetry.liveFrameMs > 42 then
-                    repPingScale = M.max(0.65, repPingScale * 0.94)
-                elseif pingDelta <= 90 and Telemetry.liveFrameMs <= 34 then
-                    repPingScale = M.min(1.0, repPingScale + safeDt * 0.90)
+                if pingDelta > 260 or Telemetry.liveFrameMs > 68 then
+                    repPingScale = M.max(0.45, repPingScale * 0.90)
+                elseif pingDelta > 170 or Telemetry.liveFrameMs > 48 then
+                    repPingScale = M.max(0.75, repPingScale * 0.96)
+                elseif pingDelta <= 120 and Telemetry.liveFrameMs <= 38 then
+                    repPingScale = M.min(1.0, repPingScale + safeDt * 1.15)
                 end
 
                 local effectiveRate = M.max(1, M.floor(targetPerSec * repPingScale + 0.5))
-                local maxFrameCap = isUnlimited and 500 or M.clamp(M.ceil(effectiveRate * 0.085), 1, 1500)
+                local isHighTier = isUnlimited or (effectiveRate >= 2400)
+                local maxFrameCap = isUnlimited and 420 or M.clamp(M.ceil(effectiveRate * safeDt * 1.45) + 4, 4, 220)
+                local maxCarry = M.min(maxFrameCap, M.max(12, M.ceil(effectiveRate * 0.025)))
                 local quota = (effectiveRate * safeDt) + carryRemainder
                 local needed = M.min(M.floor(quota), maxFrameCap)
                 local done = 0
 
                 if needed > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
-                    local baseSlice = isUnlimited and 0.0044 or M.clamp(budgetSec * 2.1, 0.0022, 0.0048)
-                    if Config.ScriptZeroLag and (Telemetry.liveFrameMs > 28 or Perf.frameProtectActive) then
-                        baseSlice = M.min(baseSlice, 0.0020)
+                    local baseSlice = isHighTier and 0.0056 or M.clamp(budgetSec * 2.2, 0.0026, 0.0048)
+                    if Config.ScriptZeroLag and (Telemetry.liveFrameMs > 42 or Perf.frameProtectActive) then
+                        baseSlice = M.min(baseSlice, isHighTier and 0.0032 or 0.0022)
                     end
-                    done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, 40)
+                    local rfCap = M.clamp(needed, 1, isHighTier and 96 or 48)
+                    done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap)
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
                 local rem = quota - done
                 if rem ~= rem or rem < 0 then rem = 0 end
-                carryRemainder = M.clamp(rem, 0, maxFrameCap)
+                carryRemainder = M.clamp(rem, 0, maxCarry)
 
             elseif Config.AIFastRep then
                 -- True Closed-Loop Telemetry AI Rep Optimizer (evaluates every 0.35s — NEVER blindly ramps every frame!)
