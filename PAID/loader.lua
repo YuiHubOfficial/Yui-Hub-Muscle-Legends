@@ -896,7 +896,39 @@ do
         btn.MouseLeave:Connect(restore)
     end
 
-    function UILib.createOpenButton(UI)
+    function UILib.createOpenButton(UI, myGen)
+        local guiSvc = nil
+        pcall(function() guiSvc = SafeService("GuiService") end)
+
+        function UI.toggleMainVisibility()
+            Core.playMeowSFX()
+            if UI.Main then
+                local vis = not UI.Main.Visible
+                UI.Main.Visible = vis
+                if vis and UI.MainScale then
+                    local baseS = UI.BaseWindowScale or 1
+                    UI.MainScale.Scale = baseS * 0.90
+                    TweenService:Create(UI.MainScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = baseS}):Play()
+                end
+            end
+        end
+
+        -- PC/Laptop keyboard toggle: press '\' (BackSlash) to open/close Yui Hub UI
+        Core.track(UIS.InputBegan:Connect(function(input)
+            if myGen ~= Runtime.Gen or not Config.Active then return end
+            if input.KeyCode == Enum.KeyCode.BackSlash then
+                if UIS:GetFocusedTextBox() then return end
+                UI.toggleMainVisibility()
+                if guiSvc then
+                    task.defer(function()
+                        pcall(function()
+                            if guiSvc.SelectedObject then guiSvc.SelectedObject = nil end
+                        end)
+                    end)
+                end
+            end
+        end))
+
         UI.OpenButton = UILib.new("TextButton", {
             Size = UDim2.fromOffset(52, 52), Position = UDim2.new(0, 16, 0.38, 0),
             BackgroundColor3 = Theme.BgGlass, Text = "", AutoButtonColor = false, ClipsDescendants = true,
@@ -933,16 +965,7 @@ do
             if dragging and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
                 dragging = false; activeInput = nil
                 if not moved then
-                    Core.playMeowSFX()
-                    if UI.Main then
-                        local vis = not UI.Main.Visible
-                        UI.Main.Visible = vis
-                        if vis and UI.MainScale then
-                            local baseS = UI.BaseWindowScale or 1
-                            UI.MainScale.Scale = baseS * 0.90
-                            TweenService:Create(UI.MainScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = baseS}):Play()
-                        end
-                    end
+                    UI.toggleMainVisibility()
                 end
             end
         end))
@@ -1176,7 +1199,7 @@ do
         UI.GUI = UILib.new("ScreenGui", {ResetOnSpawn = false, DisplayOrder = 45, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling})
         Core.protectGui(UI.GUI)
 
-        UILib.createOpenButton(UI)
+        UILib.createOpenButton(UI, myGen)
 
         UI.Main = UILib.new("Frame", {
             Size = UDim2.fromOffset(fullW, fullH),
@@ -1222,10 +1245,33 @@ do
         end)
         local StatusLED = {img = orbImg, scale = orbScale}
 
-        UILib.new("TextLabel", {
-            Size = UDim2.new(1, -152, 1, 0), Position = UDim2.fromOffset(30, 0), BackgroundTransparency = 1,
-            Text = "🌸 Yui Hub  |  WELCOME " .. ((Player.DisplayName and Player.DisplayName ~= "") and Player.DisplayName or Player.Name), TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6,
+        local HeaderLeft = UILib.new("Frame", {
+            Size = UDim2.new(1, -158, 1, 0), Position = UDim2.fromOffset(30, 0),
+            BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 6,
         }, Header)
+        UILib.new("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            Padding = UDim.new(0, 6),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }, HeaderLeft)
+
+        UI.HeaderTitle = UILib.new("TextLabel", {
+            Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
+            Text = "🌸 Yui Hub  |  WELCOME " .. ((Player.DisplayName and Player.DisplayName ~= "") and Player.DisplayName or Player.Name),
+            TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+            LayoutOrder = 1, ZIndex = 6,
+        }, HeaderLeft)
+        UI.HeaderTitleConstraint = UILib.new("UISizeConstraint", {MaxSize = Vector2.new(320, 34)}, UI.HeaderTitle)
+
+        UI.MinPerfLabel = UILib.new("TextLabel", {
+            Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
+            RichText = true, Text = "", TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.GothamBold, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
+            Visible = false, LayoutOrder = 2, ZIndex = 6,
+        }, HeaderLeft)
+
         UILib.new("TextLabel", {
             Size = UDim2.fromOffset(78, 14), Position = UDim2.new(1, -138, 0.5, -7), BackgroundTransparency = 1,
             Text = "PAID ACCESS", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6,
@@ -1297,6 +1343,15 @@ do
         UI.ContentBgImg = contentBgImg
         UI.ContentBgVeil = contentBgVeil
 
+        local function formatMinPerfRichText()
+            local fps = M.max(1, M.floor(tonumber(Telemetry.liveRawFPS) or 60))
+            local ping = M.max(0, M.floor(tonumber(Telemetry.livePing) or 0))
+            local fpsCol = (fps >= 50) and "#58F59E" or ((fps >= 30) and "#FFD25C" or "#F24A60")
+            local pingCol = (ping <= 90) and "#5CF2D6" or ((ping <= 160) and "#FFD25C" or "#F24A60")
+            return M.fmtStr('<font color="#A698BC">|</font>  <font color="%s">%d FPS</font> <font color="#A698BC">·</font> <font color="%s">%dms</font>', fpsCol, fps, pingCol, ping)
+        end
+        UI.formatMinPerfRichText = formatMinPerfRichText
+
         MinBtn.MouseButton1Click:Connect(function()
             Core.playMeowSFX()
             Config.Minimized = not Config.Minimized
@@ -1304,8 +1359,15 @@ do
             if Config.Minimized then
                 UI.TabBar.Visible = false; UI.Content.Visible = false; CyberAccentLine.Visible = false
                 if UI.KillConfirmTab then UI.KillConfirmTab.Visible = false end
+                if UI.HeaderTitleConstraint then UI.HeaderTitleConstraint.MaxSize = Vector2.new(212, 34) end
+                if UI.MinPerfLabel then
+                    UI.MinPerfLabel.Text = formatMinPerfRichText()
+                    UI.MinPerfLabel.Visible = true
+                end
                 TweenService:Create(UI.Main, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(fullW, minH)}):Play()
             else
+                if UI.MinPerfLabel then UI.MinPerfLabel.Visible = false end
+                if UI.HeaderTitleConstraint then UI.HeaderTitleConstraint.MaxSize = Vector2.new(320, 34) end
                 TweenService:Create(UI.Main, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(fullW, fullH)}):Play()
                 task.delay(0.10, function()
                     if not Config.Minimized and UI.TabBar and UI.Content then
@@ -13028,11 +13090,17 @@ local function startLoops()
             local UI = Runtime.UI
             -- Continuous smooth per-frame live status updates (dirty-checked setLbl -> fluid motion, zero choppy stepping)
             local hudMinGap = (Telemetry.liveFrameMs > 28) and 0.033 or 0
-            if UI.Main and UI.Main.Visible and not Config.Minimized and (hudMinGap == 0 or (now - lastHudRefresh >= hudMinGap)) then
-                local hudDt = (lastHudRefresh > 0) and M.clamp(now - lastHudRefresh, 0.001, 0.25) or M.clamp(renderDt or 0.016, 0.001, 0.25)
-                lastHudRefresh = now
-                local updater = HudUpdaters[Runtime.activeTabName]
-                if updater then pcall(updater, UI, now, hudDt) end
+            if UI.Main and UI.Main.Visible and (hudMinGap == 0 or (now - lastHudRefresh >= hudMinGap)) then
+                if not Config.Minimized then
+                    local hudDt = (lastHudRefresh > 0) and M.clamp(now - lastHudRefresh, 0.001, 0.25) or M.clamp(renderDt or 0.016, 0.001, 0.25)
+                    lastHudRefresh = now
+                    local updater = HudUpdaters[Runtime.activeTabName]
+                    if updater then pcall(updater, UI, now, hudDt) end
+                elseif UI.MinPerfLabel and UI.formatMinPerfRichText then
+                    lastHudRefresh = now
+                    if not UI.MinPerfLabel.Visible then UI.MinPerfLabel.Visible = true end
+                    setLbl(UI.MinPerfLabel, UI.formatMinPerfRichText())
+                end
             end
             Perf.lastLuaWorkMs = (M.clock() - workT0) * 1000
         end))
