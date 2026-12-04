@@ -307,6 +307,7 @@ local DefaultConfig = {
     FastRep = false,
     RepBurstMode = "Default",
     RepAntiLag = true,
+    RepPingGuard = true,
     RepSpeed = 468,
     RepLimiterOpen = false,
 
@@ -12274,12 +12275,12 @@ do
         UI.recSpeedLabel = createStatusLabel(P, "Mode: Default (468/s) | Anti-Lag: ON | 3-Phase Pacing", Theme.CyberCyan, false, 9)
 
         local OVERLORD_MODES = {
-            {name = "Default",      label = "Default (468/s)",       rate = 468},
-            {name = "Ultra",        label = "Ultra (750/s)",         rate = 750},
-            {name = "Ultra Plus",   label = "Ultra Plus (1K/s)",     rate = 1000},
-            {name = "Overlord",     label = "Overlord (1.5K/s)",     rate = 1500},
-            {name = "Overlord Max", label = "Overlord Max (2.5K/s)", rate = 2500},
-            {name = "Custom",       label = "Custom (Typed)",        rate = nil},
+            {name = "Default",      label = "Default (468/s)",      rate = 468},
+            {name = "Ultra",        label = "Ultra (1K/s)",         rate = 1000},
+            {name = "Ultra Plus",   label = "Ultra Plus (2K/s)",    rate = 2000},
+            {name = "Overlord",     label = "Overlord (4K/s)",      rate = 4000},
+            {name = "Overlord Max", label = "Overlord Max (8K/s)",  rate = 8000},
+            {name = "Custom",       label = "Custom (Typed)",       rate = nil},
         }
         local REP_GROUP = {"AutoRep", "AIFastRep", "FastRep"}
         local function onRepChanged()
@@ -12413,6 +12414,11 @@ do
         createToggle(P, "Strength", "Anti-Lag Popups & VFX Shield", "RepAntiLag", nil, function(on)
             Perf.syncRepPopupShield()
             if on then task.defer(Perf.sweepRepPopups) end
+        end)
+        createToggle(P, "Strength", "🛡️ Ping Protection (<300ms Resume)", "RepPingGuard", nil, function()
+            Runtime.SessionTokens.rep += 1
+            Core.forceKillAllRepWorkers()
+            Runtime.RepGateOpen = (Config.AutoRep or Config.AIFastRep or Config.FastRep)
         end)
 
         local function applyTypedRepSpeed(rawText, isFinalCommit)
@@ -13306,9 +13312,8 @@ local function startLoops()
         local FAST_REP_PING_STOP_MS = 450
         local FAST_REP_PING_RESUME_MS = 300
         local FAST_REP_QUEUE_LAG_STOP_MS = 150
-        local FAST_REP_QUEUE_LAG_RESUME_MS = 105
-        local FAST_REP_PREDICT_PING_MS = 345
-        local FAST_REP_SEND_SPIKE_KBPS = 90
+        local FAST_REP_PREDICT_PING_MS = 410
+        local FAST_REP_SEND_SPIKE_KBPS = 95
         local pingStatItem = nil
         pcall(function() pingStatItem = Stats.Network.ServerStatsItem["Data Ping"] end)
         local function readInstantPingMs()
@@ -13336,20 +13341,16 @@ local function startLoops()
 
         local carryRemainder, autoRepAcc, activeToken = 0, 0, Runtime.SessionTokens.rep
         local fastRepLastClock, fastRepPingPaused = M.clock(), false
-        local fastRepBurstSent, fastRepLearnedCap = 0, nil
-        local fastRepPauseMinUntil, fastRepCleanSince, fastRepStartT = 0, 0, M.clock()
-        local fastRepFirstRttOk, fastRepLastAckT, fastRepLastStatSum = false, M.clock(), 0
         local fastRepEvalT, fastRepPrevPing, fastRepPingVel = 0, 0, 0
         local fastRepPauseReason = "PING"
-        local aiEvalT, aiStartT, aiPrevPing, aiPrevStatSum, aiDrainUntil = 0, 0, 0, 0, 0
-        local aiBestSafeRate, aiBestGainRate, aiFlatGainStreak, aiStableSec = 180, 0, 0, 0
+        local aiLastClock, aiEvalT, aiPrevPing, aiBestSafeRate, aiStableSec = M.clock(), 0, 0, 120, 0
         local calibCheckT, calibPrevSum, lastRewardSpinScan = M.clock(), 0, 0
         local REP_PRESET_RATES = {
             Default = 468,
-            Ultra = 750,
-            ["Ultra Plus"] = 1000,
-            Overlord = 1500,
-            ["Overlord Max"] = 2500,
+            Ultra = 1000,
+            ["Ultra Plus"] = 2000,
+            Overlord = 4000,
+            ["Overlord Max"] = 8000,
         }
 
         local function runRepCalibration(remote, nowT)
@@ -13391,37 +13392,31 @@ local function startLoops()
         local function fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, count, sliceSec, maxRf, stopAtPingMs, stopAtSendKbps)
             local done, trippedPing = 0, false
             local t0 = M.clock()
-            local function shouldAbort(i)
+            local function shouldAbort()
                 if not Runtime.RepGateOpen or activeToken ~= Runtime.SessionTokens.rep or (M.clock() - t0) > sliceSec then
                     return true
                 end
-                if (stopAtPingMs or stopAtSendKbps) and (i % 16 == 0) then
-                    if stopAtPingMs then
-                        local liveMs, _, qLagMs = readInstantPingMs()
-                        if liveMs >= stopAtPingMs or (qLagMs >= FAST_REP_QUEUE_LAG_STOP_MS and liveMs >= 230) then
-                            trippedPing = true
-                            return true
-                        end
+                if stopAtPingMs then
+                    local liveMs, _, qLagMs = readInstantPingMs()
+                    if liveMs >= stopAtPingMs or (liveMs >= FAST_REP_PING_RESUME_MS and qLagMs >= FAST_REP_QUEUE_LAG_STOP_MS) then
+                        trippedPing = true
+                        return true
                     end
-                    if stopAtSendKbps then
+                    if stopAtSendKbps and liveMs >= FAST_REP_PING_RESUME_MS then
                         local okS, sKbps = pcall(function() return Stats.DataSendKbps end)
                         if okS and type(sKbps) == "number" and sKbps >= stopAtSendKbps then
-                            local liveMs = readInstantPingMs()
-                            local baseP = M.clamp(tonumber(Telemetry.baselinePing) or liveMs, 20, 220)
-                            if (liveMs - baseP) >= 55 or liveMs >= 260 then
-                                trippedPing = true
-                                return true
-                            end
+                            trippedPing = true
+                            return true
                         end
                     end
                 end
                 return false
             end
             if isFunc then
-                local cap = M.min(count, maxRf or 35)
+                local cap = M.min(count, maxRf or 64)
                 for i = 1, cap do
                     if not (Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep) then break end
-                    if stopAtPingMs and (i % 12 == 0) and readInstantPingMs() >= stopAtPingMs then
+                    if stopAtPingMs and (i % 24 == 0) and readInstantPingMs() >= stopAtPingMs then
                         trippedPing = true
                         break
                     end
@@ -13435,21 +13430,21 @@ local function startLoops()
                     local okF = pcall(fireFn, remote)
                     if not okF then break end
                     done += 1
-                    if (i % 12 == 0) and shouldAbort(i) then break end
+                    if (i % 48 == 0) and shouldAbort() then break end
                 end
             elseif argCount == 1 then
                 for i = 1, count do
                     local okF = pcall(fireFn, remote, arg1)
                     if not okF then break end
                     done += 1
-                    if (i % 12 == 0) and shouldAbort(i) then break end
+                    if (i % 48 == 0) and shouldAbort() then break end
                 end
             else
                 for i = 1, count do
                     local okF = pcall(fireFn, remote, arg1, arg2)
                     if not okF then break end
                     done += 1
-                    if (i % 12 == 0) and shouldAbort(i) then break end
+                    if (i % 48 == 0) and shouldAbort() then break end
                 end
             end
             return done, trippedPing
@@ -13470,40 +13465,29 @@ local function startLoops()
                 -- Pre-seed clock slightly back so tick 1 fires immediately at exact typed speed (zero gradual ramp!)
                 fastRepLastClock = nowInit - 0.0055
                 fastRepPingPaused = false
-                fastRepBurstSent = 0
-                fastRepLearnedCap = nil
-                fastRepPauseMinUntil = 0
-                fastRepCleanSince = 0
-                fastRepStartT = nowInit
-                fastRepFirstRttOk = false
-                fastRepLastAckT = nowInit
-                fastRepLastStatSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
                 fastRepEvalT = nowInit
                 fastRepPrevPing = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
                 fastRepPingVel = 0
                 fastRepPauseReason = "PING"
-                aiDrainUntil = 0
                 Telemetry.fastRepEffRate = initGoal
                 Telemetry.fastRepState = "EXACT"
                 calibCheckT = nowInit
                 calibPrevSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
                 if Config.AIFastRep then
-                    aiStartT = nowInit
+                    aiLastClock = nowInit - 0.0055
                     aiEvalT = nowInit
-                    aiPrevPing = tonumber(Telemetry.livePing) or 0
-                    aiPrevStatSum = calibPrevSum
-                    aiBestSafeRate = 180
-                    aiBestGainRate = 0
-                    aiFlatGainStreak = 0
+                    local pInit = readInstantPingMs()
+                    aiPrevPing = pInit
+                    aiBestSafeRate = 120
                     aiStableSec = 0
-                    Telemetry.aiCurrentRepRate = 180
-                    Telemetry.aiState = "CALIBRATING"
+                    Telemetry.aiCurrentRepRate = 220
+                    Telemetry.aiState = "ADAPTING"
                     Telemetry.aiOptimalCap = 0
-                    if aiPrevPing > 0 then Telemetry.baselinePing = aiPrevPing end
+                    if pInit > 0 and pInit < 240 then Telemetry.baselinePing = pInit end
                 end
             end
             if not (Config.FastRep or Config.AIFastRep or Config.AutoRep) then
-                Runtime.RepGateOpen = false; carryRemainder = 0; fastRepPingPaused = false; fastRepBurstSent = 0; fastRepLearnedCap = nil; Perf.syncRepPopupShield(); return
+                Runtime.RepGateOpen = false; carryRemainder = 0; autoRepAcc = 0; fastRepPingPaused = false; Perf.syncRepPopupShield(); return
             end
             Runtime.RepGateOpen = true
 
@@ -13530,8 +13514,8 @@ local function startLoops()
                 local isCustom = (Config.RepBurstMode == "Custom")
                 local isUnlimited = Config.RepLimiterOpen or (rawTarget == M.huge)
                 local presetRate = (not isCustom) and REP_PRESET_RATES[Config.RepBurstMode] or nil
-                -- Exact instant target rate (4K fires 4,000/s immediately with zero cold-start ramp; supports 10K, 10B, Inf)
                 local targetPerSec = isUnlimited and M.huge or M.max(1, M.floor(presetRate or rawTarget))
+                local guardOn = (Config.RepPingGuard ~= false)
 
                 -- High-precision elapsed time across 3 RunService phases (RenderStepped + Stepped + Heartbeat)
                 local phaseDt = nowT - fastRepLastClock
@@ -13539,140 +13523,94 @@ local function startLoops()
                 phaseDt = M.min(phaseDt, 0.05)
                 fastRepLastClock = nowT
 
-                -- 5-Signal Instant Ping Telemetry: Data Ping + Isolated Net RTT -> Processing Queue Backlog + Outbound KB/s
-                local curPingMs, curPingRounded, queueLagMs = readInstantPingMs()
-                Telemetry.livePing = curPingRounded
-                local baseP = M.clamp(tonumber(Telemetry.baselinePing) or curPingMs, 20, 240)
-                local pingDelta = M.max(0, curPingMs - baseP)
-                local okS, liveSendKbps = pcall(function() return Stats.DataSendKbps end)
-                local sendKbps = (okS and type(liveSendKbps) == "number") and liveSendKbps or (tonumber(Perf.netSendKbps) or 0)
+                if guardOn then
+                    local curPingMs, curPingRounded, queueLagMs = readInstantPingMs()
+                    Telemetry.livePing = curPingRounded
+                    local baseP = M.clamp(tonumber(Telemetry.baselinePing) or curPingMs, 20, 240)
+                    local pingDelta = M.max(0, curPingMs - baseP)
 
-                -- Fast 0.06s Ping Velocity + Server Stat-Ack Evaluation
-                local evalDt = nowT - fastRepEvalT
-                if evalDt >= 0.06 then
-                    fastRepEvalT = nowT
-                    local rawVel = (curPingMs - (fastRepPrevPing or curPingMs)) / evalDt
-                    fastRepPingVel = (fastRepPingVel * 0.35) + (rawVel * 0.65)
-                    fastRepPrevPing = curPingMs
-
-                    local curStatSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
-                    if curStatSum ~= fastRepLastStatSum then
-                        fastRepLastStatSum = curStatSum
-                        fastRepLastAckT = nowT
+                    local evalDt = nowT - fastRepEvalT
+                    if evalDt >= 0.06 then
+                        fastRepEvalT = nowT
+                        local rawVel = (curPingMs - (fastRepPrevPing or curPingMs)) / evalDt
+                        fastRepPingVel = (fastRepPingVel * 0.35) + (rawVel * 0.65)
+                        fastRepPrevPing = curPingMs
                     end
+                    local projPing = curPingMs + M.max(0, fastRepPingVel) * 0.45
 
-                    if not fastRepPingPaused and curPingMs < (baseP + 65) and queueLagMs < 65 and fastRepPingVel <= 25 then
-                        fastRepCleanSince += evalDt
-                        if (nowT - fastRepStartT) >= 0.70 and fastRepCleanSince >= 0.55 then
-                            fastRepFirstRttOk = true
-                        end
-                        if fastRepLearnedCap and fastRepCleanSince >= 1.2 then
-                            fastRepLearnedCap = M.min(20000, M.floor(fastRepLearnedCap * 1.18))
-                            fastRepCleanSince = 0
+                    if fastRepPingPaused then
+                        -- Turns back on IMMEDIATELY the instant live ping drops strictly under 300ms!
+                        if curPingMs < FAST_REP_PING_RESUME_MS then
+                            fastRepPingPaused = false
+                            carryRemainder = 0
+                            phaseDt = M.max(phaseDt, 0.0055)
+                        else
+                            carryRemainder = 0
+                            Telemetry.fastRepEffRate = 0
+                            Telemetry.fastRepState = (fastRepPauseReason == "PING") and "PING-PAUSE" or "PREDICT-PAUSE"
+                            return
                         end
                     else
-                        fastRepCleanSince = 0
-                    end
-                end
-
-                local projPing = curPingMs + M.max(0, fastRepPingVel) * 0.45
-                local resumePingCeil = M.min(340, M.max(FAST_REP_PING_RESUME_MS, baseP + 85))
-                local rttHold = M.clamp((baseP / 1000) * 2.8, 0.22, 0.60)
-
-                -- 5-Signal Smart Ping Shield:
-                --   1. Hard Ceiling (>=450ms or +185ms over baseline)
-                --   2. Processing Queue Backlog (DataPing - NetPing >=150ms)
-                --   3. Predictive Slope (projPing >=345ms with velocity >=130ms/s)
-                --   4. Server-Ack Stall (900+ reps unacked for >=0.65s while ping elevated)
-                --   5. Outbound Bandwidth Saturation (>=90 KB/s while ping rising) + Auto-Learned Repeat Burst Cap
-                if fastRepPingPaused then
-                    -- Catch delayed RakNet overshoot while paused and tighten learned burst cap automatically
-                    if curPingMs >= 550 then
-                        local measured = M.max(90, fastRepBurstSent)
-                        if fastRepLearnedCap == nil then
-                            fastRepLearnedCap = M.max(110, M.min(900, M.floor(measured * 0.22)))
-                        elseif fastRepLearnedCap > 120 then
-                            fastRepLearnedCap = M.max(110, M.floor(fastRepLearnedCap * 0.90))
-                        end
-                    end
-                    if nowT >= fastRepPauseMinUntil
-                        and curPingMs < resumePingCeil
-                        and queueLagMs < FAST_REP_QUEUE_LAG_RESUME_MS
-                        and fastRepPingVel <= 25 then
-                        fastRepPingPaused = false
-                        fastRepBurstSent = 0
-                        carryRemainder = 0
-                        fastRepLastClock = nowT - 0.0055
-                        fastRepLastAckT = nowT
-                    else
-                        carryRemainder = 0
-                        Telemetry.fastRepEffRate = 0
-                        Telemetry.fastRepState = (fastRepPauseReason == "PING") and "PING-PAUSE" or "PREDICT-PAUSE"
-                        return
-                    end
-                else
-                    local hardStop     = (curPingMs >= FAST_REP_PING_STOP_MS) or (pingDelta >= 185)
-                    local queueStop    = (queueLagMs >= FAST_REP_QUEUE_LAG_STOP_MS and curPingMs >= 230)
-                    local predictStop  = (curPingMs >= (baseP + 55) and projPing >= FAST_REP_PREDICT_PING_MS and fastRepPingVel >= 130)
-                    local stallStop    = (fastRepBurstSent >= 900 and (nowT - fastRepLastAckT) >= 0.65 and (curPingMs >= (baseP + 60) or curPingMs >= 260))
-                    local bwStop       = (sendKbps >= FAST_REP_SEND_SPIKE_KBPS and (pingDelta >= 55 or fastRepPingVel >= 85))
-                    local extremeProbe = ((isUnlimited or targetPerSec > 5000) and not fastRepFirstRttOk and fastRepLearnedCap == nil and fastRepBurstSent >= 1000)
-                    local burstCapHit  = (fastRepLearnedCap ~= nil and fastRepBurstSent >= fastRepLearnedCap)
-
-                    if hardStop or queueStop or predictStop or stallStop or bwStop or extremeProbe or burstCapHit then
-                        if hardStop or queueStop or predictStop or stallStop or bwStop then
-                            local measured = M.max(90, fastRepBurstSent)
-                            if fastRepLearnedCap == nil then
-                                fastRepLearnedCap = M.max(110, M.min(1200, M.floor(measured * 0.25)))
-                            else
-                                fastRepLearnedCap = M.max(90, M.floor(M.min(fastRepLearnedCap, measured) * 0.72))
+                        local hardStop    = (curPingMs >= FAST_REP_PING_STOP_MS)
+                        local queueStop   = (curPingMs >= FAST_REP_PING_RESUME_MS and queueLagMs >= FAST_REP_QUEUE_LAG_STOP_MS)
+                        local predictStop = (curPingMs >= FAST_REP_PING_RESUME_MS and (projPing >= FAST_REP_PREDICT_PING_MS or pingDelta >= 195) and fastRepPingVel >= 110)
+                        local bwStop      = false
+                        if curPingMs >= FAST_REP_PING_RESUME_MS then
+                            local okS, liveSend = pcall(function() return Stats.DataSendKbps end)
+                            if okS and type(liveSend) == "number" and liveSend >= FAST_REP_SEND_SPIKE_KBPS then
+                                bwStop = true
                             end
                         end
-                        fastRepPauseReason = hardStop and "PING" or (queueStop and "QUEUE" or (stallStop and "STALL" or "PREDICT"))
-                        fastRepPingPaused = true
-                        fastRepPauseMinUntil = nowT + (extremeProbe and 0.65 or rttHold)
-                        carryRemainder = 0
-                        Telemetry.fastRepEffRate = 0
-                        Telemetry.fastRepState = hardStop and "PING-PAUSE" or "PREDICT-PAUSE"
-                        return
+
+                        if hardStop or queueStop or predictStop or bwStop then
+                            fastRepPauseReason = hardStop and "PING" or (queueStop and "QUEUE" or (bwStop and "BW" or "PREDICT"))
+                            fastRepPingPaused = true
+                            carryRemainder = 0
+                            Telemetry.fastRepEffRate = 0
+                            Telemetry.fastRepState = hardStop and "PING-PAUSE" or "PREDICT-PAUSE"
+                            return
+                        end
                     end
+                else
+                    -- Ping Protection OFF -> zero pauses, raw full speed!
+                    fastRepPingPaused = false
                 end
 
                 Telemetry.fastRepEffRate = targetPerSec
-                Telemetry.fastRepState = "EXACT"
+                Telemetry.fastRepState = guardOn and "EXACT" or "RAW"
 
-                -- Instant Full-Speed 3-Phase Token Bucket (4K -> ~22-23 calls/sub-phase = instant 4,000/s from tick 1!)
+                -- High-Throughput 3-Phase Token Bucket (much faster on both Overlord & Custom; uncapped burst when Ping Guard OFF)
+                local capCeil = guardOn and 360 or 2500
                 local maxSubCap
                 if isUnlimited or targetPerSec >= 1e9 then
-                    maxSubCap = 120
+                    maxSubCap = capCeil
                 else
-                    maxSubCap = M.clamp(M.ceil(targetPerSec * 0.025) + 4, 25, 160)
+                    maxSubCap = M.clamp(M.ceil(targetPerSec * 0.045) + 12, 48, capCeil)
                 end
                 local quota = (isUnlimited or targetPerSec >= 1e9) and maxSubCap or ((targetPerSec * phaseDt) + carryRemainder)
                 local needed = M.min(M.floor(quota), maxSubCap)
-                if fastRepLearnedCap ~= nil then
-                    local remBurst = M.max(0, fastRepLearnedCap - fastRepBurstSent)
-                    needed = M.min(needed, remBurst)
-                end
                 local done, trippedPing = 0, false
 
                 if needed > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
-                    local baseSlice = (isUnlimited or targetPerSec >= 4000) and 0.0055
-                        or ((targetPerSec >= 1500) and 0.0042 or M.clamp(budgetSec * 1.8, 0.0020, 0.0036))
-                    local rfCap = M.clamp(needed, 1, 64)
-                    done, trippedPing = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap, FAST_REP_PING_STOP_MS, FAST_REP_SEND_SPIKE_KBPS)
-                    if done > 0 then
-                        fastRepBurstSent += done
-                        Telemetry.recordEvent(Telemetry.repTracker, done)
+                    local baseSlice
+                    if not guardOn then
+                        baseSlice = (isUnlimited or targetPerSec >= 4000) and 0.0095 or 0.0065
+                    else
+                        baseSlice = (isUnlimited or targetPerSec >= 4000) and 0.0075
+                            or ((targetPerSec >= 1500) and 0.0055 or M.clamp(budgetSec * 2.2, 0.0028, 0.0045))
                     end
+                    local rfCap = M.clamp(needed, 1, guardOn and 80 or 160)
+                    done, trippedPing = fireRepBatch(
+                        remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap,
+                        guardOn and FAST_REP_PING_STOP_MS or nil,
+                        guardOn and FAST_REP_SEND_SPIKE_KBPS or nil
+                    )
+                    if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
 
-                if trippedPing then
-                    local measured = M.max(90, fastRepBurstSent)
-                    fastRepLearnedCap = fastRepLearnedCap and M.max(90, M.floor(M.min(fastRepLearnedCap, measured) * 0.72)) or M.max(110, M.min(1200, M.floor(measured * 0.25)))
+                if guardOn and trippedPing then
                     fastRepPauseReason = "PING"
                     fastRepPingPaused = true
-                    fastRepPauseMinUntil = M.clock() + rttHold
                     carryRemainder = 0
                     Telemetry.fastRepEffRate = 0
                     Telemetry.fastRepState = "PING-PAUSE"
@@ -13688,133 +13626,98 @@ local function startLoops()
                 end
 
             elseif Config.AIFastRep then
-                -- True Closed-Loop Telemetry AI Rep Optimizer (with instant rawPing + DataSendKbps drain protection)
-                local aiLiveP = M.max(tonumber(Telemetry.rawPing) or 0, tonumber(Telemetry.livePing) or 0)
-                local aiBaseP = M.clamp(tonumber(Telemetry.baselinePing) or aiLiveP, 20, 180)
-                local aiDeltaNow = M.max(0, aiLiveP - aiBaseP)
-                local aiSendKbps = tonumber(Perf.netSendKbps) or 0
-                if aiDeltaNow >= 40 or aiSendKbps >= 38 then
-                    aiDrainUntil = M.max(aiDrainUntil, nowT + 0.35)
-                    Telemetry.aiState = "DRAINING"
-                    Telemetry.aiCurrentRepRate = M.max(60, M.floor((tonumber(Telemetry.aiCurrentRepRate) or 180) * 0.72))
-                    carryRemainder = 0
-                    return
-                elseif nowT < aiDrainUntil then
-                    carryRemainder = 0
-                    Telemetry.aiState = "DRAINING"
-                    return
-                end
+                -- Continuous Smooth Closed-Loop AI Rep Optimizer (NO on/off pausing! Auto-locks onto fastest zero-spike speed!)
+                local phaseDt = nowT - aiLastClock
+                if phaseDt ~= phaseDt or phaseDt < 0 then phaseDt = 0 end
+                phaseDt = M.min(phaseDt, 0.05)
+                aiLastClock = nowT
 
                 local evalDt = nowT - aiEvalT
-                if evalDt >= 0.35 then
+                if evalDt >= 0.22 then
                     aiEvalT = nowT
-                    local liveP = aiLiveP
-                    local baseP = aiBaseP
-                    if baseP <= 20 and liveP > 0 then baseP = liveP; Telemetry.baselinePing = liveP end
-                    local pingDelta = M.max(0, liveP - baseP)
-                    local pingSlope = liveP - (aiPrevPing or liveP)
-                    aiPrevPing = liveP
-                    local jitter = tonumber(Perf.pingJitterMs) or 0
+                    local curPing, curPingRounded, queueLagMs = readInstantPingMs()
+                    Telemetry.livePing = curPingRounded
+                    local baseP = M.clamp(tonumber(Telemetry.baselinePing) or curPing, 20, 220)
+                    if baseP <= 20 and curPing > 0 then baseP = curPing; Telemetry.baselinePing = curPing end
+                    local pingDelta = M.max(0, curPing - baseP)
+                    local slope = curPing - (aiPrevPing or curPing)
+                    aiPrevPing = curPing
+                    local vel = slope / evalDt
                     local frameMs = M.max(tonumber(Telemetry.liveFrameMs) or 16.6, tonumber(Telemetry.smoothFrameMs) or 16.6)
-                    local curSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
-                    local gainRate = (curSum > aiPrevStatSum) and ((curSum - aiPrevStatSum) / evalDt) or 0
-                    aiPrevStatSum = curSum
+                    local okS, liveSend = pcall(function() return Stats.DataSendKbps end)
+                    local sendKbps = (okS and type(liveSend) == "number") and liveSend or (tonumber(Perf.netSendKbps) or 0)
 
-                    local scaleBoost = M.clamp((tonumber(Config.CycleRate) or 100) / 100, 0.5, 2.0)
-                    local hardMaxAi = M.min(540, M.max(240, M.floor(420 * scaleBoost)))
-                    local minAiRate = 60
+                    local minAiRate = 50
+                    local maxAiRate = 3000
+                    local curRate = M.clamp(M.floor(tonumber(Telemetry.aiCurrentRepRate) or 220), minAiRate, maxAiRate)
 
-                    local severeStress = (pingDelta > 26) or (pingSlope > 10) or (jitter > 24) or (aiSendKbps >= 32) or (frameMs > 30) or (safeDt > 0.048)
-                    local mildStress   = (pingDelta > 14) or (pingSlope > 5)  or (jitter > 16) or (aiSendKbps >= 25) or (frameMs > 24)
-                    local spotless     = (pingDelta <= 9) and (pingSlope <= 2) and (jitter <= 12) and (aiSendKbps < 22) and (frameMs <= 21)
+                    local fallingFast = (vel <= -25)
+                    local hardStress  = (not fallingFast) and ((pingDelta >= 38) or (queueLagMs >= 48) or (vel >= 75) or (curPing >= baseP + 50) or (frameMs > 34))
+                    local mildStress  = (not fallingFast) and ((pingDelta >= 18) or (queueLagMs >= 24) or (vel >= 32) or (sendKbps >= 55) or (frameMs > 26))
+                    local clean       = (pingDelta <= 12) and (queueLagMs <= 16) and (vel <= 12) and (frameMs <= 24)
 
-                    if (nowT - aiStartT) < 0.70 then
-                        Telemetry.aiState = "CALIBRATING"
-                        if severeStress then
-                            Telemetry.aiCurrentRepRate = M.max(minAiRate, M.floor(Telemetry.aiCurrentRepRate * 0.78))
-                        end
-                    elseif severeStress then
-                        -- Instant anti-lag/anti-freeze brake + learn upper safe ceiling!
-                        Telemetry.aiState = "COOLING"
+                    if hardStress then
                         aiStableSec = 0
-                        aiFlatGainStreak = 0
-                        local learned = M.max(minAiRate, M.floor(M.min(aiBestSafeRate, Telemetry.aiCurrentRepRate * 0.85)))
-                        Telemetry.aiOptimalCap = (Telemetry.aiOptimalCap > 0) and M.min(Telemetry.aiOptimalCap, learned) or learned
-                        Telemetry.aiCurrentRepRate = M.max(minAiRate, M.floor(Telemetry.aiCurrentRepRate * 0.78))
+                        local safeAnchor = M.max(minAiRate, M.min(aiBestSafeRate, M.floor(curRate * 0.85)))
+                        Telemetry.aiOptimalCap = (Telemetry.aiOptimalCap > 0) and M.min(Telemetry.aiOptimalCap, safeAnchor) or safeAnchor
+                        Telemetry.aiCurrentRepRate = M.max(minAiRate, M.floor(curRate * 0.82))
+                        Telemetry.aiState = "TUNING DOWN"
                     elseif mildStress then
-                        Telemetry.aiState = "STABILIZING"
                         aiStableSec = 0
-                        local learned = M.max(minAiRate, M.floor(Telemetry.aiCurrentRepRate * 0.90))
-                        Telemetry.aiOptimalCap = (Telemetry.aiOptimalCap > 0) and M.min(Telemetry.aiOptimalCap, learned) or learned
-                        Telemetry.aiCurrentRepRate = M.max(minAiRate, M.floor(Telemetry.aiCurrentRepRate * 0.90))
-                    elseif spotless then
+                        local safeAnchor = M.max(minAiRate, M.floor(curRate * 0.92))
+                        Telemetry.aiOptimalCap = (Telemetry.aiOptimalCap > 0) and M.min(Telemetry.aiOptimalCap, safeAnchor) or safeAnchor
+                        Telemetry.aiCurrentRepRate = safeAnchor
+                        Telemetry.aiState = "BALANCING"
+                    elseif fallingFast then
+                        aiStableSec = 0
+                        Telemetry.aiState = "SETTLING"
+                    elseif clean then
                         aiStableSec += evalDt
-                        if Telemetry.aiCurrentRepRate >= aiBestSafeRate then
-                            aiBestSafeRate = Telemetry.aiCurrentRepRate
+                        if aiStableSec >= 0.44 and curRate > aiBestSafeRate then
+                            aiBestSafeRate = curRate
                         end
-                        if gainRate > aiBestGainRate * 1.03 then
-                            aiBestGainRate = gainRate
-                            aiFlatGainStreak = 0
-                        elseif gainRate > 0 and Telemetry.aiCurrentRepRate > 220 then
-                            aiFlatGainStreak += 1
-                        end
-
                         if Telemetry.aiOptimalCap > 0 then
-                            local sweetSpot = M.max(minAiRate, M.floor(Telemetry.aiOptimalCap * 0.95))
-                            if Telemetry.aiCurrentRepRate < sweetSpot then
-                                Telemetry.aiState = "PROBING"
-                                Telemetry.aiCurrentRepRate = M.min(sweetSpot, Telemetry.aiCurrentRepRate + 14)
-                            elseif aiStableSec >= 12.0 and Telemetry.aiOptimalCap < hardMaxAi then
-                                -- Connection spotless for 12s: gently re-test ceiling
-                                aiStableSec = 6.0
-                                Telemetry.aiOptimalCap = M.min(hardMaxAi, Telemetry.aiOptimalCap + 18)
+                            local sweetSpot = M.max(minAiRate, M.floor(Telemetry.aiOptimalCap * 0.96))
+                            if curRate < sweetSpot then
+                                Telemetry.aiCurrentRepRate = M.min(sweetSpot, curRate + M.max(12, M.floor((sweetSpot - curRate) * 0.40)))
+                                Telemetry.aiState = "SCALING UP"
+                            elseif aiStableSec >= 3.5 and Telemetry.aiOptimalCap < maxAiRate then
+                                aiStableSec = 1.8
+                                Telemetry.aiOptimalCap = M.min(maxAiRate, M.floor(Telemetry.aiOptimalCap * 1.08) + 15)
                                 Telemetry.aiState = "PROBING"
                             else
                                 Telemetry.aiState = "OPTIMAL"
                             end
-                        elseif aiFlatGainStreak >= 6 and aiBestSafeRate >= 200 then
-                            -- Server rep throughput saturated: lock onto best efficient rate to avoid wasted packets!
-                            Telemetry.aiOptimalCap = aiBestSafeRate
-                            Telemetry.aiCurrentRepRate = M.max(minAiRate, M.floor(aiBestSafeRate * 0.95))
-                            Telemetry.aiState = "OPTIMAL"
                         else
-                            Telemetry.aiState = "PROBING"
-                            local stepUp = (Telemetry.aiCurrentRepRate < 260) and 22 or 14
-                            Telemetry.aiCurrentRepRate = M.min(hardMaxAi, Telemetry.aiCurrentRepRate + stepUp)
-                            if Telemetry.aiCurrentRepRate >= hardMaxAi then
-                                Telemetry.aiOptimalCap = hardMaxAi
-                                Telemetry.aiState = "OPTIMAL"
-                            end
+                            local stepUp = M.max(20, M.floor(curRate * 0.14))
+                            Telemetry.aiCurrentRepRate = M.min(maxAiRate, curRate + stepUp)
+                            Telemetry.aiState = (Telemetry.aiCurrentRepRate >= maxAiRate) and "OPTIMAL" or "SCALING UP"
                         end
                     else
-                        -- Healthy middle zone: hold steady without pushing ping up
                         Telemetry.aiState = (Telemetry.aiOptimalCap > 0) and "OPTIMAL" or "STEADY"
                     end
                 end
 
-                local aiRate = M.max(60, M.floor(tonumber(Telemetry.aiCurrentRepRate) or 180))
-                local maxAiFrame = M.clamp(M.ceil(aiRate * safeDt * 1.20), 1, 12)
-                local exactQuota = (aiRate * safeDt) + carryRemainder
-                local toFire = M.min(M.floor(exactQuota), maxAiFrame)
+                local aiRate = M.clamp(M.floor(tonumber(Telemetry.aiCurrentRepRate) or 220), 50, 3000)
+                local exactQuota = (aiRate * phaseDt) + carryRemainder
+                local toFire = M.min(M.floor(exactQuota), 48)
                 local done = 0
                 if toFire > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
-                    local aiBudget = M.clamp(budgetSec * 1.15, 0.0010, 0.0022)
-                    if Config.ScriptZeroLag and (Telemetry.liveFrameMs > 22 or Perf.frameProtectActive) then
-                        aiBudget = M.min(aiBudget, 0.0012)
-                    end
-                    done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, toFire, aiBudget, 10)
+                    local aiBudget = M.clamp(budgetSec * 1.5, 0.0014, 0.0032)
+                    done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, toFire, aiBudget, 24, nil, nil)
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
                 local rem = exactQuota - done
                 if rem ~= rem or rem < 0 then rem = 0 end
-                carryRemainder = M.clamp(rem, 0, 3)
+                carryRemainder = M.clamp(rem, 0, 6)
 
             elseif Config.AutoRep then
-                autoRepAcc = M.min(autoRepAcc + safeDt * M.clamp(1 + (jumpMult - 1) * 0.15, 1, 4), 0.32)
-                if autoRepAcc >= 0.032 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
-                    local steps = M.floor(autoRepAcc / 0.032)
-                    autoRepAcc -= steps * 0.032
-                    local done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, steps, 0.0020, 8)
+                -- Exact 50 reps/sec steady auto-rep (never boosted by CycleJump)
+                autoRepAcc = M.min(autoRepAcc + (50 * safeDt), 8)
+                local steps = M.floor(autoRepAcc)
+                if steps > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
+                    autoRepAcc -= steps
+                    local done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, steps, 0.0020, 8, nil, nil)
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
             end
@@ -13865,7 +13768,7 @@ local function startLoops()
             if UI.strStatus then
                 if not repActive then
                     setLbl(UI.strStatus, "Status: Inactive | reps/sec: 0", Theme.Red)
-                elseif Config.FastRep and (Telemetry.fastRepState == "PING-PAUSE" or Telemetry.fastRepState == "PREDICT-PAUSE") then
+                elseif Config.FastRep and Config.RepPingGuard ~= false and (Telemetry.fastRepState == "PING-PAUSE" or Telemetry.fastRepState == "PREDICT-PAUSE") then
                     local pauseTag = (Telemetry.fastRepState == "PREDICT-PAUSE") and "Pre-Spike Drain (<300ms)" or "Ping Pause (Resumes <300ms)"
                     setLbl(UI.strStatus, M.fmtStr("Status: %s | Ping: %d ms", pauseTag, Telemetry.rawPing > 0 and Telemetry.rawPing or Telemetry.livePing), Theme.Yellow)
                 else
@@ -13897,9 +13800,11 @@ local function startLoops()
             end
             if UI.recSpeedLabel then
                 local modeDisp
-                if Config.AIFastRep then
+                if Config.AutoRep then
+                    modeDisp = "Auto Reps (50/s)"
+                elseif Config.AIFastRep then
                     local capTag = (Telemetry.aiOptimalCap and Telemetry.aiOptimalCap > 0) and (" | Opt " .. tostring(Telemetry.aiOptimalCap)) or ""
-                    modeDisp = M.fmtStr("AI [%s] (%d/s%s)", tostring(Telemetry.aiState or "OPTIMAL"), M.floor(tonumber(Telemetry.aiCurrentRepRate) or 180), capTag)
+                    modeDisp = M.fmtStr("AI [%s] (%d/s%s)", tostring(Telemetry.aiState or "OPTIMAL"), M.floor(tonumber(Telemetry.aiCurrentRepRate) or 220), capTag)
                 elseif Config.RepBurstMode == "Custom" then
                     local rawSpd = tonumber(Config.RepSpeed) or 468
                     local spdDisp = (Config.RepLimiterOpen or rawSpd == M.huge) and "Inf"
@@ -13908,11 +13813,17 @@ local function startLoops()
                 else
                     modeDisp = tostring(Config.RepBurstMode or "Default") .. " (" .. Core.fmtExactInt(M.floor(tonumber(Config.RepSpeed) or 468)) .. "/s)"
                 end
-                local guardTag = "Smart Shield (<450ms / <300ms)"
-                if Config.FastRep and Telemetry.fastRepState == "PREDICT-PAUSE" then
+                local guardTag
+                if Config.AIFastRep then
+                    guardTag = "Continuous AI (No On/Off)"
+                elseif Config.RepPingGuard == false then
+                    guardTag = "OFF (RAW)"
+                elseif Config.FastRep and Telemetry.fastRepState == "PREDICT-PAUSE" then
                     guardTag = "SHIELD DRAIN (" .. tostring(fastRepPauseReason or "QUEUE") .. ")"
                 elseif Config.FastRep and Telemetry.fastRepState == "PING-PAUSE" then
-                    guardTag = "PAUSED (>=450ms -> <300ms)"
+                    guardTag = "PAUSED (<300ms Instant Resume)"
+                else
+                    guardTag = "ON (<300ms Instant Resume)"
                 end
                 setLbl(UI.recSpeedLabel, M.fmtStr("Mode: %s | Anti-Lag: %s | Ping Guard: %s",
                     modeDisp, Config.RepAntiLag and "ON" or "OFF", guardTag))
@@ -14126,7 +14037,7 @@ local function startLoops()
         Core.track(RunService.Stepped:Connect(function(_, stepDt)
             if myGen ~= Runtime.Gen or not Config.Active then return end
             Perf.realCyclesThisSec += 1
-            if Config.FastRep and Runtime.RepGateOpen then
+            if (Config.FastRep or Config.AIFastRep) and Runtime.RepGateOpen then
                 stepRepEngine(stepDt)
             end
             if Config.AutoKillBoss then BossEngine.maintainHold() end
@@ -14178,7 +14089,7 @@ local function startLoops()
             local now = workT0
             Perf.realCyclesThisSec += 1
 
-            if Config.FastRep and Runtime.RepGateOpen then
+            if (Config.FastRep or Config.AIFastRep) and Runtime.RepGateOpen then
                 stepRepEngine(renderDt)
             end
 
