@@ -1,7 +1,7 @@
 --[[
     🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS - Universal ML & All Copies Remote-Only Engine, Rebirth Target, Late Yellow-Ult Evade, Turbo Anti-Twist Punch, OLED Black 3D Saver & AI Scanner v5) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
-  * Easy mobile 2-column selector: Common, Rare, Epic, Legendary, Mythic, Rainbow/Admin & All Bosses (Auto)
+  * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & 5 Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
   * Ignores the first 2 red frontal skills on all bosses; dodges ONLY yellow ultimate AOE <1s before impact (~72% charge)
 - Turbo Punch Tab:
@@ -4457,6 +4457,7 @@ local BossEngine = {
     prevEngagedModel = nil,
     prevEngagedHP = nil,
     lastTrackedBossModel = nil,
+    lastTrackedBossCategory = "beach",
     lastBossDeathPos = nil,
     savedOriginCF = nil,
     collectingChest = false,
@@ -4482,14 +4483,35 @@ local BossEngine = {
     hitboxBackup = setmetatable({}, {__mode = "k"}),
     expandedHitboxModel = nil,
     arenaRadius = 108,
+    BEACH_OPTIONS = {
+        {label = "Common Boss",             keys = {"common"},                               tier = "common",    category = "beach"},
+        {label = "Rare Boss",               keys = {"rare"},                                 tier = "rare",      category = "beach"},
+        {label = "Epic Boss",               keys = {"epic"},                                 tier = "epic",      category = "beach"},
+        {label = "Legendary Boss",          keys = {"legendary", "%f[%a]legend%f[%A]"},      tier = "legendary", category = "beach"},
+        {label = "Mythic Boss",             keys = {"mythic", "mythical"},                   tier = "mythic",    category = "beach"},
+        {label = "Rainbow/Admin Boss",      keys = {"rainbow", "admin", "rgb", "chroma"},    tier = "rainbow",   category = "beach"},
+        {label = "All Beach Bosses (Auto)", keys = {"*"},                                    tier = nil,         category = "beach"},
+    },
+    CHRISTMAS_OPTIONS = {
+        {label = "Cookie Crusher",          keys = {"cookie crusher", "cookiecrusher", "cookie"},                 tier = "common",    category = "christmas", xmasId = "cookie_crusher"},
+        {label = "Frostfang Yeti",          keys = {"frostfang yeti", "frostfangyeti", "frostfang", "yeti"},      tier = "rare",      category = "christmas", xmasId = "frostfang_yeti"},
+        {label = "Peppermint Commander",    keys = {"peppermint commander", "peppermintcommander", "peppermint"}, tier = "epic",      category = "christmas", xmasId = "peppermint_commander"},
+        {label = "Krampus Warlord",         keys = {"krampus warlord", "krampuswarlord", "krampus"},              tier = "legendary", category = "christmas", xmasId = "krampus_warlord"},
+        {label = "North Star Titan",        keys = {"north star titan", "northstartitan", "north star", "northstar"}, tier = "mythic", category = "christmas", xmasId = "north_star_titan"},
+    },
     OPTIONS = {
-        {label = "Common Boss",        keys = {"common"},                               tier = "common"},
-        {label = "Rare Boss",          keys = {"rare"},                                 tier = "rare"},
-        {label = "Epic Boss",          keys = {"epic"},                                 tier = "epic"},
-        {label = "Legendary Boss",     keys = {"legendary", "%f[%a]legend%f[%A]"},      tier = "legendary"},
-        {label = "Mythic Boss",        keys = {"mythic", "mythical"},                   tier = "mythic"},
-        {label = "Rainbow/Admin Boss", keys = {"rainbow", "admin", "rgb", "chroma"},    tier = "rainbow"},
-        {label = "All Bosses (Auto)",  keys = {"*"},                                    tier = nil},
+        {label = "Common Boss",             keys = {"common"},                               tier = "common",    category = "beach"},
+        {label = "Rare Boss",               keys = {"rare"},                                 tier = "rare",      category = "beach"},
+        {label = "Epic Boss",               keys = {"epic"},                                 tier = "epic",      category = "beach"},
+        {label = "Legendary Boss",          keys = {"legendary", "%f[%a]legend%f[%A]"},      tier = "legendary", category = "beach"},
+        {label = "Mythic Boss",             keys = {"mythic", "mythical"},                   tier = "mythic",    category = "beach"},
+        {label = "Rainbow/Admin Boss",      keys = {"rainbow", "admin", "rgb", "chroma"},    tier = "rainbow",   category = "beach"},
+        {label = "All Beach Bosses (Auto)", keys = {"*"},                                    tier = nil,         category = "beach"},
+        {label = "Cookie Crusher",          keys = {"cookie crusher", "cookiecrusher", "cookie"},                 tier = "common",    category = "christmas", xmasId = "cookie_crusher"},
+        {label = "Frostfang Yeti",          keys = {"frostfang yeti", "frostfangyeti", "frostfang", "yeti"},      tier = "rare",      category = "christmas", xmasId = "frostfang_yeti"},
+        {label = "Peppermint Commander",    keys = {"peppermint commander", "peppermintcommander", "peppermint"}, tier = "epic",      category = "christmas", xmasId = "peppermint_commander"},
+        {label = "Krampus Warlord",         keys = {"krampus warlord", "krampuswarlord", "krampus"},              tier = "legendary", category = "christmas", xmasId = "krampus_warlord"},
+        {label = "North Star Titan",        keys = {"north star titan", "northstartitan", "north star", "northstar"}, tier = "mythic", category = "christmas", xmasId = "north_star_titan"},
     },
 }
 
@@ -4497,12 +4519,27 @@ do
     local CollectionService = nil
     pcall(function() CollectionService = SafeService("CollectionService") end)
 
-    local BOSS_TITLE_KW = {"boss", "golem", "overlord", "colossus"}
+    local BOSS_TITLE_KW = {
+        "boss", "golem", "overlord", "colossus",
+        "cookie crusher", "cookiecrusher", "frostfang", "yeti",
+        "peppermint commander", "peppermintcommander", "krampus",
+        "north star titan", "northstartitan", "north star", "northstar",
+    }
     local EXPLICIT_TIER_KW = {"common", "rare", "epic", "legendary", "mythic", "mythical", "rainbow", "admin"}
     local BOSS_TIER_KW = {
         "common", "rare", "epic", "legendary", "mythic", "mythical", "rainbow", "admin",
-        "titan", "champion", "guardian", "omega", "supreme", "mutant"
+        "titan", "champion", "guardian", "omega", "supreme", "mutant",
+        "crusher", "yeti", "commander", "warlord",
     }
+    local XMAS_BOSS_DEFS = {
+        {id = "cookie_crusher",       label = "Cookie Crusher",       tier = "Common",    keys = {"cookie crusher", "cookiecrusher", "cookie"}},
+        {id = "frostfang_yeti",       label = "Frostfang Yeti",       tier = "Rare",      keys = {"frostfang yeti", "frostfangyeti", "frostfang", "yeti"}},
+        {id = "peppermint_commander", label = "Peppermint Commander", tier = "Epic",      keys = {"peppermint commander", "peppermintcommander", "peppermint"}},
+        {id = "krampus_warlord",      label = "Krampus Warlord",      tier = "Legendary", keys = {"krampus warlord", "krampuswarlord", "krampus"}},
+        {id = "north_star_titan",     label = "North Star Titan",     tier = "Mythic",    keys = {"north star titan", "northstartitan", "north star", "northstar"}},
+    }
+    local XMAS_CONTEXT_KW = {"christmas", "xmas", "holiday", "winter", "advent", "northpole", "north pole", "gingerbread"}
+    local XMAS_CS_TAGS = {"ChristmasBoss", "ChristmasEventBoss", "WinterBoss", "HolidayBoss", "AdventBoss"}
     local PET_SKIP_KW = {"%f[%a]pet%f[%A]", "%f[%a]pets%f[%A]", "evolved", "follower", "companion", "%f[%a]egg%f[%A]"}
     local STRICT_PROP_SKIP_KW = {
         "spawner", "refresh", "viewreward", "rewards", "button", "prompt",
@@ -4510,7 +4547,7 @@ do
         "lobby", "pedestal", "teleporter", "leaderboard", "statue", "captain",
         "shopkeeper", "shop", "store", "vendor", "merchant", "seller", "dealer",
         "quest", "trainer", "guide", "giver", "portal", "teleport", "%f[%a]door%f[%A]", "%f[%a]gate%f[%A]",
-        "chest", "wheel", "booth", "punchingbag", "npc", "arena", "baseplate", "stand", "dummy", "display"
+        "chest", "crate", "vault", "wheel", "booth", "punchingbag", "npc", "arena", "baseplate", "stand", "dummy", "display"
     }
     local SCENERY_ONLY_SKIP_KW = {
         "%f[%a]rock%f[%A]", "%f[%a]rocks%f[%A]", "boulder", "machine", "bench", "squat",
@@ -4518,8 +4555,66 @@ do
     }
     local ANCESTOR_SKIP_KW = {"pets", "eggs", "rocks", "machines", "leaderboard", "statue", "shop", "quest", "portal"}
     local ROCK_KW = {"rock", "stone", "boulder", "punching", "crystal", "meteor", "jungle", "legends", "king", "inferno", "mystic", "frozen", "golden"}
-    local BOSS_FOLDER_KW = {"boss", "bosses", "activeboss", "bossevent", "bossarena", "raid", "raids"}
-    local BOSS_CS_TAGS = {"BossEventBoss", "Boss", "ActiveBoss", "Enemy"}
+    local BOSS_FOLDER_KW = {
+        "boss", "bosses", "activeboss", "bossevent", "bossarena", "raid", "raids",
+        "christmas", "xmas", "winter", "advent", "holiday", "eventboss",
+    }
+    local BOSS_CS_TAGS = {
+        "BossEventBoss", "ChristmasBoss", "ChristmasEventBoss", "WinterBoss",
+        "HolidayBoss", "EventBoss", "Boss", "ActiveBoss", "Enemy",
+    }
+
+    local function detectXmasDefFromText(str)
+        if not str or str == "" then return nil end
+        local low = str:lower()
+        for _, def in ipairs(XMAS_BOSS_DEFS) do
+            for _, kw in ipairs(def.keys) do
+                if low:find(kw, 1, true) then
+                    return def
+                end
+            end
+        end
+        return nil
+    end
+
+    local function isChristmasModelQuick(model)
+        if not model then return false end
+        if detectXmasDefFromText(model.Name) ~= nil then return true end
+        local nl = model.Name:lower()
+        for _, xkw in ipairs(XMAS_CONTEXT_KW) do
+            if nl:find(xkw, 1, true) then return true end
+        end
+        if CollectionService then
+            for _, xt in ipairs(XMAS_CS_TAGS) do
+                local okT, hasT = pcall(CollectionService.HasTag, CollectionService, model, xt)
+                if okT and hasT then return true end
+            end
+        end
+        if model:GetAttribute("IsChristmasBoss") == true or model:GetAttribute("ChristmasBoss") == true then
+            return true
+        end
+        for _, ak in ipairs({"BossId", "BossType", "EventType", "BossName", "DisplayName", "Title"}) do
+            local av = model:GetAttribute(ak)
+            if type(av) == "string" and av ~= "" then
+                if detectXmasDefFromText(av) ~= nil then return true end
+                local al = av:lower()
+                for _, xkw in ipairs(XMAS_CONTEXT_KW) do
+                    if al:find(xkw, 1, true) then return true end
+                end
+            end
+        end
+        local cur = model.Parent
+        for _ = 1, 6 do
+            if not cur or cur == workspace or cur == game then break end
+            local pl = cur.Name:lower()
+            if detectXmasDefFromText(pl) ~= nil then return true end
+            for _, xkw in ipairs(XMAS_CONTEXT_KW) do
+                if pl:find(xkw, 1, true) then return true end
+            end
+            cur = cur.Parent
+        end
+        return false
+    end
     local PURE_SKIP_FOLDERS = {
         "pets", "eggs", "vfx", "debris", "trees", "water", "clouds", "effects", "particles",
         "building", "buildings", "decor", "props", "road", "roads", "shop", "shops",
@@ -4547,36 +4642,46 @@ do
             pcall(function()
                 local sharedDir = ReplicatedStorage:FindFirstChild("shared") or ReplicatedStorage:FindFirstChild("Shared")
                 local cfgDir = sharedDir and (sharedDir:FindFirstChild("config") or sharedDir:FindFirstChild("Config"))
-                local mod = (cfgDir and cfgDir:FindFirstChild("BossEventConfig")) or ReplicatedStorage:FindFirstChild("BossEventConfig")
-                if mod and mod:IsA("ModuleScript") then
-                    local okReq, cfg = pcall(require, mod)
-                    if okReq and type(cfg) == "table" then
-                        BossEngine.bossCfgLoaded = true
-                        local map = {}
-                        local rarities = cfg.RARITIES or cfg.Rarities or cfg.TIERS or cfg
-                        if type(rarities) == "table" then
-                            for k, entry in pairs(rarities) do
-                                if type(entry) == "table" then
-                                    local rName = entry.Rarity or entry.Name or entry.Tier or entry.Id
-                                        or ((type(k) == "number") and RARITY_INDEX_NAMES[k])
-                                        or ((type(k) == "string") and k) or ""
-                                    local dName = entry.DisplayName or entry.BossName or entry.Title or ""
-                                    local combined = (tostring(rName) .. " " .. tostring(dName)):lower():gsub("^%s+", ""):gsub("%s+$", "")
-                                    if combined ~= "" then
-                                        for _, mField in ipairs({"BossModel", "ModelName", "Model", "RigName", "BossName", "DisplayName"}) do
-                                            local mv = entry[mField]
-                                            local ms = (typeof(mv) == "Instance" and mv.Name) or (type(mv) == "string" and mv) or nil
-                                            if ms and ms ~= "" then
-                                                local mLow = ms:lower()
-                                                map[mLow] = map[mLow] and (map[mLow] .. " | " .. combined) or combined
+                local map = {}
+                local loadedAny = false
+                for _, modName in ipairs({"BossEventConfig", "ChristmasBossConfig", "ChristmasEventConfig", "WinterBossConfig", "EventBossConfig", "AdventBossConfig"}) do
+                    local mod = (cfgDir and cfgDir:FindFirstChild(modName)) or ReplicatedStorage:FindFirstChild(modName)
+                    if mod and mod:IsA("ModuleScript") then
+                        local okReq, cfg = pcall(require, mod)
+                        if okReq and type(cfg) == "table" then
+                            loadedAny = true
+                            local isXmasMod = modName:lower():find("christmas", 1, true) ~= nil
+                                or modName:lower():find("winter", 1, true) ~= nil
+                                or modName:lower():find("advent", 1, true) ~= nil
+                            local rarities = cfg.RARITIES or cfg.Rarities or cfg.TIERS or cfg.BOSSES or cfg.Bosses or cfg
+                            if type(rarities) == "table" then
+                                for k, entry in pairs(rarities) do
+                                    if type(entry) == "table" then
+                                        local rName = entry.Rarity or entry.Name or entry.Tier or entry.Id
+                                            or ((type(k) == "number") and RARITY_INDEX_NAMES[k])
+                                            or ((type(k) == "string") and k) or ""
+                                        local dName = entry.DisplayName or entry.BossName or entry.Title or ""
+                                        local prefix = isXmasMod and "christmas " or ""
+                                        local combined = (prefix .. tostring(rName) .. " " .. tostring(dName)):lower():gsub("^%s+", ""):gsub("%s+$", "")
+                                        if combined ~= "" then
+                                            for _, mField in ipairs({"BossModel", "ModelName", "Model", "RigName", "BossName", "DisplayName"}) do
+                                                local mv = entry[mField]
+                                                local ms = (typeof(mv) == "Instance" and mv.Name) or (type(mv) == "string" and mv) or nil
+                                                if ms and ms ~= "" then
+                                                    local mLow = ms:lower()
+                                                    map[mLow] = map[mLow] and (map[mLow] .. " | " .. combined) or combined
+                                                end
                                             end
                                         end
                                     end
                                 end
                             end
                         end
-                        BossEngine.bossCfgMap = map
                     end
+                end
+                if loadedAny then
+                    BossEngine.bossCfgLoaded = true
+                    BossEngine.bossCfgMap = map
                 end
             end)
         end
@@ -4699,14 +4804,22 @@ do
 
     local function hasBossEventTag(model)
         if not (CollectionService and model) then return false end
-        local okT, hasT = pcall(CollectionService.HasTag, CollectionService, model, "BossEventBoss")
-        return okT and hasT == true
+        for _, tName in ipairs({"BossEventBoss", "ChristmasBoss", "ChristmasEventBoss", "WinterBoss", "HolidayBoss", "EventBoss"}) do
+            local okT, hasT = pcall(CollectionService.HasTag, CollectionService, model, tName)
+            if okT and hasT == true then return true end
+        end
+        return false
     end
 
     local function isGenericOrPropModel(model)
         if not model then return true end
         local nl = model.Name:lower()
         if nl == "model" or nl == "part" or nl == "folder" or nl == "map" or nl == "base" then
+            return true
+        end
+        -- Always reject Chest/Crate/Vault/Sign/Arena container models even if their name includes a boss name (e.g. "Cookie Crate", "Frostfang Chest", "North Star Vault", "CookieCrusherArena")!
+        if nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true)
+            or nl:find("sign", 1, true) or nl:find("board", 1, true) or nl:find("arena", 1, true) then
             return true
         end
         if hasPatternKw(nl, STRICT_PROP_SKIP_KW) and not hasKw(nl, BOSS_TITLE_KW) then
@@ -5203,7 +5316,9 @@ do
             end
         end
 
-        if isRealBossEventModel(model) then
+        -- ONLY Beach Bosses may fall back to global workspace:GetAttribute("BossHealth");
+        -- Christmas Event Bosses all spawn simultaneously and each has its own Billboard/Humanoid/Attribute HP!
+        if isRealBossEventModel(model) and not isChristmasModelQuick(model) then
             local wsHp = tonumber(workspace:GetAttribute("BossHealth"))
             if wsHp ~= nil then
                 local wsMax = tonumber(workspace:GetAttribute("BossMaxHealth")) or wsHp
@@ -5374,13 +5489,13 @@ do
         local cached = cachedBossTags[model]
         local ttl = (Config.AutoKillBoss and BossEngine.currentBossModel == model) and 15.0 or 12.0
         if cached and (now - cached.t < ttl) then
-            return cached.tag, cached.hasFractionBar, cached.tierWord, cached.ancBossCont
+            return cached.tag, cached.hasFractionBar, cached.tierWord, cached.ancBossCont, cached.category, cached.xmasId
         end
 
         local parts = {model.Name:lower()}
         local ancBossCont = false
         local p = model.Parent
-        for _ = 1, 5 do
+        for _ = 1, 6 do
             if not p or p == workspace or p == game then break end
             local pLow = p.Name:lower()
             if pLow:find("arena", 1, true) or hasKw(pLow, BOSS_FOLDER_KW) then ancBossCont = true end
@@ -5406,20 +5521,6 @@ do
                     parts[#parts + 1] = akl
                 end
             end
-            local ownTagSoFar = table.concat(parts, " | ")
-            if not hasKw(ownTagSoFar, EXPLICIT_TIER_KW) then
-                local wsRarIdx = tonumber(workspace:GetAttribute("BossRarityIndex"))
-                local wsDisp = workspace:GetAttribute("BossDisplayName")
-                if wsRarIdx and RARITY_INDEX_NAMES[M.floor(wsRarIdx)] then
-                    parts[#parts + 1] = RARITY_INDEX_NAMES[M.floor(wsRarIdx)]
-                end
-                if type(wsDisp) == "string" and wsDisp ~= "" then
-                    parts[#parts + 1] = wsDisp:lower()
-                end
-            end
-            if cfgMeta and not hasKw(table.concat(parts, " | "), EXPLICIT_TIER_KW) then
-                parts[#parts + 1] = cfgMeta
-            end
         end)
 
         local hasFractionBar = false
@@ -5441,52 +5542,101 @@ do
             extractBillboardOnly(Combat.adorneeGuiByModel[model])
         end
 
-        local baseTag = table.concat(parts, " | ")
-        if not hasKw(baseTag, EXPLICIT_TIER_KW) then
+        if cfgMeta and cfgMeta ~= "" then
+            parts[#parts + 1] = cfgMeta
+        end
+
+        -- Check if this boss is one of the 5 Christmas Event Bosses BEFORE consulting Beach-only global workspace attributes!
+        local prelimTag = table.concat(parts, " | ")
+        local xmasDef = detectXmasDefFromText(prelimTag)
+        local isXmas = (xmasDef ~= nil) or isChristmasModelQuick(model) or hasKw(prelimTag, XMAS_CONTEXT_KW)
+
+        -- Scan nearby Arena Sign (closest sign within 115 studs) if we still need either Christmas Boss ID OR Beach Tier!
+        if (isXmas and not xmasDef) or (not isXmas and not hasKw(prelimTag, EXPLICIT_TIER_KW)) then
+            local bestSignDist = 115
             local arenaSignTier = nil
+            local arenaSignXmas = nil
             pcall(function()
                 local refP = model.PrimaryPart or model:FindFirstChild("HumanoidRootPart", true) or model:FindFirstChildWhichIsA("BasePart", true)
                 if refP then
                     local bp = refP.Position
                     local scanHost = (model.Parent and model.Parent ~= workspace) and model.Parent or workspace
                     for _, d in ipairs(scanHost:GetDescendants()) do
-                        if d:IsA("BillboardGui") and d.Parent and d.Parent:IsA("BasePart") and (d.Parent.Position - bp).Magnitude <= 140 then
-                            for _, lbl in ipairs(d:GetDescendants()) do
-                                if lbl:IsA("TextLabel") and lbl.Visible and lbl.Text and #lbl.Text <= 40 then
-                                    local tl = lbl.Text:gsub("<[^>]+>", " "):lower():gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-                                    if not tl:find("spawn rate", 1, true) and not tl:find("click", 1, true) and not tl:find("chance", 1, true) then
-                                        for _, tw in ipairs({"common boss", "rare boss", "epic boss", "legendary boss", "mythic boss", "rainbow boss"}) do
-                                            if tl == tw or tl:find(tw, 1, true) then
-                                                arenaSignTier = tw
-                                                break
+                        if d:IsA("BillboardGui") and d.Parent and d.Parent:IsA("BasePart") then
+                            local dd = (d.Parent.Position - bp).Magnitude
+                            if dd <= bestSignDist then
+                                for _, lbl in ipairs(d:GetDescendants()) do
+                                    if lbl:IsA("TextLabel") and lbl.Visible and lbl.Text and #lbl.Text <= 64 then
+                                        local tl = lbl.Text:gsub("<[^>]+>", " "):lower():gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+                                        local xd = detectXmasDefFromText(tl)
+                                        if xd then
+                                            arenaSignXmas = xd
+                                            bestSignDist = dd
+                                        elseif not isXmas and not tl:find("spawn rate", 1, true) and not tl:find("click", 1, true) and not tl:find("chance", 1, true) then
+                                            for _, tw in ipairs({"common boss", "rare boss", "epic boss", "legendary boss", "mythic boss", "rainbow boss"}) do
+                                                if tl == tw or tl:find(tw, 1, true) then
+                                                    arenaSignTier = tw
+                                                    bestSignDist = dd
+                                                    break
+                                                end
                                             end
                                         end
                                     end
                                 end
-                                if arenaSignTier then break end
                             end
                         end
-                        if arenaSignTier then break end
                     end
                 end
             end)
-            if arenaSignTier then
+            if arenaSignXmas then
+                xmasDef = arenaSignXmas
+                isXmas = true
+                parts[#parts + 1] = arenaSignXmas.label:lower()
+                parts[#parts + 1] = "christmas"
+            elseif arenaSignTier and not isXmas then
                 parts[#parts + 1] = arenaSignTier
-            else
+            end
+        end
+
+        -- ONLY Beach Bosses fall back to global workspace BossRarityIndex / BossDisplayName / color inference!
+        if not isXmas then
+            local baseTag = table.concat(parts, " | ")
+            if not hasKw(baseTag, EXPLICIT_TIER_KW) then
+                local wsRarIdx = tonumber(workspace:GetAttribute("BossRarityIndex"))
+                local wsDisp = workspace:GetAttribute("BossDisplayName")
+                if wsRarIdx and RARITY_INDEX_NAMES[M.floor(wsRarIdx)] then
+                    parts[#parts + 1] = RARITY_INDEX_NAMES[M.floor(wsRarIdx)]
+                end
+                if type(wsDisp) == "string" and wsDisp ~= "" and not detectXmasDefFromText(wsDisp) then
+                    parts[#parts + 1] = wsDisp:lower()
+                end
+            end
+            baseTag = table.concat(parts, " | ")
+            if not hasKw(baseTag, EXPLICIT_TIER_KW) then
                 local extMeta = readExternalBossTierMeta()
-                if extMeta ~= "" and hasKw(extMeta, EXPLICIT_TIER_KW) then
+                if extMeta ~= "" and hasKw(extMeta, EXPLICIT_TIER_KW) and not detectXmasDefFromText(extMeta) then
                     parts[#parts + 1] = extMeta
                 else
                     local inferred = inferBossColorTier(model)
                     if inferred then parts[#parts + 1] = inferred end
                 end
             end
+        else
+            parts[#parts + 1] = "christmas"
+            if xmasDef then
+                parts[#parts + 1] = xmasDef.label:lower()
+            end
         end
 
         local tag = table.concat(parts, " | ")
-        local tierWord = detectTierWord(tag)
-        cachedBossTags[model] = {tag = tag, hasFractionBar = hasFractionBar, tierWord = tierWord, ancBossCont = ancBossCont, t = now}
-        return tag, hasFractionBar, tierWord, ancBossCont
+        local category = isXmas and "christmas" or "beach"
+        local xmasId = xmasDef and xmasDef.id or nil
+        local tierWord = (xmasDef and xmasDef.tier) or detectTierWord(tag)
+        cachedBossTags[model] = {
+            tag = tag, hasFractionBar = hasFractionBar, tierWord = tierWord,
+            ancBossCont = ancBossCont, category = category, xmasId = xmasId, t = now,
+        }
+        return tag, hasFractionBar, tierWord, ancBossCont, category, xmasId
     end
 
     local function isConfirmedBossModel(model, hum, maxHp, hrp, tag, hasFractionBar, inBossCont, bodyStats)
@@ -5841,10 +5991,27 @@ do
         end
     end
 
-    -- Deep Unblocked Boss Discovery (Pruned + Memoized for Zero Boss-Tab Lag)
+    -- Deep Unblocked Boss Discovery (Beach + ALL 5 Christmas Event Bosses · Pruned + Memoized)
+    local function scanBossSubtreeFast(rootNode, depth)
+        if not rootNode or depth > 4 then return end
+        for _, ch in ipairs(rootNode:GetChildren()) do
+            if ch ~= Player.Character then
+                if ch:IsA("Model") then
+                    if not isExcludedModel(ch) and modelHasHpSignal(ch) then
+                        Combat.candidateBossModels[ch] = true
+                    elseif not ch:FindFirstChildOfClass("Humanoid") then
+                        scanBossSubtreeFast(ch, depth + 1)
+                    end
+                elseif ch:IsA("Folder") or ch:IsA("Configuration") then
+                    scanBossSubtreeFast(ch, depth + 1)
+                end
+            end
+        end
+    end
+
     local function scanFastRealBossSources()
         if CollectionService then
-            for _, tagName in ipairs({"BossEventBoss"}) do
+            for _, tagName in ipairs({"BossEventBoss", "ChristmasBoss", "ChristmasEventBoss", "WinterBoss", "HolidayBoss", "EventBoss"}) do
                 local okT, tagged = pcall(CollectionService.GetTagged, CollectionService, tagName)
                 if okT and tagged then
                     for _, inst in ipairs(tagged) do
@@ -5855,21 +6022,28 @@ do
             end
         end
         for _, ch in ipairs(workspace:GetChildren()) do
-            if ch:IsA("Model") and not isExcludedModel(ch) and isRealBossEventModel(ch) then
+            if ch:IsA("Model") and not isExcludedModel(ch) and (isRealBossEventModel(ch) or isChristmasModelQuick(ch)) then
                 Combat.candidateBossModels[ch] = true
             end
         end
-        for _, dirName in ipairs({"Events", "bossMaps", "BossMaps", "BossArena", "EventArena", "Bosses", "BossEvent"}) do
+        for _, dirName in ipairs({
+            "Events", "ChristmasEvent", "Christmas", "ChristmasBosses", "ChristmasArenas",
+            "WinterEvent", "AdventEvent", "HolidayEvent", "EventBosses",
+            "bossMaps", "BossMaps", "BossArena", "EventArena", "Bosses", "BossEvent",
+        }) do
             local evRoot = workspace:FindFirstChild(dirName)
             if evRoot then
-                for _, ch in ipairs(evRoot:GetChildren()) do
-                    if ch:IsA("Model") then
-                        if not isExcludedModel(ch) and modelHasHpSignal(ch) then Combat.candidateBossModels[ch] = true end
-                    end
-                    for _, sub in ipairs(ch:GetChildren()) do
-                        if sub:IsA("Model") and not isExcludedModel(sub) and modelHasHpSignal(sub) then
-                            Combat.candidateBossModels[sub] = true
-                        end
+                scanBossSubtreeFast(evRoot, 1)
+            end
+        end
+        -- Also catch Christmas/Boss folders nested inside Map / Islands (which EXACT_SKIP_MODELS skips in general walk)
+        for _, mapName in ipairs({"Map", "Islands", "World"}) do
+            local mapDir = workspace:FindFirstChild(mapName)
+            if mapDir then
+                for _, ch in ipairs(mapDir:GetChildren()) do
+                    local cl = ch.Name:lower()
+                    if hasKw(cl, BOSS_FOLDER_KW) or hasKw(cl, XMAS_CONTEXT_KW) or cl:find("arena", 1, true) then
+                        scanBossSubtreeFast(ch, 1)
                     end
                 end
             end
@@ -5897,14 +6071,26 @@ do
             Combat.lastDeepScan = now
 
             if not skipBossWalk then
+                local function linkBillboardIfBoss(bb)
+                    if bb and bb:IsA("BillboardGui") and bb.Adornee and bb.Adornee.Parent then
+                        local hostModel = bb.Adornee:IsA("Model") and bb.Adornee or bb.Adornee:FindFirstAncestorOfClass("Model")
+                        if hostModel and not isExcludedModel(hostModel) then
+                            Combat.adorneeGuiByModel[hostModel] = bb
+                            Combat.candidateBossModels[hostModel] = true
+                        end
+                    end
+                end
                 for _, guiRoot in ipairs({workspace, Player:FindFirstChildOfClass("PlayerGui")}) do
                     if guiRoot then
-                        for _, bb in ipairs(guiRoot:GetChildren()) do
-                            if bb:IsA("BillboardGui") and bb.Adornee and bb.Adornee.Parent then
-                                local hostModel = bb.Adornee:IsA("Model") and bb.Adornee or bb.Adornee:FindFirstAncestorOfClass("Model")
-                                if hostModel and not isExcludedModel(hostModel) then
-                                    Combat.adorneeGuiByModel[hostModel] = bb
-                                    Combat.candidateBossModels[hostModel] = true
+                        for _, ch in ipairs(guiRoot:GetChildren()) do
+                            if ch:IsA("BillboardGui") then
+                                linkBillboardIfBoss(ch)
+                            elseif ch:IsA("Folder") or ch:IsA("ScreenGui") then
+                                local cl = ch.Name:lower()
+                                if cl:find("boss", 1, true) or cl:find("christmas", 1, true) or cl:find("xmas", 1, true) or cl:find("event", 1, true) or cl:find("health", 1, true) or cl:find("billboard", 1, true) then
+                                    for _, sub in ipairs(ch:GetChildren()) do
+                                        linkBillboardIfBoss(sub)
+                                    end
                                 end
                             end
                         end
@@ -6015,7 +6201,7 @@ do
                         if hasVisBody or (isTagged and hasDirectHb) then
                             local hum, hp, maxHp, hpPending = readBossHealth(model, bodyStats)
                             if maxHp > 0 and hp > 0 then
-                                local tag, hasFractionBar, tierWord, inBossCont = buildBossSearchTag(model, hum)
+                                local tag, hasFractionBar, tierWord, inBossCont, bossCategory, xmasId = buildBossSearchTag(model, hum)
                                 if isConfirmedBossModel(model, hum, maxHp, hrp, tag, hasFractionBar, inBossCont, bodyStats) then
                                     local dist = (hrp.Position - rootPos).Magnitude
                                     local priScore = (isTagged and 1000 or 0)
@@ -6027,7 +6213,8 @@ do
                                         + (inBossCont and 60 or 0)
                                     rawBosses[#rawBosses + 1] = {
                                         model = model, name = model.Name, searchTag = tag,
-                                        tierWord = tierWord, hpPending = hpPending, bodyStats = bodyStats,
+                                        tierWord = tierWord, category = bossCategory or "beach", xmasId = xmasId,
+                                        hpPending = hpPending, bodyStats = bodyStats,
                                         isTagged = isTagged, hasDirectHb = hasDirectHb, priScore = priScore,
                                         hasDamageHitbox = hasDirectHb or isRealBossEventModel(model),
                                         head = head or hrp, part = hrp, hitParts = getBossHitParts(model, head or hrp, hrp, bodyStats),
@@ -6293,38 +6480,72 @@ do
         return true
     end
 
-    local function getSelectedBossObj()
+    local function getSelectedBossOption()
         local sel = Config.SelectedBoss or "Common Boss"
-        local selOpt = nil
-        for _, opt in ipairs(BossEngine.OPTIONS) do
-            if opt.label == sel then selOpt = opt; break end
+        if sel == "All Bosses (Auto)" then
+            sel = "All Beach Bosses (Auto)"
         end
-        local keys = selOpt and selOpt.keys or {"common"}
-        local wantTier = selOpt and selOpt.tier
+        for _, opt in ipairs(BossEngine.OPTIONS) do
+            if opt.label == sel then return opt end
+        end
+        return BossEngine.BEACH_OPTIONS[1]
+    end
 
+    local function getSelectedBossObj()
+        local selOpt = getSelectedBossOption()
+        local wantCategory = (selOpt and selOpt.category) or "beach"
+        local keys = (selOpt and selOpt.keys) or {"common"}
+        local wantTier = selOpt and selOpt.tier
+        local wantXmasId = selOpt and selOpt.xmasId
+
+        -- All Beach Bosses (Auto): STRICTLY Beach Bosses ONLY — NEVER targets Christmas Event Bosses!
         if keys[1] == "*" then
-            -- All Bosses (Auto): skipped if Beach Boss was already killed in another server before hopping
-            if shouldSkipBeachOnHop() then return nil end
+            if wantCategory == "beach" and shouldSkipBeachOnHop() then return nil end
             for _, b in ipairs(Combat.bossTargets) do
-                if b and b.model and b.model.Parent and b.part and b.part.Parent and (tonumber(b.hp) or 0) > 0 then
+                if b and b.model and b.model.Parent and b.part and b.part.Parent
+                    and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == wantCategory then
                     return b
                 end
             end
             return nil
         end
 
-        -- Pass 1: Exact tierWord match
+        -- Christmas Event Bosses: STRICTLY matches ONLY the exact selected Christmas Event Boss (never Beach Bosses!)
+        if wantCategory == "christmas" then
+            for _, b in ipairs(Combat.bossTargets) do
+                if b and b.model and b.model.Parent and b.part and b.part.Parent
+                    and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
+                    if wantXmasId and b.xmasId == wantXmasId then
+                        return b
+                    end
+                end
+            end
+            for _, b in ipairs(Combat.bossTargets) do
+                if b and b.model and b.model.Parent and b.part and b.part.Parent
+                    and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
+                    for _, kw in ipairs(keys) do
+                        if b.searchTag:find(kw, 1, true) then
+                            return b
+                        end
+                    end
+                end
+            end
+            return nil
+        end
+
+        -- Beach Bosses (Common -> Rainbow): STRICTLY matches ONLY Beach Bosses (never Christmas Event Bosses!)
         for _, b in ipairs(Combat.bossTargets) do
-            if b and b.model and b.model.Parent and b.part and b.part.Parent and (tonumber(b.hp) or 0) > 0 then
+            if b and b.model and b.model.Parent and b.part and b.part.Parent
+                and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
                 if wantTier and b.tierWord and b.tierWord:lower() == wantTier then
                     return b
                 end
             end
         end
 
-        -- Pass 2: Keyword searchTag match
         for _, b in ipairs(Combat.bossTargets) do
-            if b and b.model and b.model.Parent and b.part and b.part.Parent and (tonumber(b.hp) or 0) > 0 then
+            if b and b.model and b.model.Parent and b.part and b.part.Parent
+                and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
                 for _, kw in ipairs(keys) do
                     if kw:sub(1, 1) == "%" then
                         if b.searchTag:find(kw) then return b end
@@ -6517,12 +6738,14 @@ do
         return nil
     end
 
-    local function detectArenaRadiusAt(x, z, startY, bossModel)
+    local function detectArenaRadiusAt(x, z, startY, bossModel, isXmasArena)
         local ignoreList = {}
         if Player.Character then ignoreList[1] = Player.Character end
         if bossModel then ignoreList[#ignoreList + 1] = bossModel end
         local origin = Vector3.new(x, startY, z)
         local dir = Vector3.new(0, -240, 0)
+        local minD = isXmasArena and 42 or 90
+        local maxDLim = isXmasArena and 220 or 340
         for _ = 1, 4 do
             sharedFloorRayParams.FilterDescendantsInstances = ignoreList
             local hit = workspace:Raycast(origin, dir, sharedFloorRayParams)
@@ -6531,15 +6754,15 @@ do
             if inst:IsA("BasePart") and inst.CanCollide and inst.Transparency < 0.92 then
                 local wx, _, wz = getPartWorldBox(inst)
                 local maxD = M.max(wx, wz)
-                if maxD >= 90 and maxD <= 340 then
-                    return M.clamp(maxD * 0.5, 92, 145)
+                if maxD >= minD and maxD <= maxDLim then
+                    return isXmasArena and M.clamp(maxD * 0.5, 44, 92) or M.clamp(maxD * 0.5, 92, 145)
                 end
                 break
             end
             ignoreList[#ignoreList + 1] = inst
             origin = Vector3.new(x, hit.Position.Y - 0.2, z)
         end
-        return 108
+        return isXmasArena and 62 or 108
     end
 
     local function getSafeFloorSurfaceY(bossModel, bHead, bPart, root, hum, now)
@@ -6550,7 +6773,8 @@ do
             local hitY = raycastSolidGroundY(bPart.Position.X, bPart.Position.Z, refTopY, bossModel)
             if hitY then
                 BossEngine.arenaFloorY = hitY
-                BossEngine.arenaRadius = detectArenaRadiusAt(bPart.Position.X, bPart.Position.Z, refTopY, bossModel)
+                local isXmasCur = (BossEngine.currentTargetObj and BossEngine.currentTargetObj.category == "christmas") or isChristmasModelQuick(bossModel)
+                BossEngine.arenaRadius = detectArenaRadiusAt(bPart.Position.X, bPart.Position.Z, refTopY, bossModel, isXmasCur)
             elseif not BossEngine.arenaFloorY then
                 local originFloor = BossEngine.savedOriginCF and (BossEngine.savedOriginCF.Position.Y - hipOff) or (root.Position.Y - hipOff)
                 BossEngine.arenaFloorY = originFloor
@@ -6582,11 +6806,12 @@ do
     end
 
     local STATIC_DECOR_KW = {
-        "rock", "machine", "chest", "portal", "statue", "pillar", "wall", "spawn",
+        "rock", "machine", "chest", "crate", "vault", "portal", "statue", "pillar", "wall", "spawn",
         "baseplate", "floor", "arena", "orb", "debris", "rubble", "bossdamagehitbox",
         "medallion", "emblem", "symbol", "tile", "marble", "railing", "fence", "stair",
-        "bridge", "column", "arch", "trim", "decor", "prop", "platform", "stage", "pedestal",
+        "bridge", "column", "arch", "trim", "rim", "decor", "prop", "platform", "stage", "pedestal",
         "theme", "rarity", "border", "outline", "beach", "stadium",
+        "tree", "snow", "icicle", "crystal", "candy", "gift", "present", "lantern", "lamp", "sign", "carpet", "rug",
         "common", "rare", "epic", "legendary", "mythic", "rainbow",
     }
 
@@ -6657,7 +6882,9 @@ do
         if d.CanCollide then return false, 0, false, nil end
         local dPos = d.Position
         local dxB, dzB = dPos.X - bPos.X, dPos.Z - bPos.Z
-        if (dxB * dxB + dzB * dzB) > (210 * 210) then return false, 0, false, nil end
+        local isXmasBoss = (BossEngine.currentTargetObj and BossEngine.currentTargetObj.category == "christmas") or isChristmasModelQuick(bossModel)
+        local maxDangerR = isXmasBoss and 88 or 210
+        if (dxB * dxB + dzB * dzB) > (maxDangerR * maxDangerR) then return false, 0, false, nil end
         if M.abs(dPos.Y - floorY) > 24.0 then return false, 0, false, nil end
 
         local wx, wy, wz = getPartWorldBox(d)
@@ -7045,13 +7272,15 @@ do
                 for _, aHost in ipairs(atkHosts) do
                     pullHostAttrs(aHost)
                 end
-                -- Only read global workspace BossAttack attributes if they belong to THIS boss (within 190 studs!)
+                -- Only read global workspace BossAttack attributes if they belong to THIS boss!
                 if atkImpact == nil and atkSeq == nil then
                     local wsCF = workspace:GetAttribute("BossAttackCFrame")
+                    local isXmasAtk = (bossObj.category == "christmas")
+                    local wsMaxR = isXmasAtk and 85 or 190
                     local wsMatchesThisBoss = false
                     if typeof(wsCF) == "CFrame" then
-                        wsMatchesThisBoss = ((wsCF.Position - bPos).Magnitude <= 190)
-                    elseif #Combat.bossTargets <= 1 then
+                        wsMatchesThisBoss = ((wsCF.Position - bPos).Magnitude <= wsMaxR)
+                    elseif (not isXmasAtk) and #Combat.bossTargets <= 1 then
                         wsMatchesThisBoss = true
                     end
                     if wsMatchesThisBoss then
@@ -7524,9 +7753,17 @@ do
         return true
     end
 
+    local function isChristmasRewardKeyword(strLow)
+        if not strLow or strLow == "" then return false end
+        return (strLow:find("cookie", 1, true) or strLow:find("frostfang", 1, true)
+            or strLow:find("peppermint", 1, true) or strLow:find("krampus", 1, true)
+            or strLow:find("north star", 1, true) or strLow:find("northstar", 1, true)
+            or strLow:find("christmas", 1, true) or strLow:find("xmas", 1, true)) ~= nil
+    end
+
     local function isNonBossStaticChest(strLow)
         if not strLow or strLow == "" then return false end
-        if strLow:find("boss", 1, true) then return false end
+        if strLow:find("boss", 1, true) or isChristmasRewardKeyword(strLow) then return false end
         return (strLow:find("shop", 1, true) or strLow:find("store", 1, true) or strLow:find("vip", 1, true)
             or strLow:find("group", 1, true) or strLow:find("daily", 1, true) or strLow:find("king", 1, true)
             or strLow:find("legends", 1, true) or strLow:find("mythical", 1, true) or strLow:find("enchanted", 1, true)
@@ -7597,8 +7834,13 @@ do
                 return
             end
 
-            local hasBossWord = (combined:find("boss", 1, true) ~= nil) or (ancName:find("boss", 1, true) ~= nil)
+            local hasBossWord = (combined:find("boss", 1, true) ~= nil)
+                or (ancName:find("boss", 1, true) ~= nil)
+                or isChristmasRewardKeyword(combined)
+                or isChristmasRewardKeyword(ancName)
             local hasChestOrReward = (combined:find("chest", 1, true) ~= nil)
+                or (combined:find("crate", 1, true) ~= nil)
+                or (combined:find("vault", 1, true) ~= nil)
                 or (combined:find("claim reward", 1, true) ~= nil)
                 or (combined:find("loot", 1, true) ~= nil)
                 or (actTxt:find("claim", 1, true) ~= nil)
@@ -7635,8 +7877,8 @@ do
                 or CollectionService:HasTag(ch, "BossChest")
                 or CollectionService:HasTag(ch, "RewardChest")
             )
-            local isBossNamed = nl:find("boss", 1, true) ~= nil
-            local isChestNamed = (nl:find("chest", 1, true) or nl:find("loot", 1, true) or nl:find("drop", 1, true)) ~= nil
+            local isBossNamed = (nl:find("boss", 1, true) ~= nil) or isChristmasRewardKeyword(nl)
+            local isChestNamed = (nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true) or nl:find("loot", 1, true) or nl:find("drop", 1, true)) ~= nil
             if (isTagged or isChestNamed) and not isNonBossStaticChest(nl) and not isViewOnlyPromptOrChest(ch) then
                 if strictBossOnly and not (isTagged or isBossNamed) then return end
                 local pp = hasActiveCollectablePrompt(ch)
@@ -7673,7 +7915,7 @@ do
         local deepRoots = {}
         local wsEv = workspace:FindFirstChild("Events")
         if wsEv then deepRoots[#deepRoots + 1] = wsEv end
-        for _, fn in ipairs({"Chests", "BossArena", "BossEvent", "bossMaps", "BossMaps", "EventArena", "BossChests"}) do
+        for _, fn in ipairs({"Chests", "BossArena", "BossEvent", "ChristmasEvent", "Christmas", "ChristmasBosses", "WinterEvent", "bossMaps", "BossMaps", "EventArena", "BossChests"}) do
             local c = workspace:FindFirstChild(fn)
             if c then deepRoots[#deepRoots + 1] = c end
         end
@@ -7923,7 +8165,9 @@ do
                     end
                     BossEngine.kills += 1
                     BossEngine.normalKills += 1
-                    recordBeachBossKilledInServer()
+                    if (BossEngine.lastTrackedBossCategory or "beach") == "beach" then
+                        recordBeachBossKilledInServer()
+                    end
                 end
                 -- Always check for a boss reward chest after boss dies OR despawns (Beach Boss often destroys the model on kill before HP reads 0!)
                 if actuallyDead or likelyKilledOnDespawn then
@@ -8087,14 +8331,20 @@ do
             BossEngine.currentTargetObj = nil
             BossEngine.lastHoverCF = nil
             BossEngine.liveDps = BossEngine.liveDps * 0.90
-            local alt = Combat.bossTargets[1]
-            if Config.SelectedBoss == "All Bosses (Auto)" and shouldSkipBeachOnHop() then
+            local selOptNow = getSelectedBossOption()
+            local selCatNow = (selOptNow and selOptNow.category) or "beach"
+            local alt = nil
+            for _, b in ipairs(Combat.bossTargets) do
+                if (b.category or "beach") == selCatNow then alt = b; break end
+            end
+            if (Config.SelectedBoss == "All Beach Bosses (Auto)" or Config.SelectedBoss == "All Bosses (Auto)") and shouldSkipBeachOnHop() then
                 BossEngine.statusText = "Action: Skipped Beach Boss (Killed on Another Server — Waiting Next Cycle)"
             elseif alt then
-                local altKind = alt.tierWord or "Boss"
+                local altKind = (alt.category == "christmas") and ("Xmas · " .. (alt.tierWord or "Boss")) or ("Beach · " .. (alt.tierWord or "Boss"))
                 BossEngine.statusText = M.fmtStr("Action: Waiting %s (Spawned: [%s] %s)", tostring(Config.SelectedBoss), altKind, alt.name)
             else
-                BossEngine.statusText = M.fmtStr("Action: Waiting for %s...", tostring(Config.SelectedBoss))
+                local catTag = (selCatNow == "christmas") and "Christmas" or "Beach"
+                BossEngine.statusText = M.fmtStr("Action: Waiting for %s (%s)...", tostring(Config.SelectedBoss), catTag)
             end
             return
         end
@@ -8218,6 +8468,7 @@ do
         BossEngine.currentBossHum = target.hum
         BossEngine.currentTargetObj = target
         BossEngine.lastTrackedBossModel = target.model
+        BossEngine.lastTrackedBossCategory = target.category or "beach" 
         -- Tracked boss recorded
         if target.part and target.part.Parent then
             BossEngine.lastBossDeathPos = target.part.Position
@@ -8284,16 +8535,29 @@ do
             local atkCF = BossEngine.lastAttackCF
             local atkRad = M.max(BossEngine.lastAttackRad or 0, ((isUlt and 68 or 54) * rangeMult) + sizeBonus * 0.5)
 
-            -- Teleport strictly OUTSIDE the arena, scaling farther out for bigger/rarer bosses (Common -> Rare -> Epic -> Legendary -> Mythic -> Rainbow)!
-            local arenaEdgeRad = BossEngine.arenaRadius or 108
-            local outsideArenaMinDist = M.clamp(
-                M.max(
-                    arenaEdgeRad + 18 + (rangeMult - 1.0) * 44 + sizeBonus * 0.45,
-                    M.max(maxLivePartRad + 34 * rangeMult, (isUlt and 128 or 116) * rangeMult + sizeBonus * 0.55)
-                ),
-                122,
-                225
-            )
+            -- Teleport strictly OUTSIDE the arena, tailored for Beach Stadium vs compact Christmas Arenas!
+            local isXmasEvade = (target.category == "christmas")
+            local arenaEdgeRad = BossEngine.arenaRadius or (isXmasEvade and 62 or 108)
+            local outsideArenaMinDist
+            if isXmasEvade then
+                outsideArenaMinDist = M.clamp(
+                    M.max(
+                        arenaEdgeRad + 14 + (rangeMult - 1.0) * 18 + sizeBonus * 0.25,
+                        M.max(maxLivePartRad + 22, (isUlt and 78 or 68) * M.min(rangeMult, 1.35))
+                    ),
+                    72,
+                    132
+                )
+            else
+                outsideArenaMinDist = M.clamp(
+                    M.max(
+                        arenaEdgeRad + 18 + (rangeMult - 1.0) * 44 + sizeBonus * 0.45,
+                        M.max(maxLivePartRad + 34 * rangeMult, (isUlt and 128 or 116) * rangeMult + sizeBonus * 0.55)
+                    ),
+                    122,
+                    225
+                )
+            end
 
             -- Hold cleanly at arena floor elevation outside the arena rim (BossEngine.maintainHold locks CFrame every frame!)
             local steadyFloorY = arenaFloorY + hipOff + 3.2
@@ -8348,6 +8612,18 @@ do
                             score += 14000 - (distFromArena - outsideArenaMinDist) * 18
                         else
                             score -= (outsideArenaMinDist - distFromArena) * 450
+                        end
+                        -- In Christmas multi-arena zone, never dodge into a neighboring boss's arena!
+                        if isXmasEvade then
+                            for _, otherB in ipairs(Combat.bossTargets) do
+                                if otherB and otherB.model ~= target.model and otherB.part and otherB.part.Parent then
+                                    local op = otherB.part.Position
+                                    local dOther = M.sqrt((cx - op.X) ^ 2 + (cz - op.Z) ^ 2)
+                                    if dOther < 68 then
+                                        score -= 35000 + (68 - dOther) * 400
+                                    end
+                                end
+                            end
                         end
                         candidates[#candidates + 1] = {x = cx, z = cz, r = rTry, score = score, clear = clear}
                     end
@@ -12633,54 +12909,85 @@ do
         UILib.attachRGBLightning(SelectorToggleBtn, 1.35, 0.30, 0.04, 90, "Boss").isActive = true
         UILib.attachPressSpring(SelectorToggleBtn)
 
+        if Config.SelectedBoss == "All Bosses (Auto)" then
+            Config.SelectedBoss = "All Beach Bosses (Auto)"
+        end
         local SelectorGridFrame = UILib.new("Frame", {
             Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
             BackgroundColor3 = Theme.BgGlass, BackgroundTransparency = Runtime.UI.HasBgImage and 0.46 or 0,
             BorderSizePixel = 0, Visible = true, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
         UILib.corner(SelectorGridFrame, UDim.new(0, 7)); UILib.stroke(SelectorGridFrame, Theme.SakuraPink, 1, 0.45)
-        UILib.new("UIPadding", {PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 5)}, SelectorGridFrame)
-        UILib.new("UIGridLayout", {
-            CellSize = UDim2.new(0.5, -3, 0, 26),
-            CellPadding = UDim2.fromOffset(5, 5),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-        }, SelectorGridFrame)
+        UILib.new("UIPadding", {PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 5)}, SelectorGridFrame)
+        UILib.new("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, SelectorGridFrame)
 
         local bossChoiceBtns = {}
         local function refreshBossChoiceHighlights()
-            SelectorToggleBtn.Text = M.fmtStr("🎯 Select Boss: %s  %s", Config.SelectedBoss, selectorOpen and "^" or "v")
-            for label, b in pairs(bossChoiceBtns) do
+            local isXmasSel = false
+            for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+                if xo.label == Config.SelectedBoss then isXmasSel = true; break end
+            end
+            local catIcon = isXmasSel and "🎄" or "🏖️"
+            SelectorToggleBtn.Text = M.fmtStr("%s Select Boss: %s  %s", catIcon, Config.SelectedBoss, selectorOpen and "^" or "v")
+            for label, info in pairs(bossChoiceBtns) do
                 local isSel = (label == Config.SelectedBoss)
-                b.BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(36, 24, 54)
-                b.TextColor3 = isSel and Theme.Text or Theme.Muted
+                local b = info.btn
+                if isSel then
+                    b.BackgroundColor3 = (info.category == "christmas") and Color3.fromRGB(36, 132, 92) or Theme.TabPill
+                    b.TextColor3 = Theme.Text
+                else
+                    b.BackgroundColor3 = (info.category == "christmas") and Color3.fromRGB(22, 42, 46) or Color3.fromRGB(36, 24, 54)
+                    b.TextColor3 = Theme.Muted
+                end
             end
         end
 
-        for idx, opt in ipairs(BossEngine.OPTIONS) do
-            local btn = UILib.new("TextButton", {
-                BackgroundColor3 = (opt.label == Config.SelectedBoss) and Theme.TabPill or Color3.fromRGB(36, 24, 54),
-                Text = opt.label, TextColor3 = (opt.label == Config.SelectedBoss) and Theme.Text or Theme.Muted,
-                Font = Enum.Font.GothamBold, TextSize = 9, LayoutOrder = idx, ZIndex = 5,
+        local function buildBossCategorySection(ordBase, headerText, headerCol, optsList, catName)
+            UILib.new("TextLabel", {
+                Size = UDim2.new(1, 0, 0, 15), BackgroundTransparency = 1,
+                Text = headerText, TextColor3 = headerCol,
+                Font = Enum.Font.GothamBold, TextSize = 9,
+                TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = ordBase, ZIndex = 5,
             }, SelectorGridFrame)
-            UILib.corner(btn, UDim.new(0, 5)); UILib.attachPressSpring(btn)
-            bossChoiceBtns[opt.label] = btn
-            btn.MouseButton1Click:Connect(function()
-                Core.playMeowSFX()
-                Config.SelectedBoss = opt.label
-                BossEngine.lastTrackedBossModel = nil
-                BossEngine.prevEngagedModel = nil
-                BossEngine.prevEngagedHP = nil
-                BossEngine.evadingAOE = false
-                BossEngine.evadeHoldCF = nil
-                BossEngine.evadeUntil = 0
-                BossEngine.aoeFlagUntil = 0
-                BossEngine.postAttackHoldUntil = 0
-                BossEngine.tweenStartPos = nil
-                BossEngine.hasLandedOnHead = false
-                Combat.lastTargetScan = -100
-                refreshBossChoiceHighlights()
-            end)
+            local grid = UILib.new("Frame", {
+                Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1, LayoutOrder = ordBase + 1, ZIndex = 5,
+            }, SelectorGridFrame)
+            UILib.new("UIGridLayout", {
+                CellSize = UDim2.new(0.5, -3, 0, 26),
+                CellPadding = UDim2.fromOffset(5, 5),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }, grid)
+            for idx, opt in ipairs(optsList) do
+                local btn = UILib.new("TextButton", {
+                    BackgroundColor3 = (catName == "christmas") and Color3.fromRGB(22, 42, 46) or Color3.fromRGB(36, 24, 54),
+                    Text = opt.label, TextColor3 = Theme.Muted,
+                    Font = Enum.Font.GothamBold, TextSize = 9, LayoutOrder = idx, ZIndex = 6,
+                }, grid)
+                UILib.corner(btn, UDim.new(0, 5)); UILib.attachPressSpring(btn)
+                bossChoiceBtns[opt.label] = {btn = btn, category = catName}
+                btn.MouseButton1Click:Connect(function()
+                    Core.playMeowSFX()
+                    Config.SelectedBoss = opt.label
+                    BossEngine.lastTrackedBossModel = nil
+                    BossEngine.prevEngagedModel = nil
+                    BossEngine.prevEngagedHP = nil
+                    BossEngine.evadingAOE = false
+                    BossEngine.evadeHoldCF = nil
+                    BossEngine.evadeUntil = 0
+                    BossEngine.aoeFlagUntil = 0
+                    BossEngine.postAttackHoldUntil = 0
+                    BossEngine.tweenStartPos = nil
+                    BossEngine.hasLandedOnHead = false
+                    Combat.lastTargetScan = -100
+                    refreshBossChoiceHighlights()
+                end)
+            end
         end
+
+        buildBossCategorySection(1, "🏖️ Beach Bosses (Common → Rainbow · Auto All = Beach Only)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
+        buildBossCategorySection(3, "🎄 Christmas Event Bosses (5 Event Bosses · Single Target)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
+        refreshBossChoiceHighlights()
 
         SelectorToggleBtn.MouseButton1Click:Connect(function()
             Core.playMeowSFX()
@@ -13182,9 +13489,11 @@ local function startLoops()
     pcall(function()
         local cs = SafeService("CollectionService")
         if cs and cs.GetInstanceAddedSignal then
-            Core.track(cs:GetInstanceAddedSignal("BossEventBoss"):Connect(function(inst)
-                if myGen == Runtime.Gen and Config.Active then Combat.registerCandidateModel(inst) end
-            end))
+            for _, bTag in ipairs({"BossEventBoss", "ChristmasBoss", "ChristmasEventBoss", "WinterBoss", "HolidayBoss", "EventBoss"}) do
+                Core.track(cs:GetInstanceAddedSignal(bTag):Connect(function(inst)
+                    if myGen == Runtime.Gen and Config.Active then Combat.registerCandidateModel(inst) end
+                end))
+            end
 
         end
     end)
@@ -13248,7 +13557,7 @@ local function startLoops()
         elseif d:IsA("ProximityPrompt") then
             if Config.AutoKillBoss then
                 local pt = ((d.ObjectText or "") .. " " .. (d.ActionText or "") .. " " .. d.Name):lower()
-                if pt:find("boss", 1, true) or pt:find("chest", 1, true) or pt:find("claim reward", 1, true) then
+                if pt:find("boss", 1, true) or pt:find("chest", 1, true) or pt:find("crate", 1, true) or pt:find("vault", 1, true) or pt:find("claim reward", 1, true) then
                     BossEngine.chestLastScanT = -100
                 end
             end
@@ -13927,10 +14236,24 @@ local function startLoops()
             if UI.bossSpawnedLine then
                 local newSpTxt, newSpCol
                 if #Combat.bossTargets > 0 then
+                    local selCat = "beach"
+                    local selXmasId = nil
+                    for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+                        if xo.label == Config.SelectedBoss then selCat = "christmas"; selXmasId = xo.xmasId; break end
+                    end
+                    local ordered = {}
+                    for _, b in ipairs(Combat.bossTargets) do
+                        local isExact = (BossEngine.currentBossModel ~= nil and b.model == BossEngine.currentBossModel)
+                            or (selXmasId ~= nil and b.xmasId == selXmasId)
+                        local sameCat = ((b.category or "beach") == selCat)
+                        ordered[#ordered + 1] = {b = b, pri = (isExact and 3 or (sameCat and 2 or 1))}
+                    end
+                    table.sort(ordered, function(a, b) return a.pri > b.pri end)
                     local parts = {}
-                    for i = 1, M.min(#Combat.bossTargets, 3) do
-                        local b = Combat.bossTargets[i]
-                        local kind = "[" .. (b.tierWord or "Boss") .. "]"
+                    for i = 1, M.min(#ordered, 3) do
+                        local b = ordered[i].b
+                        local catPre = (b.category == "christmas") and "🎄" or "🏖️"
+                        local kind = "[" .. catPre .. (b.tierWord or "Boss") .. "]"
                         if b.hpPending then
                             parts[#parts + 1] = M.fmtStr("%s %s (Syncing HP...)", kind, b.name)
                         else
@@ -13940,7 +14263,8 @@ local function startLoops()
                             parts[#parts + 1] = M.fmtStr("%s %s (%s/%s · %.1f%%)", kind, b.name, Core.fmtCompact(dispHp), Core.fmtCompact(b.maxHp), pct)
                         end
                     end
-                    newSpTxt = "Spawned: " .. table.concat(parts, " | ")
+                    local extra = (#ordered > 3) and M.fmtStr(" (+%d more)", #ordered - 3) or ""
+                    newSpTxt = "Spawned: " .. table.concat(parts, " | ") .. extra
                     newSpCol = Theme.Green
                 else
                     newSpTxt = "Spawned: None | HP: --"
