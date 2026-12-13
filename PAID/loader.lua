@@ -4532,6 +4532,8 @@ local BossEngine = {
     currentBossModel = nil,
     currentBossHum = nil,
     currentTargetObj = nil,
+    lockedAutoModel = nil,
+    lockedAutoObj = nil,
     prevEngagedModel = nil,
     prevEngagedHP = nil,
     lastTrackedBossModel = nil,
@@ -6706,6 +6708,35 @@ local BossEngine = {
         return M.huge
     end
 
+    local function isBossEntryMatchesSelection(b, wantCategory, keys, wantTier, wantXmasId)
+        if not (b and b.model and b.model.Parent and b.part and b.part.Parent) then return false end
+        if BossEngine.countedDead[b.model] then return false end
+        local bCat = b.category or "beach"
+        if bCat ~= wantCategory then return false end
+        if keys[1] == "*" then
+            if wantCategory == "christmas" then
+                return b.isWanderer ~= true
+            end
+            return true
+        end
+        if wantCategory == "christmas" then
+            if wantXmasId and b.xmasId == wantXmasId then return true end
+            for _, kw in ipairs(keys) do
+                if b.searchTag and b.searchTag:find(kw, 1, true) then return true end
+            end
+            return false
+        end
+        if wantTier and b.tierWord and b.tierWord:lower() == wantTier then return true end
+        for _, kw in ipairs(keys) do
+            if kw:sub(1, 1) == "%" then
+                if b.searchTag and b.searchTag:find(kw) then return true end
+            elseif b.searchTag and b.searchTag:find(kw, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
     local function getSelectedBossObj()
         local selOpt = getSelectedBossOption()
         local wantCategory = (selOpt and selOpt.category) or "beach"
@@ -6713,81 +6744,132 @@ local BossEngine = {
         local wantTier = selOpt and selOpt.tier
         local wantXmasId = selOpt and selOpt.xmasId
 
+        -- STRICT PERSISTENT TARGET LOCK:
+        -- Once Auto Boss targets a boss (e.g., Cookie Crusher), STAY LOCKED on that exact boss
+        -- until it is dead or despawned — NEVER switch mid-fight when another boss spawns or moves closer!
+        local lockedModel = BossEngine.lockedAutoModel
+        if lockedModel and lockedModel.Parent and not BossEngine.countedDead[lockedModel] then
+            local foundInList = nil
+            for _, b in ipairs(Combat.bossTargets) do
+                if b and b.model == lockedModel then
+                    foundInList = b
+                    break
+                end
+            end
+            local cand = foundInList or BossEngine.lockedAutoObj
+            if cand and cand.model == lockedModel and isBossEntryMatchesSelection(cand, wantCategory, keys, wantTier, wantXmasId) then
+                local _, curHP, curMax, curPending = readBossHealth(lockedModel, cand.bodyStats)
+                if curPending or (curMax > 0 and curHP > 0) then
+                    cand.hp = curHP
+                    cand.maxHp = curMax
+                    cand.hpPending = curPending
+                    BossEngine.lockedAutoObj = cand
+                    return cand
+                end
+            end
+            BossEngine.lockedAutoModel = nil
+            BossEngine.lockedAutoObj = nil
+        else
+            BossEngine.lockedAutoModel = nil
+            BossEngine.lockedAutoObj = nil
+        end
+
+        local picked = nil
+
         -- Auto All (Beach OR Power-Gated Christmas):
         if keys[1] == "*" then
             if wantCategory == "christmas" then
                 local myPower = BossEngine.readChristmasPower()
-                local bestBoss, bestReq = nil, -1
+                local bestBoss, bestReq, bestDist = nil, -1, 1e9
                 for _, b in ipairs(Combat.bossTargets) do
                     if b and b.model and b.model.Parent and b.part and b.part.Parent
-                        and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
+                        and not BossEngine.countedDead[b.model]
+                        and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" and b.isWanderer ~= true then
                         local req = getXmasBossReqPower(b)
                         if myPower >= req then
-                            if req > bestReq then
+                            local bd = tonumber(b.dist) or 1e9
+                            if req > bestReq or (req == bestReq and bd < bestDist) then
                                 bestReq = req
+                                bestDist = bd
                                 bestBoss = b
                             end
                         end
                     end
                 end
-                return bestBoss
-            end
-            if wantCategory == "beach" and shouldSkipBeachOnHop() then return nil end
-            for _, b in ipairs(Combat.bossTargets) do
-                if b and b.model and b.model.Parent and b.part and b.part.Parent
-                    and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == wantCategory then
-                    return b
+                picked = bestBoss
+            else
+                if wantCategory == "beach" and shouldSkipBeachOnHop() then return nil end
+                for _, b in ipairs(Combat.bossTargets) do
+                    if b and b.model and b.model.Parent and b.part and b.part.Parent
+                        and not BossEngine.countedDead[b.model]
+                        and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == wantCategory then
+                        picked = b
+                        break
+                    end
                 end
             end
-            return nil
-        end
-
-        -- Christmas Event Bosses: STRICTLY matches ONLY the exact selected Christmas Event Boss (never Beach Bosses!)
-        if wantCategory == "christmas" then
+        elseif wantCategory == "christmas" then
+            -- Christmas Event Bosses: STRICTLY matches ONLY the exact selected Christmas Event Boss
             for _, b in ipairs(Combat.bossTargets) do
                 if b and b.model and b.model.Parent and b.part and b.part.Parent
+                    and not BossEngine.countedDead[b.model]
                     and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
                     if wantXmasId and b.xmasId == wantXmasId then
-                        return b
+                        picked = b
+                        break
                     end
                 end
             end
+            if not picked then
+                for _, b in ipairs(Combat.bossTargets) do
+                    if b and b.model and b.model.Parent and b.part and b.part.Parent
+                        and not BossEngine.countedDead[b.model]
+                        and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
+                        for _, kw in ipairs(keys) do
+                            if b.searchTag:find(kw, 1, true) then
+                                picked = b
+                                break
+                            end
+                        end
+                        if picked then break end
+                    end
+                end
+            end
+        else
+            -- Beach Bosses (Common -> Rainbow): STRICTLY matches ONLY Beach Bosses
             for _, b in ipairs(Combat.bossTargets) do
                 if b and b.model and b.model.Parent and b.part and b.part.Parent
-                    and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
-                    for _, kw in ipairs(keys) do
-                        if b.searchTag:find(kw, 1, true) then
-                            return b
+                    and not BossEngine.countedDead[b.model]
+                    and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
+                    if wantTier and b.tierWord and b.tierWord:lower() == wantTier then
+                        picked = b
+                        break
+                    end
+                end
+            end
+            if not picked then
+                for _, b in ipairs(Combat.bossTargets) do
+                    if b and b.model and b.model.Parent and b.part and b.part.Parent
+                        and not BossEngine.countedDead[b.model]
+                        and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
+                        for _, kw in ipairs(keys) do
+                            if kw:sub(1, 1) == "%" then
+                                if b.searchTag:find(kw) then picked = b; break end
+                            elseif b.searchTag:find(kw, 1, true) then
+                                picked = b; break
+                            end
                         end
-                    end
-                end
-            end
-            return nil
-        end
-
-        -- Beach Bosses (Common -> Rainbow): STRICTLY matches ONLY Beach Bosses (never Christmas Event Bosses!)
-        for _, b in ipairs(Combat.bossTargets) do
-            if b and b.model and b.model.Parent and b.part and b.part.Parent
-                and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
-                if wantTier and b.tierWord and b.tierWord:lower() == wantTier then
-                    return b
-                end
-            end
-        end
-
-        for _, b in ipairs(Combat.bossTargets) do
-            if b and b.model and b.model.Parent and b.part and b.part.Parent
-                and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
-                for _, kw in ipairs(keys) do
-                    if kw:sub(1, 1) == "%" then
-                        if b.searchTag:find(kw) then return b end
-                    elseif b.searchTag:find(kw, 1, true) then
-                        return b
+                        if picked then break end
                     end
                 end
             end
         end
-        return nil
+
+        if picked then
+            BossEngine.lockedAutoModel = picked.model
+            BossEngine.lockedAutoObj = picked
+        end
+        return picked
     end
 
     function BossEngine.resetStats()
@@ -8398,6 +8480,8 @@ local BossEngine = {
             BossEngine.currentBossModel = nil
             BossEngine.currentBossHum = nil
             BossEngine.currentTargetObj = nil
+            BossEngine.lockedAutoModel = nil
+            BossEngine.lockedAutoObj = nil
             BossEngine.prevEngagedModel = nil
             BossEngine.prevEngagedHP = nil
             BossEngine.statusText = "Action: Inactive"
@@ -8453,6 +8537,10 @@ local BossEngine = {
                     BossEngine.trackedChestPrompt = nil
                 end
                 BossEngine.lastTrackedBossModel = nil
+                if BossEngine.lockedAutoModel == tracked then
+                    BossEngine.lockedAutoModel = nil
+                    BossEngine.lockedAutoObj = nil
+                end
                 BossEngine.evadingAOE = false
                 BossEngine.evadeHoldCF = nil
                 BossEngine.arenaCenter = nil
@@ -13528,6 +13616,8 @@ local UIBuilders = {}
                     Core.playMeowSFX()
                     Config.SelectedBoss = opt.label
                     BossEngine.lastTrackedBossModel = nil
+                    BossEngine.lockedAutoModel = nil
+                    BossEngine.lockedAutoObj = nil
                     BossEngine.prevEngagedModel = nil
                     BossEngine.prevEngagedHP = nil
                     BossEngine.evadingAOE = false
@@ -13577,6 +13667,8 @@ local UIBuilders = {}
             BossEngine.lastSafeDist = 380
             BossEngine.trackedDangerInsts = setmetatable({}, {__mode = "k"})
             if on then
+                BossEngine.lockedAutoModel = nil
+                BossEngine.lockedAutoObj = nil
                 Combat.lastTargetScan = -100
             else
                 BossEngine.statusText = "Action: Inactive"
@@ -13584,6 +13676,8 @@ local UIBuilders = {}
                 BossEngine.currentBossModel = nil
                 BossEngine.currentBossHum = nil
                 BossEngine.currentTargetObj = nil
+                BossEngine.lockedAutoModel = nil
+                BossEngine.lockedAutoObj = nil
                 BossEngine.prevEngagedModel = nil
                 BossEngine.prevEngagedHP = nil
                 BossEngine.hasLandedOnHead = false
