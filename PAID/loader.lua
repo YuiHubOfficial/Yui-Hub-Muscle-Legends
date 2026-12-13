@@ -380,7 +380,7 @@ local Runtime = {
 ----------------------------------------------------------------
 -- Core Helpers, Protection, Formatting & Audio
 ----------------------------------------------------------------
-do
+;(function()
     local function getStealthParent()
         if gethui then
             local ok, hui = pcall(gethui)
@@ -821,7 +821,7 @@ do
             pcall(function() s.TimePosition = 0; s:Play() end)
         end
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Theme & Visibility-Aware UI Construction Primitives (Low Lag)
@@ -851,7 +851,7 @@ local Theme = {
 }
 
 local UILib = {}
-do
+;(function()
     local RGBSeq = ColorSequence.new({
         ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 45, 95)),
         ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 220, 40)),
@@ -1424,7 +1424,7 @@ do
         end
         return switchTab
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Universal Muscle Legends & Copies Remote Registry (Shallow-First Zero Lag)
@@ -1465,7 +1465,7 @@ local Remotes = {
     },
 }
 
-do
+;(function()
     local HARD_BLOCK_WORDS = {
         "ban", "kick", "anticheat", "anti_cheat", "antiexploit", "exploit", "cheat",
         "honeypot", "trap", "detect", "flag", "report", "warn", "punish", "security",
@@ -1966,7 +1966,8 @@ do
     end
 
     ----------------------------------------------------------------
-    -- Christmas Event Gym Machine Fast-Rep Engine (Live __namecall Learner + Hookless Prober)
+    -- Christmas Event Gym Machine Fast-Rep Engine v2
+    -- (Popup Hit-Counter + Excludes machineInteractRemote + getgc/getconnections Introspection + Auto-Verdict + Debug Copy)
     ----------------------------------------------------------------
     local XM = {
         active = false,
@@ -1984,28 +1985,37 @@ do
         probeCandIdx = 1,
         probeVarIdx = 1,
         probeStepT = 0,
-        probeBasePower = nil,
+        probeStartPopups = 0,
+        probeBaseExactPower = nil,
+        probeSweepsDone = 0,
         powerValObj = nil,
         powerAttrHost = nil,
         powerAttrKey = nil,
         powerGuiLbl = nil,
         lastPowerGuiScan = -100,
         livePower = nil,
-        powerStartT = 0,
-        powerStartVal = nil,
+        exactPower = nil,
+        popupCountTotal = 0,
+        popupPowerTotal = 0,
+        popupRatePerSec = 0,
+        popupTimestamps = {},
+        popupConns = {},
+        lastPopupGain = 0,
         powerPerSec = 0,
         statusLabel = "Idle",
         verdict = "IDLE",
-        lastSeatCheck = -100,
+        lastClickPulseT = -100,
         lastLiftBtnTap = -100,
         cachedLiftBtn = nil,
         cachedLiftBtnScan = -100,
+        lastDebugReport = "Sit on a Christmas gym machine with Fast Reps ON first.",
     }
     Remotes.XmasMachine = XM
 
     local XM_XMAS_KW = {
         "christmas", "xmas", "holiday", "winter", "advent", "candy",
         "gingerbread", "north", "cookie", "frost", "peppermint", "krampus",
+        "santa", "reindeer", "snow", "elf",
     }
     local XM_MACH_KW = {
         "bench", "squat", "press", "lift", "pull", "barbell", "dumbbell",
@@ -2016,6 +2026,7 @@ do
         "robux", "gamepass", "trade", "pet", "egg", "rebirth", "prestige", "quest", "wheel",
         "spin", "daily", "chest", "crate", "vault", "boss", "chat", "ping", "clock", "setting",
         "teleport", "warp", "friend", "clan", "code", "redeem", "delete", "sell", "donate",
+        "brawl", "king", "morph", "size", "aura", "pack", "limited", "stock",
     }
 
     local function xmHasAny(str, list)
@@ -2025,6 +2036,15 @@ do
             if low:find(list[i], 1, true) then return true end
         end
         return false
+    end
+
+    local function xmIsInteractOnly(nl)
+        return nl == "machineinteractremote"
+            or nl:find("interact", 1, true) ~= nil
+            or nl:find("usemachine", 1, true) ~= nil
+            or nl:find("leavemachine", 1, true) ~= nil
+            or nl:find("exitmachine", 1, true) ~= nil
+            or nl:find("sitmachine", 1, true) ~= nil
     end
 
     local function xmIsBlocked(inst)
@@ -2039,13 +2059,10 @@ do
         local plain = txt:gsub("<[^>]+>", " "):gsub(",", "")
         local low = plain:lower()
         if not low:find("power", 1, true) then return nil end
-        if low:find("required", 1, true) or low:find("need", 1, true) or low:find("cost", 1, true)
-            or low:find("price", 1, true) or low:find("your power", 1, true) == nil and low:find("/", 1, true) then
-            -- Allow "Your Power: 8.80K" or "8.80K Power", skip "Required Power: 5,000"
-            if low:find("required", 1, true) or low:find("need", 1, true) or low:find("cost", 1, true) then
-                return nil
-            end
+        if low:find("required", 1, true) or low:find("need", 1, true) or low:find("cost", 1, true) or low:find("price", 1, true) then
+            return nil
         end
+        if low:find("^%s*%+") then return nil end
         local numStr = low:match("([%d%.]+%s*[a-z]*)%s*power") or low:match("power:?%s*([%d%.]+%s*[a-z]*)")
         if not numStr then return nil end
         local parsed = Core.parseSmartInput(numStr)
@@ -2055,43 +2072,120 @@ do
         return nil
     end
 
+    local function xmParsePopupPower(txt)
+        if type(txt) ~= "string" or txt == "" or #txt > 40 then return nil end
+        local plain = txt:gsub("<[^>]+>", " "):gsub(",", "")
+        local low = plain:lower()
+        if not low:find("power", 1, true) then return nil end
+        local numStr = low:match("%+%s*([%d%.]+%s*[a-z]*)%s*power")
+        if not numStr then return nil end
+        local parsed = Core.parseSmartInput(numStr)
+        if parsed and not parsed.invalid and not parsed.isNaN and not parsed.isInf and parsed.num > 0 then
+            return parsed.num
+        end
+        return nil
+    end
+
+    local function xmRecordPopupHit(val)
+        local now = M.clock()
+        XM.popupCountTotal += 1
+        XM.popupPowerTotal += val
+        XM.lastPopupGain = val
+        local ts = XM.popupTimestamps
+        ts[#ts + 1] = {t = now, v = val}
+        -- Keep rolling 2.5s window for exact popup/sec & power/sec rate!
+        local cutoff = now - 2.5
+        while #ts > 0 and ts[1].t < cutoff do
+            table.remove(ts, 1)
+        end
+        local span = (#ts >= 2) and M.max(0.4, now - ts[1].t) or 1.0
+        local sumV = 0
+        for i = 1, #ts do sumV += ts[i].v end
+        XM.popupRatePerSec = #ts / span
+        XM.powerPerSec = sumV / span
+    end
+
+    local function xmStopPopupWatchers()
+        for i = #XM.popupConns, 1, -1 do
+            pcall(function() XM.popupConns[i]:Disconnect() end)
+            XM.popupConns[i] = nil
+        end
+    end
+
+    local function xmStartPopupWatchers()
+        xmStopPopupWatchers()
+        local function watchText(d)
+            if not (XM.active and d and d:IsA("TextLabel")) then return end
+            if Runtime.UI.GUI and d:IsDescendantOf(Runtime.UI.GUI) then return end
+            local val = xmParsePopupPower(d.Text)
+            if val then
+                xmRecordPopupHit(val)
+                return
+            end
+            -- Some popups set Text 1 frame after parenting!
+            local conn
+            conn = d:GetPropertyChangedSignal("Text"):Connect(function()
+                if not XM.active then
+                    if conn then pcall(function() conn:Disconnect() end) end
+                    return
+                end
+                local v2 = xmParsePopupPower(d.Text)
+                if v2 then
+                    xmRecordPopupHit(v2)
+                    if conn then pcall(function() conn:Disconnect() end) end
+                end
+            end)
+            XM.popupConns[#XM.popupConns + 1] = conn
+        end
+        local pGui = Player:FindFirstChildOfClass("PlayerGui")
+        if pGui then
+            XM.popupConns[#XM.popupConns + 1] = pGui.DescendantAdded:Connect(watchText)
+        end
+        XM.popupConns[#XM.popupConns + 1] = workspace.DescendantAdded:Connect(function(d)
+            if XM.active and d:IsA("TextLabel") then
+                watchText(d)
+            end
+        end)
+    end
+
     function XM.readPower()
         if XM.powerValObj and XM.powerValObj.Parent then
             local v = tonumber(XM.powerValObj.Value)
-            if v ~= nil then XM.livePower = v; return v end
+            if v ~= nil then XM.exactPower = v; XM.livePower = v; return v, true end
         else
             XM.powerValObj = nil
         end
         if XM.powerAttrHost and XM.powerAttrHost.Parent and XM.powerAttrKey then
             local v = tonumber(XM.powerAttrHost:GetAttribute(XM.powerAttrKey))
-            if v ~= nil then XM.livePower = v; return v end
+            if v ~= nil then XM.exactPower = v; XM.livePower = v; return v, true end
         else
             XM.powerAttrHost = nil; XM.powerAttrKey = nil
         end
 
         local boxes = {Player}
-        for _, bName in ipairs({"leaderstats", "Data", "Stats", "PlayerData", "ChristmasData", "EventData", "Values", "HiddenStats"}) do
-            local f = Player:FindFirstChild(bName)
-            if f then boxes[#boxes + 1] = f end
+        for _, ch in ipairs(Player:GetChildren()) do
+            if ch:IsA("Folder") or ch:IsA("Configuration") then
+                boxes[#boxes + 1] = ch
+            end
         end
         for _, box in ipairs(boxes) do
             for ak, av in pairs(box:GetAttributes()) do
                 if tonumber(av) then
                     local al = tostring(ak):lower()
-                    if al == "power" or al == "christmaspower" or al == "eventpower" or al == "holidaypower" or al == "winterpower" then
+                    if al == "power" or al == "christmaspower" or al == "eventpower" or al == "holidaypower" or al == "winterpower" or al == "xmaspower" then
                         XM.powerAttrHost = box; XM.powerAttrKey = ak
-                        XM.livePower = tonumber(av)
-                        return XM.livePower
+                        XM.exactPower = tonumber(av); XM.livePower = XM.exactPower
+                        return XM.exactPower, true
                     end
                 end
             end
             for _, ch in ipairs(box:GetChildren()) do
                 if ch:IsA("ValueBase") and tonumber(ch.Value) then
                     local cl = ch.Name:lower()
-                    if cl == "power" or cl == "christmaspower" or cl == "eventpower" or cl == "holidaypower" or cl == "winterpower" then
+                    if cl == "power" or cl == "christmaspower" or cl == "eventpower" or cl == "holidaypower" or cl == "winterpower" or cl == "xmaspower" then
                         XM.powerValObj = ch
-                        XM.livePower = tonumber(ch.Value)
-                        return XM.livePower
+                        XM.exactPower = tonumber(ch.Value); XM.livePower = XM.exactPower
+                        return XM.exactPower, true
                     end
                 end
             end
@@ -2099,7 +2193,7 @@ do
 
         if XM.powerGuiLbl and XM.powerGuiLbl.Parent then
             local v = xmParsePowerLabel(XM.powerGuiLbl.Text)
-            if v ~= nil then XM.livePower = v; return v end
+            if v ~= nil then XM.livePower = v; return v, false end
         else
             XM.powerGuiLbl = nil
         end
@@ -2107,21 +2201,15 @@ do
         local now = M.clock()
         if (now - XM.lastPowerGuiScan) >= 2.0 then
             XM.lastPowerGuiScan = now
-            -- 1. Player overhead BillboardGui (shows "<N> Power")
             local char = Player.Character
             if char then
                 for _, d in ipairs(char:GetDescendants()) do
                     if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
                         local v = xmParsePowerLabel(d.Text)
-                        if v ~= nil then
-                            XM.powerGuiLbl = d
-                            XM.livePower = v
-                            return v
-                        end
+                        if v ~= nil then XM.powerGuiLbl = d; XM.livePower = v; return v, false end
                     end
                 end
             end
-            -- 2. PlayerGui HUD Power counter
             local pGui = Player:FindFirstChildOfClass("PlayerGui")
             if pGui then
                 for _, gui in ipairs(pGui:GetChildren()) do
@@ -2129,34 +2217,35 @@ do
                         for _, d in ipairs(gui:GetDescendants()) do
                             if d:IsA("TextLabel") and d.Visible and d.Text and #d.Text <= 40 then
                                 local v = xmParsePowerLabel(d.Text)
-                                if v ~= nil then
-                                    XM.powerGuiLbl = d
-                                    XM.livePower = v
-                                    return v
-                                end
+                                if v ~= nil then XM.powerGuiLbl = d; XM.livePower = v; return v, false end
                             end
                         end
                     end
                 end
             end
         end
-        return XM.livePower
+        return XM.livePower, false
     end
 
     local function xmScoreRemote(inst, machineModel)
         if not (inst and (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction"))) then return -1 end
         if xmIsBlocked(inst) then return -1 end
-        if machineModel and inst:IsDescendantOf(machineModel) then return 130 end
         local nl = inst.Name:lower()
+        -- NEVER spam sit/exit interact RemoteFunctions (like machineInteractRemote) as rep endpoints!
+        if xmIsInteractOnly(nl) then return -1 end
+        if machineModel and inst:IsDescendantOf(machineModel) then return 140 end
         local fl = inst:GetFullName():lower()
         local isX = xmHasAny(nl .. " " .. fl, XM_XMAS_KW)
-        local isM = xmHasAny(nl, {"rep", "lift", "machine", "bench", "squat", "power", "train", "workout", "use", "interact", "exercise"})
-        if isX and isM then return 115 end
-        if nl == "machineinteractremote" or nl == "machineevent" or nl == "machineremote" then return 98 end
-        if nl:find("machine", 1, true) and xmHasAny(nl, {"rep", "lift", "use", "interact", "train", "work"}) then return 94 end
-        if isX and (nl:find("event", 1, true) or nl:find("remote", 1, true) or nl:find("action", 1, true)) then return 82 end
-        if nl == "muscleevent" then return 70 end
-        if xmHasAny(nl, {"power", "lift", "workout"}) and (fl:find("replicatedstorage", 1, true) or fl:find("revents", 1, true)) then return 64 end
+        local isM = xmHasAny(nl, {"rep", "lift", "machine", "bench", "squat", "power", "train", "workout", "exercise", "gym", "muscle", "click"})
+        local isRE = inst:IsA("RemoteEvent")
+        if isX and isM then return isRE and 125 or 115 end
+        if isX and (nl:find("event", 1, true) or nl:find("remote", 1, true) or nl:find("action", 1, true) or nl:find("tick", 1, true)) then
+            return isRE and 105 or 95
+        end
+        if nl == "muscleevent" then return 92 end
+        if isM and (fl:find("replicatedstorage", 1, true) or fl:find("revents", 1, true) or fl:find("events", 1, true) or fl:find("remotes", 1, true) or inst.Parent == Player) then
+            return isRE and 84 or 70
+        end
         return -1
     end
 
@@ -2164,35 +2253,89 @@ do
         local mName = machineModel and machineModel.Name or "Christmas Bench"
         local nl = remote.Name:lower()
         local list = {}
-        if nl:find("interact", 1, true) then
-            list[#list + 1] = {"useMachine", seat}
-            list[#list + 1] = {"useMachine", machineModel}
-            list[#list + 1] = {"rep", seat}
-            list[#list + 1] = {"rep", machineModel}
-            list[#list + 1] = {"lift", machineModel}
-            list[#list + 1] = {machineModel}
-        elseif nl == "muscleevent" then
+        if nl == "muscleevent" then
             list[#list + 1] = {"rep", seat}
             list[#list + 1] = {"rep", machineModel}
             list[#list + 1] = {"rep", mName}
-            list[#list + 1] = {"lift", machineModel}
-            list[#list + 1] = {"power"}
+            list[#list + 1] = {"christmasRep"}
+            list[#list + 1] = {"christmasRep", seat}
+            list[#list + 1] = {"eventRep"}
+            list[#list + 1] = {"powerRep"}
+            list[#list + 1] = {"machineRep", seat}
             list[#list + 1] = {"rep"}
         else
             list[#list + 1] = {"rep"}
-            list[#list + 1] = {}
-            list[#list + 1] = {"lift"}
             list[#list + 1] = {"rep", seat}
             list[#list + 1] = {"rep", machineModel}
+            list[#list + 1] = {"rep", mName}
+            list[#list + 1] = {"lift"}
             list[#list + 1] = {"lift", seat}
             list[#list + 1] = {"lift", machineModel}
-            list[#list + 1] = {machineModel}
-            list[#list + 1] = {seat}
+            list[#list + 1] = {"doRep"}
+            list[#list + 1] = {"completeRep"}
+            list[#list + 1] = {"workout"}
             list[#list + 1] = {"train"}
-            list[#list + 1] = {"power"}
-            list[#list + 1] = {"useMachine", machineModel}
+            list[#list + 1] = {seat}
+            list[#list + 1] = {machineModel}
+            list[#list + 1] = {}
         end
         return list
+    end
+
+    -- Safe getgc / getconnections remote extractor (works even when hookmetamethod == nil, e.g. Solara 3.0 if exposed!)
+    local function xmDiscoverFromRuntimeClosures(found, seen)
+        local gup = (debug and debug.getupvalues) or getupvalues
+        local gcon = (debug and debug.getconstants) or getconstants
+        if type(gup) ~= "function" then return end
+        local function inspectFn(fn, priorityBoost)
+            if type(fn) ~= "function" then return end
+            local hasXmasConst = (priorityBoost == true)
+            if not hasXmasConst and type(gcon) == "function" then
+                local okC, cs = pcall(gcon, fn)
+                if okC and type(cs) == "table" then
+                    for _, c in pairs(cs) do
+                        if type(c) == "string" then
+                            local cl = c:lower()
+                            if cl:find("christmas", 1, true) or cl:find("xmas", 1, true) or cl:find("power", 1, true) or cl == "rep" or cl == "lift" then
+                                hasXmasConst = true; break
+                            end
+                        end
+                    end
+                end
+            end
+            if not hasXmasConst then return end
+            local okU, ups = pcall(gup, fn)
+            if not (okU and type(ups) == "table") then return end
+            for _, v in pairs(ups) do
+                if typeof(v) == "Instance" and (v:IsA("RemoteEvent") or v:IsA("RemoteFunction")) and v.Parent and not seen[v] then
+                    if not xmIsBlocked(v) and not xmIsInteractOnly(v.Name:lower()) then
+                        seen[v] = true
+                        found[#found + 1] = {remote = cloneref(v), raw = v, score = 135, name = v.Name, full = v:GetFullName()}
+                    end
+                end
+            end
+        end
+        if type(getconnections) == "function" then
+            pcall(function()
+                for _, conn in ipairs(getconnections(UIS.InputBegan)) do
+                    if conn and type(conn.Function) == "function" then inspectFn(conn.Function, false) end
+                end
+            end)
+        end
+        if type(getgc) == "function" then
+            pcall(function()
+                local gc = getgc(false)
+                local checked = 0
+                for i = 1, #gc do
+                    local obj = gc[i]
+                    if type(obj) == "function" then
+                        checked += 1
+                        inspectFn(obj, false)
+                        if checked >= 1200 then break end
+                    end
+                end
+            end)
+        end
     end
 
     function XM.scanCandidates(machineModel, force)
@@ -2209,7 +2352,7 @@ do
                     seen[d] = true
                     local sc = xmScoreRemote(d, machineModel)
                     if sc > 0 then
-                        found[#found + 1] = {remote = cloneref(d), raw = d, score = sc, name = d.Name}
+                        found[#found + 1] = {remote = cloneref(d), raw = d, score = sc, name = d.Name, full = d:GetFullName()}
                     end
                 end
             end
@@ -2220,12 +2363,13 @@ do
         end
         checkRoot(Player)
         checkRoot(ReplicatedStorage)
+        xmDiscoverFromRuntimeClosures(found, seen)
         table.sort(found, function(a, b) return a.score > b.score end)
         XM.candidates = found
         return found
     end
 
-    -- Passive __namecall Auto-Learner: captures the EXACT remote + args the game itself fires while seated on a Christmas machine!
+    -- Passive __namecall Auto-Learner (on executors with hookmetamethod): captures the EXACT remote + args the game fires!
     function XM.ensurePassiveSpy()
         local hookMeta = hookmetamethod
         local getMethod = getnamecallmethod
@@ -2239,7 +2383,7 @@ do
             if typeof(self) ~= "Instance" or not (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
                 return
             end
-            if xmIsBlocked(self) then return end
+            if xmIsBlocked(self) or xmIsInteractOnly(self.Name:lower()) then return end
             local nArgs = select("#", ...)
             if nArgs > 6 then return end
             local argsCopy = {}
@@ -2247,7 +2391,6 @@ do
                 argsCopy[i] = select(i, ...)
             end
             local cRem = cloneref(self)
-            -- Prefer non-muscleEvent or machine-specific payloads; capture immediately!
             local isBetter = (XM.learnedRemote == nil)
                 or (XM.learnedSource ~= "LIVE-SPY")
                 or (XM.learnedRemote ~= cRem and self.Name:lower() ~= "muscleevent")
@@ -2284,52 +2427,100 @@ do
         return false
     end
 
-    -- Optional secondary trigger: pulse visible client Lift/Workout button if Christmas machine uses a GuiButton clicker
-    local function xmPulseLiftGuiButton(now)
-        if (now - XM.lastLiftBtnTap) < 0.08 then return end
-        XM.lastLiftBtnTap = now
-        if XM.cachedLiftBtn and XM.cachedLiftBtn.Parent and XM.cachedLiftBtn.Visible then
-            pcall(RewardEngine.fireGuiButton, XM.cachedLiftBtn)
-            return
+    -- Secondary click/button trigger (only when Hub is hidden/minimized so it NEVER clicks UI buttons!)
+    local function xmPulseClientInput(now)
+        if (now - XM.lastClickPulseT) < 0.14 then return end
+        XM.lastClickPulseT = now
+        local uiMain = Runtime.UI and Runtime.UI.Main
+        if uiMain and uiMain.Visible and not Config.Minimized then return end
+        pcall(function()
+            local cam = workspace.CurrentCamera
+            if VirtualUser and cam then
+                VirtualUser:ClickButton1(Vector2.new(8, 8), cam.CFrame)
+            end
+        end)
+    end
+
+    function XM.buildDebugReport()
+        local out = {}
+        out[#out + 1] = "=== YUI HUB XMAS MACHINE DIAGNOSTIC (v25) ==="
+        out[#out + 1] = "Executor: " .. tostring(Core.ExecutorName) .. " | hookmetamethod=" .. tostring(type(hookmetamethod) == "function")
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local seat = hum and hum.SeatPart or XM.seat
+        out[#out + 1] = "Seat: " .. (seat and seat:GetFullName() or "NONE")
+        out[#out + 1] = "Machine: " .. (XM.machine and XM.machine:GetFullName() or "NONE")
+        out[#out + 1] = M.fmtStr("Verdict: %s | Status: %s | Popups: %d (%.1f/s) | Power: %s (+%.1f/s)",
+            tostring(XM.verdict), tostring(XM.statusLabel), XM.popupCountTotal, XM.popupRatePerSec,
+            XM.livePower and tostring(XM.livePower) or "nil", XM.powerPerSec)
+        if XM.machine and XM.machine.Parent then
+            local attrs = {}
+            for k, v in pairs(XM.machine:GetAttributes()) do attrs[#attrs + 1] = tostring(k) .. "=" .. tostring(v) end
+            if #attrs > 0 then out[#out + 1] = "Machine Attrs: " .. table.concat(attrs, ", ") end
+            for _, d in ipairs(XM.machine:GetDescendants()) do
+                if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("ValueBase") then
+                    out[#out + 1] = "  MachineChild [" .. d.ClassName .. "] " .. d.Name .. (d:IsA("ValueBase") and ("=" .. tostring(d.Value)) or "")
+                end
+            end
         end
-        XM.cachedLiftBtn = nil
-        if (now - XM.cachedLiftBtnScan) < 2.5 then return end
-        XM.cachedLiftBtnScan = now
-        local pGui = Player:FindFirstChildOfClass("PlayerGui")
-        if not pGui then return end
-        for _, gui in ipairs(pGui:GetChildren()) do
-            if gui:IsA("ScreenGui") and gui.Enabled and gui ~= Runtime.UI.GUI and gui ~= Runtime.UI.ToggleGui then
-                local gl = gui.Name:lower()
-                if not xmHasAny(gl, XM_SKIP_KW) then
-                    for _, d in ipairs(gui:GetDescendants()) do
-                        if d:IsA("GuiButton") and d.Visible then
-                            local txt = (d:IsA("TextButton") and type(d.Text) == "string") and d.Text:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
-                            local dn = d.Name:lower()
-                            if (txt == "lift" or txt == "lift!" or txt == "rep" or txt == "tap to lift" or dn == "liftbutton" or dn == "liftbtn")
-                                and not txt:find("auto", 1, true) and not dn:find("auto", 1, true) then
-                                XM.cachedLiftBtn = d
-                                pcall(RewardEngine.fireGuiButton, d)
-                                return
-                            end
+        out[#out + 1] = "--- Scored Candidates (" .. tostring(#XM.candidates) .. ") ---"
+        for i = 1, M.min(#XM.candidates, 25) do
+            local c = XM.candidates[i]
+            out[#out + 1] = M.fmtStr("  [%d] sc=%d | %s (%s)", i, c.score, tostring(c.name), tostring(c.full))
+        end
+        out[#out + 1] = "--- All ReplicatedStorage/Player Christmas/Event/Machine Remotes ---"
+        local listed = 0
+        for _, root in ipairs({Player, ReplicatedStorage}) do
+            for _, d in ipairs(root:GetDescendants()) do
+                if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
+                    local f = d:GetFullName():lower()
+                    if f:find("xmas", 1, true) or f:find("christmas", 1, true) or f:find("holiday", 1, true)
+                        or f:find("winter", 1, true) or f:find("machine", 1, true) or f:find("bench", 1, true)
+                        or f:find("power", 1, true) or f:find("muscle", 1, true) or f:find("lift", 1, true)
+                        or f:find("rep", 1, true) or f:find("event", 1, true) then
+                        listed += 1
+                        if listed <= 45 then
+                            out[#out + 1] = "  [" .. d.ClassName .. "] " .. d:GetFullName()
                         end
                     end
                 end
             end
         end
+        local txt = table.concat(out, "\n")
+        XM.lastDebugReport = txt
+        return txt
+    end
+
+    function XM.copyDebugReport()
+        local txt = XM.buildDebugReport()
+        local copied = false
+        local clipFn = (type(setclipboard) == "function" and setclipboard)
+            or (type(toclipboard) == "function" and toclipboard)
+            or nil
+        if clipFn then
+            copied = pcall(clipFn, txt)
+        end
+        pcall(print, txt)
+        return copied
     end
 
     function XM.resetSession()
+        xmStopPopupWatchers()
         XM.active = false
         XM.seat = nil
         XM.machine = nil
         XM.machineName = ""
         XM.captureArmed = false
-        XM.powerStartT = 0
-        XM.powerStartVal = nil
+        XM.popupCountTotal = 0
+        XM.popupPowerTotal = 0
+        XM.popupRatePerSec = 0
+        XM.popupTimestamps = {}
         XM.powerPerSec = 0
         XM.probeCandIdx = 1
         XM.probeVarIdx = 1
-        XM.probeBasePower = nil
+        XM.probeStartPopups = 0
+        XM.probeBaseExactPower = nil
+        XM.probeSweepsDone = 0
         XM.verdict = "IDLE"
         XM.statusLabel = "Idle"
     end
@@ -2350,7 +2541,6 @@ do
             return true
         end
 
-        -- Walk up from SeatPart to find the enclosing machine model & verify it is a Christmas/Event gym machine
         local machineModel = seat:FindFirstAncestorOfClass("Model")
         local chainParts = {seat.Name:lower()}
         local cur = seat.Parent
@@ -2366,7 +2556,6 @@ do
         local isXmas = xmHasAny(fullChain, XM_XMAS_KW)
         local isMach = xmHasAny(fullChain, XM_MACH_KW) or (seat:IsA("Seat") and seat.Name:lower():find("seat", 1, true) ~= nil)
 
-        -- Also check nearby BillboardGui labels (e.g. "Christmas Bench 2") within 35 studs if model name is generic
         if not isXmas and machineModel then
             for _, d in ipairs(machineModel:GetDescendants()) do
                 if d:IsA("TextLabel") and type(d.Text) == "string" and xmHasAny(d.Text, XM_XMAS_KW) then
@@ -2389,12 +2578,18 @@ do
         XM.probeCandIdx = 1
         XM.probeVarIdx = 1
         XM.probeStepT = now
-        XM.powerStartT = now
-        XM.powerStartVal = XM.readPower()
-        XM.probeBasePower = XM.powerStartVal
+        XM.popupCountTotal = 0
+        XM.popupPowerTotal = 0
+        XM.popupRatePerSec = 0
+        XM.popupTimestamps = {}
+        XM.probeStartPopups = 0
+        XM.probeSweepsDone = 0
         XM.powerPerSec = 0
+        local pVal, isExact = XM.readPower()
+        XM.probeBaseExactPower = isExact and pVal or nil
         XM.verdict = "SCANNING"
         XM.statusLabel = "Scanning " .. XM.machineName
+        xmStartPopupWatchers()
         XM.ensurePassiveSpy()
         XM.scanCandidates(XM.machine, true)
         return true
@@ -2418,85 +2613,101 @@ do
 
     function XM.stepBurst(needed, sliceSec, maxRf, nowT, readPingFn, stopAtPingMs, stopAtSendKbps, tokenCheckFn)
         if not XM.active then return 0, false end
-        xmPulseLiftGuiButton(nowT)
 
-        -- Update live Power/sec telemetry & detect whether server accepted accelerated reps or enforces a hard cooldown
-        local curP = XM.readPower()
-        if curP ~= nil then
-            if XM.powerStartVal == nil or curP < XM.powerStartVal then
-                XM.powerStartVal = curP
-                XM.powerStartT = nowT
-            else
-                local el = nowT - (XM.powerStartT or nowT)
-                if el >= 1.2 then
-                    local gain = curP - XM.powerStartVal
-                    XM.powerPerSec = gain / el
-                    if gain > 0 and el >= 2.2 then
-                        -- Normal Christmas Bench 2 ticks ~6 Power/sec (1 rep/sec); >15/s proves client burst is boosting it!
-                        if XM.powerPerSec >= 15 then
-                            XM.verdict = "BOOSTED"
-                        elseif XM.learnedRemote ~= nil then
-                            XM.verdict = "SERVER-CAPPED"
-                        end
-                    end
-                    if el >= 6.0 then
-                        XM.powerStartVal = curP
-                        XM.powerStartT = nowT
-                    end
-                end
-            end
+        local curP, isExactP = XM.readPower()
+        -- Decay popup rolling window cleanly even if no new popup arrived yet
+        local ts = XM.popupTimestamps
+        local cutoff = nowT - 2.5
+        while #ts > 0 and ts[1].t < cutoff do
+            table.remove(ts, 1)
+        end
+        if #ts == 0 then
+            XM.popupRatePerSec = 0
+            XM.powerPerSec = 0
         end
 
-        -- Select active target remote & payload:
-        --   1) Live-captured or probe-verified remote (highest priority)
-        --   2) Otherwise rotate through scanned Christmas/Machine candidate remotes + payloads
+        -- 1. If we already verified the server hard-caps this machine after a full sweep, stop flooding network!
+        if XM.verdict == "SERVER-CAPPED" and XM.learnedRemote == nil then
+            XM.statusLabel = "Server-Capped (~1/s) · Tap Copy Info"
+            xmPulseClientInput(nowT)
+            return 0, false
+        end
+
         local targetRem, isFunc, args, nArgs = nil, false, nil, 0
         if XM.learnedRemote and XM.learnedRemote.Parent then
             targetRem = XM.learnedRemote
             isFunc = XM.learnedIsFunc
             args = XM.learnedArgs or {}
             nArgs = XM.learnedArgCount or #args
-            XM.statusLabel = (XM.verdict == "BOOSTED" and "BOOSTED: " or (XM.verdict == "SERVER-CAPPED" and "Server-Capped: " or "Locked: ")) .. targetRem.Name
+            if XM.popupRatePerSec >= 3.0 then
+                XM.verdict = "BOOSTED"
+                XM.statusLabel = "BOOSTED: " .. targetRem.Name
+            else
+                XM.statusLabel = "Locked: " .. targetRem.Name
+            end
         else
             local cands = XM.candidates
             if #cands == 0 then cands = XM.scanCandidates(XM.machine, false) end
-            if #cands > 0 then
-                if (nowT - (XM.probeStepT or 0)) >= 0.22 then
-                    -- Check if previous candidate produced a multi-rep Power jump!
-                    if curP ~= nil and XM.probeBasePower ~= nil and (curP - XM.probeBasePower) >= 12 then
-                        local prevC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
-                        if prevC and prevC.remote and prevC.remote.Parent then
-                            local pList = xmBuildPayloads(prevC.remote, XM.seat, XM.machine)
-                            local pArgs = pList[M.clamp(XM.probeVarIdx, 1, #pList)] or {}
-                            XM.learnedRemote = prevC.remote
-                            XM.learnedIsFunc = prevC.remote:IsA("RemoteFunction")
-                            XM.learnedArgs = pArgs
-                            XM.learnedArgCount = #pArgs
-                            XM.learnedSource = "PROBED"
-                            XM.verdict = "BOOSTED"
-                            XM.statusLabel = "BOOSTED: " .. prevC.name
-                        end
-                    else
-                        XM.probeStepT = nowT
-                        XM.probeBasePower = curP
-                        local curC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
-                        local pList = curC and xmBuildPayloads(curC.remote, XM.seat, XM.machine) or {{}}
-                        XM.probeVarIdx += 1
-                        if XM.probeVarIdx > #pList then
-                            XM.probeVarIdx = 1
-                            XM.probeCandIdx = (XM.probeCandIdx % #cands) + 1
+            if #cands == 0 then
+                XM.verdict = "SERVER-CAPPED"
+                XM.statusLabel = "No Xmas Rep Remote · Tap Copy Info"
+                return 0, false
+            end
+
+            -- Evaluate each (candidate, payload) for 0.55s using REAL +N Power popup hits (immune to "21.1K" rounding!)
+            local winElapsed = nowT - (XM.probeStepT or 0)
+            if winElapsed >= 0.55 then
+                local popupDelta = XM.popupCountTotal - (XM.probeStartPopups or 0)
+                local exactDelta = (isExactP and curP and XM.probeBaseExactPower) and (curP - XM.probeBaseExactPower) or 0
+                local repUnit = (XM.lastPopupGain and XM.lastPopupGain > 0) and XM.lastPopupGain or 6
+                local boostedNow = (popupDelta >= 3) or (exactDelta >= repUnit * 3)
+
+                if boostedNow then
+                    local prevC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
+                    if prevC and prevC.remote and prevC.remote.Parent then
+                        local pList = xmBuildPayloads(prevC.remote, XM.seat, XM.machine)
+                        local pArgs = pList[M.clamp(XM.probeVarIdx, 1, #pList)] or {}
+                        XM.learnedRemote = prevC.remote
+                        XM.learnedIsFunc = prevC.remote:IsA("RemoteFunction")
+                        XM.learnedArgs = pArgs
+                        XM.learnedArgCount = #pArgs
+                        XM.learnedSource = "PROBED"
+                        XM.verdict = "BOOSTED"
+                        XM.statusLabel = "BOOSTED: " .. prevC.name
+                    end
+                else
+                    XM.probeStepT = nowT
+                    XM.probeStartPopups = XM.popupCountTotal
+                    XM.probeBaseExactPower = isExactP and curP or nil
+                    local curC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
+                    local pList = curC and xmBuildPayloads(curC.remote, XM.seat, XM.machine) or {{}}
+                    XM.probeVarIdx += 1
+                    if XM.probeVarIdx > #pList then
+                        XM.probeVarIdx = 1
+                        XM.probeCandIdx += 1
+                        if XM.probeCandIdx > #cands then
+                            XM.probeCandIdx = 1
+                            XM.probeSweepsDone += 1
+                            -- After 1 full clean sweep with zero boost, stop spamming and report Server-Capped cleanly!
+                            if XM.probeSweepsDone >= 1 then
+                                XM.verdict = "SERVER-CAPPED"
+                                XM.statusLabel = "Server-Capped (~1/s) · Tap Copy Info"
+                                XM.buildDebugReport()
+                                return 0, false
+                            end
                         end
                     end
                 end
-                local pickC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
-                if pickC and pickC.remote and pickC.remote.Parent then
-                    local pList = xmBuildPayloads(pickC.remote, XM.seat, XM.machine)
-                    targetRem = pickC.remote
-                    isFunc = pickC.remote:IsA("RemoteFunction")
-                    args = pList[M.clamp(XM.probeVarIdx, 1, #pList)] or {}
-                    nArgs = #args
-                    XM.statusLabel = "Probing " .. pickC.name
-                end
+            end
+
+            local pickC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
+            if pickC and pickC.remote and pickC.remote.Parent then
+                local pList = xmBuildPayloads(pickC.remote, XM.seat, XM.machine)
+                targetRem = pickC.remote
+                isFunc = pickC.remote:IsA("RemoteFunction")
+                args = pList[M.clamp(XM.probeVarIdx, 1, #pList)] or {}
+                nArgs = #args
+                XM.statusLabel = M.fmtStr("Probing [%d/%d] %s", XM.probeCandIdx, #cands, pickC.name)
             end
         end
 
@@ -2504,9 +2715,20 @@ do
             return 0, false
         end
 
+        xmPulseClientInput(nowT)
+
         local done, trippedPing = 0, false
         local t0 = M.clock()
-        local cap = isFunc and M.min(needed, maxRf or 32) or needed
+        -- During probing: fire moderate clean bursts (cap 12 for RemoteEvent, 3 for RemoteFunction) so server/ping never chokes;
+        -- Once BOOSTED/LOCKED: fire full Overlord/Custom speed!
+        local isProbing = (XM.learnedRemote == nil)
+        local cap
+        if isFunc then
+            cap = isProbing and M.min(needed, 3) or M.min(needed, maxRf or 24)
+        else
+            cap = isProbing and M.min(needed, 12) or needed
+        end
+
         for i = 1, cap do
             if not tokenCheckFn() or (M.clock() - t0) > sliceSec then break end
             if not xmFireOne(targetRem, isFunc, args, nArgs) then break end
@@ -2529,7 +2751,7 @@ do
         end
         return done, trippedPing
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Strict Remote-Only Availability-Gated Reward & Spin Engine
@@ -2558,8 +2780,9 @@ local RewardEngine = {
     cachedSpinsLabel = nil,
     lastFullGuiScan = 0,
 }
+Runtime.RewardEngine = RewardEngine
 
-do
+;(function()
     local function cleanGuiText(txt)
         return tostring(txt or ""):gsub("<[^>]+>", ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
     end
@@ -4895,7 +5118,7 @@ do
             if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then RewardEngine.isWheelSpinning = false end
         end)
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Forward-Declared Perf & Telemetry State Tables
@@ -5081,7 +5304,7 @@ local BossEngine = {
     },
 }
 
-do
+;(function()
     local CollectionService = nil
     pcall(function() CollectionService = SafeService("CollectionService") end)
 
@@ -9408,7 +9631,7 @@ do
         local root = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
         if root then Combat.refreshTargets(root.Position, false) end
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Misc Character Physics (Fly, Walk on Water, Walk Speed, Size)
@@ -9421,7 +9644,7 @@ local CharPhysics = {
     freezeSpeedBackup = nil, freezeJumpPowBackup = nil, freezeJumpHtBackup = nil, freezeChar = nil,
 }
 
-do
+;(function()
     function CharPhysics.destroyFly()
         if CharPhysics.bodyVel then pcall(function() CharPhysics.bodyVel:Destroy() end); CharPhysics.bodyVel = nil end
         if CharPhysics.bodyGyro then pcall(function() CharPhysics.bodyGyro:Destroy() end); CharPhysics.bodyGyro = nil end
@@ -9731,13 +9954,13 @@ do
             end
         end
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Visuals: Korblox, Headless & Chat-Aware Hide Name
 ----------------------------------------------------------------
 local Visuals = {}
-do
+;(function()
     local KORB = {Stump = "rbxassetid://902942096", Tex = "rbxassetid://902843398", Limbs = {"RightUpperLeg","RightLowerLeg","RightFoot","Right Leg"}}
     local KorbloxPart, KorbloxUpper = nil, nil
     local HeadlessBackup = setmetatable({}, {__mode = "k"})
@@ -9914,12 +10137,12 @@ do
             SpoofedNameLabels[lbl] = nil
         end
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Perf Engine (Zero-GFX AI Perf Mode + Working FPS Jump & Cycle Rate)
 ----------------------------------------------------------------
-do
+;(function()
     local fogConn, potatoConn, pingBoostConn, aiPerfConn = nil, nil, nil, nil
     local potatoBackup = {}
     local lastAppliedFFlagCap = nil
@@ -10345,7 +10568,7 @@ do
             Perf.applyFPSCap(typedCap or 240, false)
         end
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Fast-Rep Zero-Lag Stat Popup Shield (Strength / Durability-Endurance / Agility)
@@ -10355,7 +10578,7 @@ end
 --   3. Popup ScreenGui & nested container suppression + LocalScript pause + burst detection
 --   4. Zero-allocation ring-queue deferred destroy (1.4ms/frame cap) + sound guard
 ----------------------------------------------------------------
-do
+;(function()
     local DESTROY_BUDGET_SEC = 0.0014
     local MAX_DESTROY_QUEUE  = 2048
     local BURST_WINDOW_SEC   = 0.40
@@ -10973,12 +11196,12 @@ do
             end
         end
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Cached Stat Pointers & Smooth Telemetry
 ----------------------------------------------------------------
-do
+;(function()
     local STAT_ALIASES = {
         Strength = {"strength", "str", "power", "muscle", "force", "might", "fuerza", "forca", "força", "kekuatan"},
         Durability = {"durability", "dura", "toughness", "defense", "endurance", "stamina", "durabilidad", "resistencia", "durabilidade", "ketahanan"},
@@ -11570,7 +11793,7 @@ do
     Telemetry.duraPredictor = Telemetry.newGainPred(nil)
     Telemetry.repTracker = Telemetry.newTracker()
     Telemetry.punchTracker = Telemetry.newTracker()
-end
+end)()
 ----------------------------------------------------------------
 
 ----------------------------------------------------------------
@@ -11581,7 +11804,7 @@ local ThreatScanner = {
     securityAudit = {trapRemotes = 0, acScripts = 0, trapNames = {}},
     lastRiskScore = 0,
 }
-do
+;(function()
     local THREAT_KW = {
         "co-owner","co owner","coowner","owner","founder","creator",
         "administrator","admin","moderator","mod","staff","developer",
@@ -12340,7 +12563,7 @@ do
             end)
         end)
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Cyberpunk Hacker-Cute Key System Gate (Pre-AI Scanner, Key = "YUI")
@@ -12349,7 +12572,7 @@ local KeyGate = {
     activeGui = nil,
     abortActive = nil,
 }
-do
+;(function()
     local VALID_ACCESS_KEY = "YUI"
     local KEY_AUTH_FILE = "yui_hub_key_verified.json"
     local KEY_AUTH_SALT = "YUI_HUB_PAID_PERMANENT_V1"
@@ -13094,13 +13317,13 @@ do
             end)
         end)
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Modular Per-Tab UI Builders (Isolates Compiler Protos & Prevents Blank UI)
 ----------------------------------------------------------------
 local UIBuilders = {}
-do
+;(function()
     function UIBuilders.Strength(P, ctx)
         local UI = ctx.UI
         local createStatusLabel, createSmallBtn, createToggle, createNumberInput =
@@ -13255,6 +13478,25 @@ do
 
         createToggle(P, "Strength", "🎄 Xmas Machine Fast Rep (Auto-Detect)", "XmasMachineFastRep", nil, function(on)
             if not on and Remotes.XmasMachine then Remotes.XmasMachine.resetSession() end
+        end)
+        local copyXmasBtn = UILib.new("TextButton", {
+            Size = UDim2.new(1, -6, 0, 22), BackgroundColor3 = Color3.fromRGB(22, 42, 48),
+            BackgroundTransparency = Runtime.UI.HasBgImage and 0.45 or 0,
+            Text = "📋 Copy Xmas Machine Remotes / Info", TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.GothamBold, TextSize = 8, LayoutOrder = nextOrder(), ZIndex = 4,
+        }, P)
+        UILib.corner(copyXmasBtn, UDim.new(0, 6)); UILib.stroke(copyXmasBtn, Theme.CyberCyan, 1, 0.45); UILib.attachPressSpring(copyXmasBtn)
+        copyXmasBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            if Remotes.XmasMachine then
+                local okC = Remotes.XmasMachine.copyDebugReport()
+                copyXmasBtn.Text = okC and "✅ Copied Xmas Info to Clipboard!" or "✅ Printed Xmas Info to Console!"
+                task.delay(1.8, function()
+                    if copyXmasBtn and copyXmasBtn.Parent then
+                        copyXmasBtn.Text = "📋 Copy Xmas Machine Remotes / Info"
+                    end
+                end)
+            end
         end)
         createToggle(P, "Strength", "Anti-Lag Popups & VFX Shield", "RepAntiLag", nil, function(on)
             Perf.syncRepPopupShield()
@@ -13879,7 +14121,7 @@ do
         NoBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.KillConfirmTab.Visible = false end)
         YesBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.KillConfirmTab.Visible = false; task.spawn(onKill) end)
     end
-end
+end)()
 
 ----------------------------------------------------------------
 -- Main 9-Tab Cyber-Sakura Hub UI (Low-Lag Pooled VFX & Visibility-Gated RGB)
@@ -14679,7 +14921,7 @@ local function startLoops()
                 elseif Remotes.XmasMachine and Remotes.XmasMachine.active then
                     local xm = Remotes.XmasMachine
                     local pDisp = xm.livePower and Core.fmtCompact(xm.livePower) or "--"
-                    local rateDisp = (xm.powerPerSec and xm.powerPerSec > 0) and (" (+" .. Core.fmtCompact(xm.powerPerSec) .. "/s)") or ""
+                    local rateDisp = (xm.powerPerSec and xm.powerPerSec > 0) and M.fmtStr(" (+%s/s · %.1f hits/s)", Core.fmtCompact(xm.powerPerSec), xm.popupRatePerSec or 0) or ""
                     local col = (xm.verdict == "BOOSTED") and Theme.Green or ((xm.verdict == "SERVER-CAPPED") and Theme.Yellow or Theme.CyberCyan)
                     setLbl(UI.strStatus, M.fmtStr("🎄 %s | Power: %s%s | %d ms", tostring(xm.statusLabel), pDisp, rateDisp, Telemetry.livePing), col)
                 else
