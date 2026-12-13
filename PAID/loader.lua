@@ -374,7 +374,6 @@ local DefaultConfig = {
     AIFastRep = false,
     FastRep = false,
     RepBurstMode = "Default",
-    XmasMachineFastRep = true,
     RepAntiLag = true,
     RepPingGuard = true,
     RepSpeed = 468,
@@ -407,6 +406,8 @@ local DefaultConfig = {
     CycleJump = 1,
     CycleRate = 100,
 
+    AntiRagdoll = true,
+    AntiFling = true,
     FlyEnabled = false,
     FlySpeed = 80,
     WalkOnWater = false,
@@ -2039,741 +2040,6 @@ local Remotes = {
         return nextIdx == 1
     end
 
-    ----------------------------------------------------------------
-    -- Christmas Event Gym Machine Fast-Rep Engine v3
-    -- (Direct muscleEvent("rep", interactSeat) + repTime Accelerator + Built-In Free Auto Lift Sync + Popup Counter)
-    ----------------------------------------------------------------
-    local XM = {
-        active = false,
-        seat = nil,
-        machine = nil,
-        machineName = "",
-        captureArmed = false,
-        learnedRemote = nil,
-        learnedIsFunc = false,
-        learnedArgs = nil,
-        learnedArgCount = 0,
-        learnedSource = "NONE",
-        candidates = {},
-        lastCandScan = -100,
-        probeCandIdx = 1,
-        probeVarIdx = 1,
-        probeStepT = 0,
-        probeStartPopups = 0,
-        probeBaseExactPower = nil,
-        probeSweepsDone = 0,
-        repTimeBackup = setmetatable({}, {__mode = "k"}),
-        powerValObj = nil,
-        powerAttrHost = nil,
-        powerAttrKey = nil,
-        powerGuiLbl = nil,
-        lastPowerGuiScan = -100,
-        livePower = nil,
-        exactPower = nil,
-        popupCountTotal = 0,
-        popupPowerTotal = 0,
-        popupRatePerSec = 0,
-        popupTimestamps = {},
-        popupConns = {},
-        lastPopupGain = 0,
-        powerPerSec = 0,
-        statusLabel = "Idle",
-        verdict = "IDLE",
-        syncAcc = 0,
-        lastSyncClock = 0,
-        lastClickPulseT = -100,
-        lastDebugReport = "Sit on a Christmas gym machine with Fast Reps ON first.",
-    }
-    Remotes.XmasMachine = XM
-
-    local XM_XMAS_KW = {
-        "christmas", "xmas", "holiday", "winter", "advent", "candy",
-        "gingerbread", "north", "cookie", "frost", "peppermint", "krampus",
-        "santa", "reindeer", "snow", "elf",
-    }
-    local XM_MACH_KW = {
-        "bench", "squat", "press", "lift", "pull", "barbell", "dumbbell",
-        "treadmill", "deadlift", "machine", "rack", "sled", "workout", "train", "gym",
-    }
-    local XM_SKIP_KW = {
-        "ban", "kick", "anticheat", "trap", "honeypot", "shop", "store", "buy", "purchase",
-        "robux", "gamepass", "trade", "pet", "egg", "rebirth", "prestige", "quest", "wheel",
-        "spin", "daily", "chest", "crate", "vault", "boss", "chat", "ping", "clock", "setting",
-        "teleport", "warp", "friend", "clan", "code", "redeem", "delete", "sell", "donate",
-        "brawl", "king", "morph", "size", "aura", "pack", "limited", "stock",
-        "duel", "advent", "calendar", "skin", "powerup", "evolve", "analytics",
-        "observability", "abtests", "fastflags", "conch", "replicator", "countdown",
-        "mastery", "halloween", "alien", "bloodmoon", "zerodegrees", "devicetype", "decision",
-        "bodymovement",
-    }
-
-    local function xmHasAny(str, list)
-        if not str or str == "" then return false end
-        local low = str:lower()
-        for i = 1, #list do
-            if low:find(list[i], 1, true) then return true end
-        end
-        return false
-    end
-
-    local function xmIsInteractOnly(nl)
-        return nl == "machineinteractremote"
-            or nl:find("interact", 1, true) ~= nil
-            or nl:find("usemachine", 1, true) ~= nil
-            or nl:find("leavemachine", 1, true) ~= nil
-            or nl:find("exitmachine", 1, true) ~= nil
-            or nl:find("sitmachine", 1, true) ~= nil
-    end
-
-    local function xmIsBlocked(inst)
-        if not inst then return true end
-        local nl = inst.Name:lower()
-        local fl = inst:GetFullName():lower()
-        return xmHasAny(nl, XM_SKIP_KW) or xmHasAny(fl, XM_SKIP_KW)
-    end
-
-    local function xmRestoreRepTime()
-        for valObj, origVal in pairs(XM.repTimeBackup) do
-            pcall(function()
-                if valObj and valObj.Parent then
-                    valObj.Value = origVal
-                end
-            end)
-            XM.repTimeBackup[valObj] = nil
-        end
-    end
-
-    -- Accelerate client-side machine.repTime (e.g. NumberValue repTime=1 -> 0.01) so built-in free Auto Lift ticks at max speed!
-    local function xmApplyRepTimeBoost(machineModel)
-        if not (machineModel and machineModel.Parent) then return end
-        for _, d in ipairs(machineModel:GetDescendants()) do
-            if d:IsA("NumberValue") or d:IsA("IntValue") then
-                local nl = d.Name:lower()
-                if nl == "reptime" or nl == "repcooldown" or nl == "liftcooldown" or nl == "lifttime" or nl == "cooldown" then
-                    if XM.repTimeBackup[d] == nil then
-                        XM.repTimeBackup[d] = d.Value
-                    end
-                    if d:IsA("NumberValue") and d.Value > 0.01 then
-                        pcall(function() d.Value = 0.01 end)
-                    elseif d:IsA("IntValue") and d.Value > 0 then
-                        pcall(function() d.Value = 0 end)
-                    end
-                end
-            end
-        end
-    end
-
-    local function xmParsePowerLabel(txt)
-        if type(txt) ~= "string" or txt == "" or #txt > 48 then return nil end
-        local plain = txt:gsub("<[^>]+>", " "):gsub(",", "")
-        local low = plain:lower()
-        if not low:find("power", 1, true) then return nil end
-        if low:find("required", 1, true) or low:find("need", 1, true) or low:find("cost", 1, true) or low:find("price", 1, true) then
-            return nil
-        end
-        if low:find("^%s*%+") then return nil end
-        local numStr = low:match("([%d%.]+%s*[a-z]*)%s*power") or low:match("power:?%s*([%d%.]+%s*[a-z]*)")
-        if not numStr then return nil end
-        local parsed = Core.parseSmartInput(numStr)
-        if parsed and not parsed.invalid and not parsed.isNaN and not parsed.isInf then
-            return parsed.num
-        end
-        return nil
-    end
-
-    local function xmParsePopupPower(txt)
-        if type(txt) ~= "string" or txt == "" or #txt > 40 then return nil end
-        local plain = txt:gsub("<[^>]+>", " "):gsub(",", "")
-        local low = plain:lower()
-        if not low:find("power", 1, true) then return nil end
-        local numStr = low:match("%+%s*([%d%.]+%s*[a-z]*)%s*power")
-        if not numStr then return nil end
-        local parsed = Core.parseSmartInput(numStr)
-        if parsed and not parsed.invalid and not parsed.isNaN and not parsed.isInf and parsed.num > 0 then
-            return parsed.num
-        end
-        return nil
-    end
-
-    local function xmRecordPopupHit(val)
-        local now = M.clock()
-        XM.popupCountTotal += 1
-        XM.popupPowerTotal += val
-        XM.lastPopupGain = val
-        local ts = XM.popupTimestamps
-        ts[#ts + 1] = {t = now, v = val}
-        local cutoff = now - 2.5
-        while #ts > 0 and ts[1].t < cutoff do
-            table.remove(ts, 1)
-        end
-        local span = (#ts >= 2) and M.max(0.4, now - ts[1].t) or 1.0
-        local sumV = 0
-        for i = 1, #ts do sumV += ts[i].v end
-        XM.popupRatePerSec = #ts / span
-        XM.powerPerSec = sumV / span
-    end
-
-    local function xmStopPopupWatchers()
-        for i = #XM.popupConns, 1, -1 do
-            pcall(function() XM.popupConns[i]:Disconnect() end)
-            XM.popupConns[i] = nil
-        end
-    end
-
-    local function xmStartPopupWatchers()
-        xmStopPopupWatchers()
-        local function watchText(d)
-            if not (XM.active and d and d:IsA("TextLabel")) then return end
-            if Runtime.UI.GUI and d:IsDescendantOf(Runtime.UI.GUI) then return end
-            local val = xmParsePopupPower(d.Text)
-            if val then
-                xmRecordPopupHit(val)
-                return
-            end
-            local conn
-            conn = d:GetPropertyChangedSignal("Text"):Connect(function()
-                if not XM.active then
-                    if conn then pcall(function() conn:Disconnect() end) end
-                    return
-                end
-                local v2 = xmParsePopupPower(d.Text)
-                if v2 then
-                    xmRecordPopupHit(v2)
-                    if conn then pcall(function() conn:Disconnect() end) end
-                end
-            end)
-            XM.popupConns[#XM.popupConns + 1] = conn
-        end
-        local pGui = Player:FindFirstChildOfClass("PlayerGui")
-        if pGui then
-            XM.popupConns[#XM.popupConns + 1] = pGui.DescendantAdded:Connect(watchText)
-        end
-        XM.popupConns[#XM.popupConns + 1] = workspace.DescendantAdded:Connect(function(d)
-            if XM.active and d:IsA("TextLabel") then
-                watchText(d)
-            end
-        end)
-    end
-
-    function XM.readPower()
-        if XM.powerValObj and XM.powerValObj.Parent then
-            local v = tonumber(XM.powerValObj.Value)
-            if v ~= nil then XM.exactPower = v; XM.livePower = v; return v, true end
-        else
-            XM.powerValObj = nil
-        end
-        if XM.powerAttrHost and XM.powerAttrHost.Parent and XM.powerAttrKey then
-            local v = tonumber(XM.powerAttrHost:GetAttribute(XM.powerAttrKey))
-            if v ~= nil then XM.exactPower = v; XM.livePower = v; return v, true end
-        else
-            XM.powerAttrHost = nil; XM.powerAttrKey = nil
-        end
-
-        local boxes = {Player}
-        for _, ch in ipairs(Player:GetChildren()) do
-            if ch:IsA("Folder") or ch:IsA("Configuration") then
-                boxes[#boxes + 1] = ch
-            end
-        end
-        for _, box in ipairs(boxes) do
-            for ak, av in pairs(box:GetAttributes()) do
-                if tonumber(av) then
-                    local al = tostring(ak):lower()
-                    if al == "power" or al == "christmaspower" or al == "eventpower" or al == "holidaypower" or al == "winterpower" or al == "xmaspower" then
-                        XM.powerAttrHost = box; XM.powerAttrKey = ak
-                        XM.exactPower = tonumber(av); XM.livePower = XM.exactPower
-                        return XM.exactPower, true
-                    end
-                end
-            end
-            for _, ch in ipairs(box:GetChildren()) do
-                if ch:IsA("ValueBase") and tonumber(ch.Value) then
-                    local cl = ch.Name:lower()
-                    if cl == "power" or cl == "christmaspower" or cl == "eventpower" or cl == "holidaypower" or cl == "winterpower" or cl == "xmaspower" then
-                        XM.powerValObj = ch
-                        XM.exactPower = tonumber(ch.Value); XM.livePower = XM.exactPower
-                        return XM.exactPower, true
-                    end
-                end
-            end
-        end
-
-        if XM.powerGuiLbl and XM.powerGuiLbl.Parent then
-            local v = xmParsePowerLabel(XM.powerGuiLbl.Text)
-            if v ~= nil then XM.livePower = v; return v, false end
-        else
-            XM.powerGuiLbl = nil
-        end
-
-        local now = M.clock()
-        if (now - XM.lastPowerGuiScan) >= 2.0 then
-            XM.lastPowerGuiScan = now
-            local char = Player.Character
-            if char then
-                for _, d in ipairs(char:GetDescendants()) do
-                    if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
-                        local v = xmParsePowerLabel(d.Text)
-                        if v ~= nil then XM.powerGuiLbl = d; XM.livePower = v; return v, false end
-                    end
-                end
-            end
-            local pGui = Player:FindFirstChildOfClass("PlayerGui")
-            if pGui then
-                for _, gui in ipairs(pGui:GetChildren()) do
-                    if gui:IsA("ScreenGui") and gui.Enabled and gui ~= Runtime.UI.GUI and gui ~= Runtime.UI.ToggleGui then
-                        for _, d in ipairs(gui:GetDescendants()) do
-                            if d:IsA("TextLabel") and d.Visible and d.Text and #d.Text <= 40 then
-                                local v = xmParsePowerLabel(d.Text)
-                                if v ~= nil then XM.powerGuiLbl = d; XM.livePower = v; return v, false end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        return XM.livePower, false
-    end
-
-    local function xmScoreRemote(inst, machineModel)
-        if not (inst and (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction"))) then return -1 end
-        if xmIsBlocked(inst) then return -1 end
-        local nl = inst.Name:lower()
-        if xmIsInteractOnly(nl) then return -1 end
-        -- Muscle Legends machines ALWAYS use Player.muscleEvent("rep", interactSeat) -> #1 priority!
-        if nl == "muscleevent" then return 150 end
-        if machineModel and inst:IsDescendantOf(machineModel) then return 140 end
-        local fl = inst:GetFullName():lower()
-        local isX = xmHasAny(nl .. " " .. fl, XM_XMAS_KW)
-        local isM = xmHasAny(nl, {"rep", "lift", "bench", "squat", "workout", "exercise", "muscle"})
-        local isRE = inst:IsA("RemoteEvent")
-        if isX and isM then return isRE and 130 or 115 end
-        if isM and (fl:find("replicatedstorage", 1, true) or fl:find("revents", 1, true) or inst.Parent == Player) then
-            return isRE and 90 or 75
-        end
-        return -1
-    end
-
-    local function xmBuildPayloads(remote, seat, machineModel)
-        local nl = remote.Name:lower()
-        if nl == "muscleevent" then
-            -- Exact Muscle Legends machinesFolder signatures FIRST (fast 1.8s cycle!)
-            return {
-                {"rep", seat},
-                {"rep", machineModel},
-                {"rep"},
-            }
-        end
-        return {
-            {"rep", seat},
-            {"rep", machineModel},
-            {"rep"},
-            {"lift", seat},
-            {seat},
-        }
-    end
-
-    function XM.scanCandidates(machineModel, force)
-        local now = M.clock()
-        if not force and #XM.candidates > 0 and (now - XM.lastCandScan < 6.0) then
-            return XM.candidates
-        end
-        XM.lastCandScan = now
-        local found, seen = {}, {}
-        local function addIfGood(d)
-            if d and not seen[d] and (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) then
-                seen[d] = true
-                local sc = xmScoreRemote(d, machineModel)
-                if sc > 0 then
-                    found[#found + 1] = {remote = cloneref(d), raw = d, score = sc, name = d.Name, full = d:GetFullName()}
-                end
-            end
-        end
-        addIfGood(Player:FindFirstChild("muscleEvent"))
-        local function checkRoot(root)
-            if not root then return end
-            for _, d in ipairs(root:GetDescendants()) do
-                addIfGood(d)
-            end
-        end
-        checkRoot(machineModel)
-        checkRoot(Player)
-        checkRoot(ReplicatedStorage)
-        table.sort(found, function(a, b) return a.score > b.score end)
-        XM.candidates = found
-        return found
-    end
-
-    function XM.ensurePassiveSpy()
-        local hookMeta = hookmetamethod
-        local getMethod = getnamecallmethod
-        local isCaller = checkcaller or function() return false end
-        local wrapC = newcclosure or function(f) return f end
-
-        Env.__YUI_ML_XMAS_SPY_HANDLER = function(self, method, ...)
-            if not (Config.Active and Config.XmasMachineFastRep and XM.captureArmed and XM.active) then
-                return
-            end
-            if typeof(self) ~= "Instance" or not (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
-                return
-            end
-            if xmIsBlocked(self) or xmIsInteractOnly(self.Name:lower()) then return end
-            local nArgs = select("#", ...)
-            if nArgs > 6 then return end
-            local argsCopy = {}
-            for i = 1, nArgs do
-                argsCopy[i] = select(i, ...)
-            end
-            local cRem = cloneref(self)
-            XM.learnedRemote = cRem
-            XM.learnedIsFunc = self:IsA("RemoteFunction")
-            XM.learnedArgs = argsCopy
-            XM.learnedArgCount = nArgs
-            XM.learnedSource = "LIVE-SPY"
-            XM.statusLabel = "Captured " .. self.Name
-        end
-
-        if Env.__YUI_ML_XMAS_NC_HOOKED then return true end
-        if type(hookMeta) ~= "function" or type(getMethod) ~= "function" then
-            return false
-        end
-        local oldNc
-        local okH, orig = pcall(hookMeta, game, "__namecall", wrapC(function(self, ...)
-            if not isCaller() then
-                local m = getMethod()
-                if m == "FireServer" or m == "InvokeServer" then
-                    local h = Env.__YUI_ML_XMAS_SPY_HANDLER
-                    if h then pcall(h, self, m, ...) end
-                end
-            end
-            return oldNc(self, ...)
-        end))
-        if okH and type(orig) == "function" then
-            oldNc = orig
-            Env.__YUI_ML_XMAS_NC_HOOKED = true
-            return true
-        end
-        return false
-    end
-
-    function XM.buildDebugReport()
-        local out = {}
-        out[#out + 1] = "=== YUI HUB XMAS MACHINE DIAGNOSTIC (v26) ==="
-        out[#out + 1] = "Executor: " .. tostring(Core.ExecutorName) .. " | hookmetamethod=" .. tostring(type(hookmetamethod) == "function")
-        local char = Player.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local seat = hum and hum.SeatPart or XM.seat
-        out[#out + 1] = "Seat: " .. (seat and seat:GetFullName() or "NONE")
-        out[#out + 1] = "Machine: " .. (XM.machine and XM.machine:GetFullName() or "NONE")
-        out[#out + 1] = M.fmtStr("Verdict: %s | Status: %s | Popups: %d (%.1f/s) | Power: %s (+%.1f/s)",
-            tostring(XM.verdict), tostring(XM.statusLabel), XM.popupCountTotal, XM.popupRatePerSec,
-            XM.livePower and tostring(XM.livePower) or "nil", XM.powerPerSec)
-        out[#out + 1] = "--- Scored Candidates (" .. tostring(#XM.candidates) .. ") ---"
-        for i = 1, M.min(#XM.candidates, 15) do
-            local c = XM.candidates[i]
-            out[#out + 1] = M.fmtStr("  [%d] sc=%d | %s (%s)", i, c.score, tostring(c.name), tostring(c.full))
-        end
-        local txt = table.concat(out, "\n")
-        XM.lastDebugReport = txt
-        return txt
-    end
-
-    function XM.copyDebugReport()
-        local txt = XM.buildDebugReport()
-        local copied = false
-        local clipFn = (type(setclipboard) == "function" and setclipboard)
-            or (type(toclipboard) == "function" and toclipboard)
-            or nil
-        if clipFn then
-            copied = pcall(clipFn, txt)
-        end
-        pcall(print, txt)
-        return copied
-    end
-
-    function XM.resetSession()
-        xmStopPopupWatchers()
-        xmRestoreRepTime()
-        XM.active = false
-        XM.seat = nil
-        XM.machine = nil
-        XM.machineName = ""
-        XM.captureArmed = false
-        XM.learnedRemote = nil
-        XM.learnedArgs = nil
-        XM.learnedArgCount = 0
-        XM.learnedSource = "NONE"
-        XM.popupCountTotal = 0
-        XM.popupPowerTotal = 0
-        XM.popupRatePerSec = 0
-        XM.popupTimestamps = {}
-        XM.powerPerSec = 0
-        XM.probeCandIdx = 1
-        XM.probeVarIdx = 1
-        XM.probeStartPopups = 0
-        XM.probeBaseExactPower = nil
-        XM.probeSweepsDone = 0
-        XM.syncAcc = 0
-        XM.verdict = "IDLE"
-        XM.statusLabel = "Idle"
-    end
-
-    function XM.getSeatedContext(now)
-        if not Config.XmasMachineFastRep then
-            if XM.active then XM.resetSession() end
-            return false
-        end
-        local char = Player.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local seat = hum and hum.SeatPart or nil
-        if not (seat and seat.Parent) then
-            if XM.active then XM.resetSession() end
-            return false
-        end
-        if XM.active and XM.seat == seat and XM.machine and XM.machine.Parent then
-            xmApplyRepTimeBoost(XM.machine)
-            return true
-        end
-
-        local machineModel = seat:FindFirstAncestorOfClass("Model")
-        local chainParts = {seat.Name:lower()}
-        local cur = seat.Parent
-        for _ = 1, 6 do
-            if not cur or cur == workspace or cur == game then break end
-            chainParts[#chainParts + 1] = cur.Name:lower()
-            if cur:IsA("Model") and xmHasAny(cur.Name, XM_MACH_KW) then
-                machineModel = cur
-            end
-            cur = cur.Parent
-        end
-        local fullChain = table.concat(chainParts, " | ")
-        local mapId = machineModel and tostring(machineModel:GetAttribute("MapId") or ""):lower() or ""
-        local isXmas = xmHasAny(fullChain, XM_XMAS_KW) or xmHasAny(mapId, XM_XMAS_KW)
-        local isMach = xmHasAny(fullChain, XM_MACH_KW) or (seat:IsA("Seat") and seat.Name:lower():find("seat", 1, true) ~= nil)
-
-        if not isXmas and machineModel then
-            for _, d in ipairs(machineModel:GetDescendants()) do
-                if d:IsA("TextLabel") and type(d.Text) == "string" and xmHasAny(d.Text, XM_XMAS_KW) then
-                    isXmas = true
-                    break
-                end
-            end
-        end
-
-        if not (isXmas and isMach) then
-            if XM.active then XM.resetSession() end
-            return false
-        end
-
-        xmRestoreRepTime()
-        XM.active = true
-        XM.seat = seat
-        XM.machine = machineModel or seat
-        XM.machineName = (machineModel and machineModel.Name) or seat.Name
-        XM.captureArmed = true
-        XM.learnedRemote = nil
-        XM.learnedArgs = nil
-        XM.learnedArgCount = 0
-        XM.learnedSource = "NONE"
-        XM.probeCandIdx = 1
-        XM.probeVarIdx = 1
-        XM.probeStepT = now
-        XM.lastSyncClock = now
-        XM.syncAcc = 0
-        XM.popupCountTotal = 0
-        XM.popupPowerTotal = 0
-        XM.popupRatePerSec = 0
-        XM.popupTimestamps = {}
-        XM.probeStartPopups = 0
-        XM.probeSweepsDone = 0
-        XM.powerPerSec = 0
-        local pVal, isExact = XM.readPower()
-        XM.probeBaseExactPower = isExact and pVal or nil
-        XM.verdict = "SCANNING"
-        XM.statusLabel = "muscleEvent(\"rep\", seat) + repTime=0.01"
-        xmApplyRepTimeBoost(XM.machine)
-        xmStartPopupWatchers()
-        XM.ensurePassiveSpy()
-        XM.scanCandidates(XM.machine, true)
-        return true
-    end
-
-    local function xmFireOne(rem, isFunc, args, nArgs)
-        if not (rem and rem.Parent) then return false end
-        if isFunc then
-            if nArgs == 0 then task.spawn(pcall, rem.InvokeServer, rem)
-            elseif nArgs == 1 then task.spawn(pcall, rem.InvokeServer, rem, args[1])
-            elseif nArgs == 2 then task.spawn(pcall, rem.InvokeServer, rem, args[1], args[2])
-            else task.spawn(pcall, rem.InvokeServer, rem, table.unpack(args, 1, nArgs)) end
-            return true
-        else
-            if nArgs == 0 then return pcall(rem.FireServer, rem)
-            elseif nArgs == 1 then return pcall(rem.FireServer, rem, args[1])
-            elseif nArgs == 2 then return pcall(rem.FireServer, rem, args[1], args[2])
-            else return pcall(rem.FireServer, rem, table.unpack(args, 1, nArgs)) end
-        end
-    end
-
-    function XM.stepBurst(needed, sliceSec, maxRf, nowT, readPingFn, stopAtPingMs, stopAtSendKbps, tokenCheckFn)
-        if not XM.active then return 0, false end
-
-        -- Keep machine.repTime accelerated while active so built-in free Auto Lift has 0 client wait!
-        xmApplyRepTimeBoost(XM.machine)
-
-        local curP, isExactP = XM.readPower()
-        local ts = XM.popupTimestamps
-        local cutoff = nowT - 2.5
-        while #ts > 0 and ts[1].t < cutoff do
-            table.remove(ts, 1)
-        end
-        if #ts == 0 then
-            XM.popupRatePerSec = 0
-            XM.powerPerSec = 0
-        end
-
-        local targetRem, isFunc, args, nArgs = nil, false, nil, 0
-        local isServerSync = false
-
-        if XM.learnedRemote and XM.learnedRemote.Parent then
-            targetRem = XM.learnedRemote
-            isFunc = XM.learnedIsFunc
-            args = XM.learnedArgs or {}
-            nArgs = XM.learnedArgCount or #args
-            if XM.popupRatePerSec >= 5.0 then
-                XM.verdict = "BOOSTED"
-                XM.statusLabel = "BOOSTED: " .. targetRem.Name .. " + repTime"
-            else
-                XM.statusLabel = "Locked: " .. targetRem.Name .. " + repTime"
-            end
-        elseif XM.verdict == "SERVER-SYNC" then
-            -- Server enforces a server-side cooldown on Christmas machines:
-            -- Keep repTime=0.01 AND fire muscleEvent("rep", seat) at a clean 30/s to hit Frame 0 of every server tick with zero lag!
-            local me = Remotes.getPrimaryMuscle()
-            if me and me.Parent then
-                targetRem = me
-                isFunc = me:IsA("RemoteFunction")
-                args = {"rep", XM.seat}
-                nArgs = 2
-                isServerSync = true
-                if XM.popupRatePerSec >= 6.0 then
-                    XM.verdict = "BOOSTED"
-                    XM.learnedRemote = me
-                    XM.learnedIsFunc = isFunc
-                    XM.learnedArgs = args
-                    XM.learnedArgCount = 2
-                    XM.statusLabel = "BOOSTED: muscleEvent(\"rep\", seat)"
-                    isServerSync = false
-                else
-                    XM.statusLabel = "Server-Sync (30/s + repTime=0.01)"
-                end
-            end
-        else
-            local cands = XM.candidates
-            if #cands == 0 then cands = XM.scanCandidates(XM.machine, false) end
-            if #cands == 0 then
-                XM.verdict = "SERVER-SYNC"
-                XM.statusLabel = "Server-Sync (repTime=0.01)"
-                return 0, false
-            end
-
-            -- Fast 0.60s test window per signature (muscleEvent("rep", seat) is ALWAYS #1!)
-            local winElapsed = nowT - (XM.probeStepT or 0)
-            if winElapsed >= 0.60 then
-                local popupDelta = XM.popupCountTotal - (XM.probeStartPopups or 0)
-                local exactDelta = (isExactP and curP and XM.probeBaseExactPower) and (curP - XM.probeBaseExactPower) or 0
-                local repUnit = (XM.lastPopupGain and XM.lastPopupGain > 0) and XM.lastPopupGain or 6
-                -- Built-in free Auto Lift ticks ~1-2.6/s; >=4 popups in 0.60s (>=6.6/s) proves un-capped Fast Rep boost!
-                local boostedNow = (popupDelta >= 4) or (exactDelta >= repUnit * 4)
-
-                if boostedNow then
-                    local prevC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
-                    if prevC and prevC.remote and prevC.remote.Parent then
-                        local pList = xmBuildPayloads(prevC.remote, XM.seat, XM.machine)
-                        local pArgs = pList[M.clamp(XM.probeVarIdx, 1, #pList)] or {}
-                        XM.learnedRemote = prevC.remote
-                        XM.learnedIsFunc = prevC.remote:IsA("RemoteFunction")
-                        XM.learnedArgs = pArgs
-                        XM.learnedArgCount = #pArgs
-                        XM.learnedSource = "PROBED"
-                        XM.verdict = "BOOSTED"
-                        XM.statusLabel = "BOOSTED: " .. prevC.name
-                    end
-                else
-                    XM.probeStepT = nowT
-                    XM.probeStartPopups = XM.popupCountTotal
-                    XM.probeBaseExactPower = isExactP and curP or nil
-                    local curC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
-                    local pList = curC and xmBuildPayloads(curC.remote, XM.seat, XM.machine) or {{}}
-                    XM.probeVarIdx += 1
-                    if XM.probeVarIdx > #pList then
-                        XM.probeVarIdx = 1
-                        XM.probeCandIdx += 1
-                        if XM.probeCandIdx > #cands then
-                            XM.probeCandIdx = 1
-                            XM.probeSweepsDone += 1
-                            if XM.probeSweepsDone >= 1 then
-                                XM.verdict = "SERVER-SYNC"
-                                XM.statusLabel = "Server-Sync (30/s + repTime=0.01)"
-                                XM.buildDebugReport()
-                                return 0, false
-                            end
-                        end
-                    end
-                end
-            end
-
-            local pickC = cands[M.clamp(XM.probeCandIdx, 1, #cands)]
-            if pickC and pickC.remote and pickC.remote.Parent then
-                local pList = xmBuildPayloads(pickC.remote, XM.seat, XM.machine)
-                targetRem = pickC.remote
-                isFunc = pickC.remote:IsA("RemoteFunction")
-                args = pList[M.clamp(XM.probeVarIdx, 1, #pList)] or {}
-                nArgs = #args
-                XM.statusLabel = M.fmtStr("Testing %s (v%d/%d)", pickC.name, XM.probeVarIdx, #pList)
-            end
-        end
-
-        if not (targetRem and targetRem.Parent) then
-            return 0, false
-        end
-
-        local cap
-        if isServerSync then
-            local sDt = M.clamp(nowT - (XM.lastSyncClock or nowT), 0, 0.05)
-            XM.lastSyncClock = nowT
-            XM.syncAcc = M.min((XM.syncAcc or 0) + 30 * sDt, 4)
-            cap = M.floor(XM.syncAcc)
-            if cap <= 0 then return 0, false end
-            XM.syncAcc -= cap
-        elseif isFunc then
-            cap = (XM.learnedRemote == nil) and M.min(needed, 4) or M.min(needed, maxRf or 24)
-        else
-            cap = (XM.learnedRemote == nil) and M.min(needed, 24) or needed
-        end
-
-        local done, trippedPing = 0, false
-        local t0 = M.clock()
-        for i = 1, cap do
-            if not tokenCheckFn() or (M.clock() - t0) > sliceSec then break end
-            if not xmFireOne(targetRem, isFunc, args, nArgs) then break end
-            done += 1
-            if (i % 32 == 0) then
-                if not tokenCheckFn() or (M.clock() - t0) > sliceSec then break end
-                if stopAtPingMs and readPingFn then
-                    local liveMs, _, qLagMs = readPingFn()
-                    if liveMs >= stopAtPingMs or (liveMs >= 300 and qLagMs >= 150) then
-                        trippedPing = true; break
-                    end
-                    if stopAtSendKbps and liveMs >= 300 then
-                        local okS, sKbps = pcall(function() return Stats.DataSendKbps end)
-                        if okS and type(sKbps) == "number" and sKbps >= stopAtSendKbps then
-                            trippedPing = true; break
-                        end
-                    end
-                end
-            end
-        end
-        return done, trippedPing
-    end
 end)()
 
 ----------------------------------------------------------------
@@ -5270,6 +4536,8 @@ local BossEngine = {
     prevEngagedHP = nil,
     lastTrackedBossModel = nil,
     lastTrackedBossCategory = "beach",
+    lastTrackedWasWanderer = false,
+    collectingKeyDrop = false,
     lastBossDeathPos = nil,
     savedOriginCF = nil,
     collectingChest = false,
@@ -5294,6 +4562,8 @@ local BossEngine = {
     noClipConn = nil,
     hitboxBackup = setmetatable({}, {__mode = "k"}),
     expandedHitboxModel = nil,
+    xmasLockedYaw = 0,
+    xmasYawModel = nil,
     arenaRadius = 108,
     BEACH_OPTIONS = {
         {label = "Common Boss",             keys = {"common"},                               tier = "common",    category = "beach"},
@@ -5305,25 +4575,29 @@ local BossEngine = {
         {label = "All Beach Bosses (Auto)", keys = {"*"},                                    tier = nil,         category = "beach"},
     },
     CHRISTMAS_OPTIONS = {
-        {label = "Cookie Crusher",          keys = {"cookie crusher", "cookiecrusher", "cookie"},                 tier = "common",    category = "christmas", xmasId = "cookie_crusher"},
-        {label = "Frostfang Yeti",          keys = {"frostfang yeti", "frostfangyeti", "frostfang", "yeti"},      tier = "rare",      category = "christmas", xmasId = "frostfang_yeti"},
-        {label = "Peppermint Commander",    keys = {"peppermint commander", "peppermintcommander", "peppermint"}, tier = "epic",      category = "christmas", xmasId = "peppermint_commander"},
-        {label = "Krampus Warlord",         keys = {"krampus warlord", "krampuswarlord", "krampus"},              tier = "legendary", category = "christmas", xmasId = "krampus_warlord"},
-        {label = "North Star Titan",        keys = {"north star titan", "northstartitan", "north star", "northstar"}, tier = "mythic", category = "christmas", xmasId = "north_star_titan"},
+        {label = "Cookie Crusher",              keys = {"cookie crusher", "cookiecrusher", "cookie"},                 tier = "common",    category = "christmas", xmasId = "cookie_crusher",       reqPower = 0},
+        {label = "Frostfang Yeti",              keys = {"frostfang yeti", "frostfangyeti", "frostfang", "yeti"},      tier = "rare",      category = "christmas", xmasId = "frostfang_yeti",       reqPower = 5000},
+        {label = "Peppermint Commander",        keys = {"peppermint commander", "peppermintcommander", "peppermint"}, tier = "epic",      category = "christmas", xmasId = "peppermint_commander", reqPower = 15000},
+        {label = "Krampus Warlord",             keys = {"krampus warlord", "krampuswarlord", "krampus"},              tier = "legendary", category = "christmas", xmasId = "krampus_warlord",      reqPower = 35000},
+        {label = "North Star Titan",            keys = {"north star titan", "northstartitan", "north star", "northstar"}, tier = "mythic", category = "christmas", xmasId = "north_star_titan",     reqPower = 75000},
+        {label = "Gingerbread Wanderer",        keys = {"gingerbread wanderer", "gilded gingerbread", "wanderer"},    tier = "event",     category = "christmas", xmasId = "gingerbread_wanderer", isWanderer = true, reqPower = 0},
+        {label = "All Christmas Bosses (Auto)", keys = {"*"},                                                         tier = nil,         category = "christmas", xmasId = nil,                    reqPower = 0},
     },
     OPTIONS = {
-        {label = "Common Boss",             keys = {"common"},                               tier = "common",    category = "beach"},
-        {label = "Rare Boss",               keys = {"rare"},                                 tier = "rare",      category = "beach"},
-        {label = "Epic Boss",               keys = {"epic"},                                 tier = "epic",      category = "beach"},
-        {label = "Legendary Boss",          keys = {"legendary", "%f[%a]legend%f[%A]"},      tier = "legendary", category = "beach"},
-        {label = "Mythic Boss",             keys = {"mythic", "mythical"},                   tier = "mythic",    category = "beach"},
-        {label = "Rainbow/Admin Boss",      keys = {"rainbow", "admin", "rgb", "chroma"},    tier = "rainbow",   category = "beach"},
-        {label = "All Beach Bosses (Auto)", keys = {"*"},                                    tier = nil,         category = "beach"},
-        {label = "Cookie Crusher",          keys = {"cookie crusher", "cookiecrusher", "cookie"},                 tier = "common",    category = "christmas", xmasId = "cookie_crusher"},
-        {label = "Frostfang Yeti",          keys = {"frostfang yeti", "frostfangyeti", "frostfang", "yeti"},      tier = "rare",      category = "christmas", xmasId = "frostfang_yeti"},
-        {label = "Peppermint Commander",    keys = {"peppermint commander", "peppermintcommander", "peppermint"}, tier = "epic",      category = "christmas", xmasId = "peppermint_commander"},
-        {label = "Krampus Warlord",         keys = {"krampus warlord", "krampuswarlord", "krampus"},              tier = "legendary", category = "christmas", xmasId = "krampus_warlord"},
-        {label = "North Star Titan",        keys = {"north star titan", "northstartitan", "north star", "northstar"}, tier = "mythic", category = "christmas", xmasId = "north_star_titan"},
+        {label = "Common Boss",                 keys = {"common"},                               tier = "common",    category = "beach"},
+        {label = "Rare Boss",                   keys = {"rare"},                                 tier = "rare",      category = "beach"},
+        {label = "Epic Boss",                   keys = {"epic"},                                 tier = "epic",      category = "beach"},
+        {label = "Legendary Boss",              keys = {"legendary", "%f[%a]legend%f[%A]"},      tier = "legendary", category = "beach"},
+        {label = "Mythic Boss",                 keys = {"mythic", "mythical"},                   tier = "mythic",    category = "beach"},
+        {label = "Rainbow/Admin Boss",          keys = {"rainbow", "admin", "rgb", "chroma"},    tier = "rainbow",   category = "beach"},
+        {label = "All Beach Bosses (Auto)",     keys = {"*"},                                    tier = nil,         category = "beach"},
+        {label = "Cookie Crusher",              keys = {"cookie crusher", "cookiecrusher", "cookie"},                 tier = "common",    category = "christmas", xmasId = "cookie_crusher",       reqPower = 0},
+        {label = "Frostfang Yeti",              keys = {"frostfang yeti", "frostfangyeti", "frostfang", "yeti"},      tier = "rare",      category = "christmas", xmasId = "frostfang_yeti",       reqPower = 5000},
+        {label = "Peppermint Commander",        keys = {"peppermint commander", "peppermintcommander", "peppermint"}, tier = "epic",      category = "christmas", xmasId = "peppermint_commander", reqPower = 15000},
+        {label = "Krampus Warlord",             keys = {"krampus warlord", "krampuswarlord", "krampus"},              tier = "legendary", category = "christmas", xmasId = "krampus_warlord",      reqPower = 35000},
+        {label = "North Star Titan",            keys = {"north star titan", "northstartitan", "north star", "northstar"}, tier = "mythic", category = "christmas", xmasId = "north_star_titan",     reqPower = 75000},
+        {label = "Gingerbread Wanderer",        keys = {"gingerbread wanderer", "gilded gingerbread", "wanderer"},    tier = "event",     category = "christmas", xmasId = "gingerbread_wanderer", isWanderer = true, reqPower = 0},
+        {label = "All Christmas Bosses (Auto)", keys = {"*"},                                                         tier = nil,         category = "christmas", xmasId = nil,                    reqPower = 0},
     },
 }
 
@@ -5336,6 +4610,7 @@ local BossEngine = {
         "cookie crusher", "cookiecrusher", "frostfang", "yeti",
         "peppermint commander", "peppermintcommander", "krampus",
         "north star titan", "northstartitan", "north star", "northstar",
+        "gingerbread wanderer", "gilded gingerbread", "wanderer",
     }
     local EXPLICIT_TIER_KW = {"common", "rare", "epic", "legendary", "mythic", "mythical", "rainbow", "admin"}
     local BOSS_TIER_KW = {
@@ -5349,9 +4624,10 @@ local BossEngine = {
         {id = "peppermint_commander", label = "Peppermint Commander", tier = "Epic",      keys = {"peppermint commander", "peppermintcommander", "peppermint"}},
         {id = "krampus_warlord",      label = "Krampus Warlord",      tier = "Legendary", keys = {"krampus warlord", "krampuswarlord", "krampus"}},
         {id = "north_star_titan",     label = "North Star Titan",     tier = "Mythic",    keys = {"north star titan", "northstartitan", "north star", "northstar"}},
+        {id = "gingerbread_wanderer", label = "Gingerbread Wanderer", tier = "Event",     keys = {"gingerbread wanderer", "gilded gingerbread", "wanderer"}},
     }
-    local XMAS_CONTEXT_KW = {"christmas", "xmas", "holiday", "winter", "advent", "northpole", "north pole", "gingerbread"}
-    local XMAS_CS_TAGS = {"ChristmasBoss", "ChristmasEventBoss", "WinterBoss", "HolidayBoss", "AdventBoss"}
+    local XMAS_CONTEXT_KW = {"christmas", "xmas", "holiday", "winter", "advent", "northpole", "north pole", "gingerbread", "wanderer"}
+    local XMAS_CS_TAGS = {"ChristmasBoss", "ChristmasEventBoss", "WinterBoss", "HolidayBoss", "AdventBoss", "GingerbreadWanderer", "Wanderer", "ChristmasWanderer"}
     local PET_SKIP_KW = {"%f[%a]pet%f[%A]", "%f[%a]pets%f[%A]", "evolved", "follower", "companion", "%f[%a]egg%f[%A]"}
     local STRICT_PROP_SKIP_KW = {
         "spawner", "refresh", "viewreward", "rewards", "button", "prompt",
@@ -5359,7 +4635,7 @@ local BossEngine = {
         "lobby", "pedestal", "teleporter", "leaderboard", "statue", "captain",
         "shopkeeper", "shop", "store", "vendor", "merchant", "seller", "dealer",
         "quest", "trainer", "guide", "giver", "portal", "teleport", "%f[%a]door%f[%A]", "%f[%a]gate%f[%A]",
-        "chest", "crate", "vault", "wheel", "booth", "punchingbag", "npc", "arena", "baseplate", "stand", "dummy", "display"
+        "chest", "crate", "vault", "wheel", "booth", "punchingbag", "npc", "arena", "baseplate", "stand", "dummy", "display", "house"
     }
     local SCENERY_ONLY_SKIP_KW = {
         "%f[%a]rock%f[%A]", "%f[%a]rocks%f[%A]", "boulder", "machine", "bench", "squat",
@@ -5370,10 +4646,12 @@ local BossEngine = {
     local BOSS_FOLDER_KW = {
         "boss", "bosses", "activeboss", "bossevent", "bossarena", "raid", "raids",
         "christmas", "xmas", "winter", "advent", "holiday", "eventboss",
+        "wanderer", "wanderers", "gingerbread",
     }
     local BOSS_CS_TAGS = {
         "BossEventBoss", "ChristmasBoss", "ChristmasEventBoss", "WinterBoss",
         "HolidayBoss", "EventBoss", "Boss", "ActiveBoss", "Enemy",
+        "GingerbreadWanderer", "Wanderer", "ChristmasWanderer",
     }
 
     local function detectXmasDefFromText(str)
@@ -5683,7 +4961,19 @@ local BossEngine = {
         local inBossArena = hasArenaOrBossAncestor(obj)
         local isRealEventBoss = hasEventTag or hasDirectHitbox
             or (inBossArena and obj:FindFirstChild("BossDamageHitbox", true) ~= nil)
-        local isExplicitBossAttr = isRealEventBoss or (obj:GetAttribute("IsBoss") == true) or (obj:GetAttribute("Boss") == true)
+        local hasWandererBb = false
+        if not hasKw(nLow, BOSS_TITLE_KW) and (obj:FindFirstChildOfClass("Humanoid") ~= nil or hasLimbAnatomy(obj)) then
+            for _, d in ipairs(obj:GetDescendants()) do
+                if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" and d:FindFirstAncestorOfClass("BillboardGui") then
+                    local tl = d.Text:lower()
+                    if tl:find("wanderer", 1, true) or tl:find("gilded gingerbread", 1, true) then
+                        hasWandererBb = true
+                        break
+                    end
+                end
+            end
+        end
+        local isExplicitBossAttr = isRealEventBoss or hasWandererBb or (obj:GetAttribute("IsBoss") == true) or (obj:GetAttribute("Boss") == true)
         local ownTitleBoss = hasKw(nLow, BOSS_TITLE_KW) or isExplicitBossAttr
 
         if (nLow:find("arena", 1, true) or nLow:find("gym", 1, true)) and not (hasEventTag or hasDirectHitbox or hasKw(nLow, BOSS_TITLE_KW)) then
@@ -6840,6 +6130,7 @@ local BossEngine = {
         end
         for _, dirName in ipairs({
             "Events", "ChristmasEvent", "Christmas", "ChristmasBosses", "ChristmasArenas",
+            "ChristmasGym", "Wanderers", "ChristmasWanderers", "GingerbreadWanderers", "EventNPCs", "NPCs",
             "WinterEvent", "AdventEvent", "HolidayEvent", "EventBosses",
             "bossMaps", "BossMaps", "BossArena", "EventArena", "Bosses", "BossEvent",
         }) do
@@ -7023,9 +6314,11 @@ local BossEngine = {
                                         + ((bodyStats.height >= 6) and 80 or 0)
                                         + ((not hpPending) and 120 or 0)
                                         + (inBossCont and 60 or 0)
+                                    local isWand = (xmasId == "gingerbread_wanderer") or (tag:find("wanderer", 1, true) ~= nil)
                                     rawBosses[#rawBosses + 1] = {
                                         model = model, name = model.Name, searchTag = tag,
                                         tierWord = tierWord, category = bossCategory or "beach", xmasId = xmasId,
+                                        isWanderer = isWand,
                                         hpPending = hpPending, bodyStats = bodyStats,
                                         isTagged = isTagged, hasDirectHb = hasDirectHb, priScore = priScore,
                                         hasDamageHitbox = hasDirectHb or isRealBossEventModel(model),
@@ -7180,7 +6473,7 @@ local BossEngine = {
                 local bObj = focusBoss or Combat.bossTargets[1]
                 local bInReach = false
                 if bObj and bObj.model and bObj.model.Parent then
-                    local reachLim = focusBoss and M.max(110, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 70) or 35
+                    local reachLim = focusBoss and M.max(195, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 130) or 35
                     local dmgHb = bObj.hitParts and bObj.hitParts[1]
                     if dmgHb and dmgHb.Parent and (dmgHb.Position - root.Position).Magnitude <= reachLim then
                         bInReach = true
@@ -7303,6 +6596,116 @@ local BossEngine = {
         return BossEngine.BEACH_OPTIONS[1]
     end
 
+    -- Lightweight Christmas Event Power reader (for Power-Gated All Christmas Bosses Auto)
+    local xmasPowerValRef, xmasPowerAttrHost, xmasPowerAttrKey, xmasPowerGuiRef, lastXmasPowerScan = nil, nil, nil, nil, -100
+    local function parseXmasPowerTxt(txt)
+        if type(txt) ~= "string" or txt == "" or #txt > 48 then return nil end
+        local low = txt:gsub("<[^>]+>", " "):gsub(",", ""):lower()
+        if not low:find("power", 1, true) or low:find("^%s*%+")
+            or low:find("required", 1, true) or low:find("need", 1, true)
+            or low:find("cost", 1, true) or low:find("price", 1, true) then
+            return nil
+        end
+        local numStr = low:match("([%d%.]+%s*[a-z]*)%s*power") or low:match("power:?%s*([%d%.]+%s*[a-z]*)")
+        if not numStr then return nil end
+        local p = Core.parseSmartInput(numStr)
+        if p and not p.invalid and not p.isNaN and not p.isInf then return p.num end
+        return nil
+    end
+
+    function BossEngine.readChristmasPower()
+        if xmasPowerValRef and xmasPowerValRef.Parent then
+            local v = tonumber(xmasPowerValRef.Value)
+            if v ~= nil then return M.max(0, v) end
+        else
+            xmasPowerValRef = nil
+        end
+        if xmasPowerAttrHost and xmasPowerAttrHost.Parent and xmasPowerAttrKey then
+            local v = tonumber(xmasPowerAttrHost:GetAttribute(xmasPowerAttrKey))
+            if v ~= nil then return M.max(0, v) end
+        else
+            xmasPowerAttrHost = nil; xmasPowerAttrKey = nil
+        end
+        local boxes = {Player}
+        for _, ch in ipairs(Player:GetChildren()) do
+            if ch:IsA("Folder") or ch:IsA("Configuration") then boxes[#boxes + 1] = ch end
+        end
+        for _, box in ipairs(boxes) do
+            for ak, av in pairs(box:GetAttributes()) do
+                if tonumber(av) then
+                    local al = tostring(ak):lower()
+                    if al == "power" or al == "christmaspower" or al == "eventpower" or al == "holidaypower" or al == "winterpower" or al == "xmaspower" then
+                        xmasPowerAttrHost = box; xmasPowerAttrKey = ak
+                        return M.max(0, tonumber(av))
+                    end
+                end
+            end
+            for _, ch in ipairs(box:GetChildren()) do
+                if ch:IsA("ValueBase") and tonumber(ch.Value) then
+                    local cl = ch.Name:lower()
+                    if cl == "power" or cl == "christmaspower" or cl == "eventpower" or cl == "holidaypower" or cl == "winterpower" or cl == "xmaspower" then
+                        xmasPowerValRef = ch
+                        return M.max(0, tonumber(ch.Value))
+                    end
+                end
+            end
+        end
+        if xmasPowerGuiRef and xmasPowerGuiRef.Parent then
+            local v = parseXmasPowerTxt(xmasPowerGuiRef.Text)
+            if v ~= nil then return M.max(0, v) end
+        else
+            xmasPowerGuiRef = nil
+        end
+        local nowP = M.clock()
+        if (nowP - lastXmasPowerScan) >= 2.5 then
+            lastXmasPowerScan = nowP
+            local char = Player.Character
+            if char then
+                for _, d in ipairs(char:GetDescendants()) do
+                    if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
+                        local v = parseXmasPowerTxt(d.Text)
+                        if v ~= nil then xmasPowerGuiRef = d; return M.max(0, v) end
+                    end
+                end
+            end
+            local pGui = Player:FindFirstChildOfClass("PlayerGui")
+            if pGui then
+                for _, gui in ipairs(pGui:GetChildren()) do
+                    if gui:IsA("ScreenGui") and gui.Enabled and gui ~= Runtime.UI.GUI and gui ~= Runtime.UI.ToggleGui then
+                        for _, d in ipairs(gui:GetDescendants()) do
+                            if d:IsA("TextLabel") and d.Visible and d.Text and #d.Text <= 40 then
+                                local v = parseXmasPowerTxt(d.Text)
+                                if v ~= nil then xmasPowerGuiRef = d; return M.max(0, v) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return 0
+    end
+
+    local XMAS_REQ_POWER = {
+        cookie_crusher       = 0,
+        frostfang_yeti       = 5000,
+        peppermint_commander = 15000,
+        krampus_warlord      = 35000,
+        north_star_titan     = 75000,
+    }
+    local function getXmasBossReqPower(b)
+        if not b then return M.huge end
+        if b.xmasId and XMAS_REQ_POWER[b.xmasId] ~= nil then
+            return XMAS_REQ_POWER[b.xmasId]
+        end
+        local tag = (b.searchTag or ""):lower()
+        if tag:find("north star", 1, true) or tag:find("northstar", 1, true) then return 75000 end
+        if tag:find("krampus", 1, true) then return 35000 end
+        if tag:find("peppermint", 1, true) then return 15000 end
+        if tag:find("frostfang", 1, true) or tag:find("yeti", 1, true) then return 5000 end
+        if tag:find("cookie", 1, true) then return 0 end
+        return M.huge
+    end
+
     local function getSelectedBossObj()
         local selOpt = getSelectedBossOption()
         local wantCategory = (selOpt and selOpt.category) or "beach"
@@ -7310,8 +6713,25 @@ local BossEngine = {
         local wantTier = selOpt and selOpt.tier
         local wantXmasId = selOpt and selOpt.xmasId
 
-        -- All Beach Bosses (Auto): STRICTLY Beach Bosses ONLY — NEVER targets Christmas Event Bosses!
+        -- Auto All (Beach OR Power-Gated Christmas):
         if keys[1] == "*" then
+            if wantCategory == "christmas" then
+                local myPower = BossEngine.readChristmasPower()
+                local bestBoss, bestReq = nil, -1
+                for _, b in ipairs(Combat.bossTargets) do
+                    if b and b.model and b.model.Parent and b.part and b.part.Parent
+                        and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
+                        local req = getXmasBossReqPower(b)
+                        if myPower >= req then
+                            if req > bestReq then
+                                bestReq = req
+                                bestBoss = b
+                            end
+                        end
+                    end
+                end
+                return bestBoss
+            end
             if wantCategory == "beach" and shouldSkipBeachOnHop() then return nil end
             for _, b in ipairs(Combat.bossTargets) do
                 if b and b.model and b.model.Parent and b.part and b.part.Parent
@@ -7946,9 +7366,19 @@ local BossEngine = {
         local bStats = target.bodyStats
         local bodySpan = (bStats and bStats.valid and bStats.maxSpan > 0) and bStats.maxSpan or 22
         local bodyHeight = (bStats and bStats.valid and bStats.height > 0) and bStats.height or 22
-        -- Large expanded hitbox enveloping the far-behind-head hover zone so every punch connects easily
-        local spanXZ = M.clamp(M.max(bodySpan * 2.6, 104), 104, 170)
-        local spanY  = M.clamp(M.max(bodyHeight + 56, 86), 86, 150)
+        -- Extra-large expanded hitbox for arena bosses; crisp ground-chase hitbox for Gingerbread Wanderer
+        local isWandHb = (target.isWanderer == true)
+        local isXmasHb = (target.category == "christmas") and not isWandHb
+        local spanXZ = isWandHb
+            and M.clamp(M.max(bodySpan * 2.2, 34), 30, 56)
+            or (isXmasHb
+                and M.clamp(M.max(bodySpan * 4.2, 165), 165, 240)
+                or  M.clamp(M.max(bodySpan * 3.0, 125), 125, 195))
+        local spanY = isWandHb
+            and M.clamp(M.max(bodyHeight + 14, 24), 22, 44)
+            or (isXmasHb
+                and M.clamp(M.max(bodyHeight + 125, 155), 155, 240)
+                or  M.clamp(M.max(bodyHeight + 75, 110), 110, 180))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
         local hbTargets, seenHb = {}, {}
@@ -8570,12 +8000,35 @@ local BossEngine = {
         return (strLow:find("cookie", 1, true) or strLow:find("frostfang", 1, true)
             or strLow:find("peppermint", 1, true) or strLow:find("krampus", 1, true)
             or strLow:find("north star", 1, true) or strLow:find("northstar", 1, true)
+            or strLow:find("gingerbread", 1, true) or strLow:find("wanderer", 1, true)
             or strLow:find("christmas", 1, true) or strLow:find("xmas", 1, true)) ~= nil
+    end
+
+    local function isWandererKeyDropObj(inst, nameLow)
+        if not inst then return false end
+        local nl = nameLow or inst.Name:lower()
+        if nl:find("chest", 1, true) or nl:find("house", 1, true) or nl:find("door", 1, true) or nl:find("shop", 1, true) or nl:find("sign", 1, true) then
+            return false
+        end
+        if nl:find("%f[%a]key%f[%A]") or nl:find("keydrop", 1, true) or nl:find("normalkey", 1, true) or nl:find("goldenkey", 1, true) then
+            return true
+        end
+        if inst:IsA("Model") or inst:IsA("BasePart") then
+            for _, d in ipairs(inst:GetDescendants()) do
+                if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" and d:FindFirstAncestorOfClass("BillboardGui") then
+                    local tl = d.Text:lower()
+                    if tl:find("%f[%a]key%f[%A]") and not tl:find("chest", 1, true) and not tl:find("house", 1, true) then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
     end
 
     local function isNonBossStaticChest(strLow)
         if not strLow or strLow == "" then return false end
-        if strLow:find("boss", 1, true) or isChristmasRewardKeyword(strLow) then return false end
+        if strLow:find("boss", 1, true) or strLow:find("%f[%a]key%f[%A]") or isChristmasRewardKeyword(strLow) then return false end
         return (strLow:find("shop", 1, true) or strLow:find("store", 1, true) or strLow:find("vip", 1, true)
             or strLow:find("group", 1, true) or strLow:find("daily", 1, true) or strLow:find("king", 1, true)
             or strLow:find("legends", 1, true) or strLow:find("mythical", 1, true) or strLow:find("enchanted", 1, true)
@@ -8650,13 +8103,17 @@ local BossEngine = {
                 or (ancName:find("boss", 1, true) ~= nil)
                 or isChristmasRewardKeyword(combined)
                 or isChristmasRewardKeyword(ancName)
-            local hasChestOrReward = (combined:find("chest", 1, true) ~= nil)
+            local hasKeyPrompt = (combined:find("%f[%a]key%f[%A]") ~= nil) and not (combined:find("chest", 1, true) or combined:find("house", 1, true))
+            local hasChestOrReward = hasKeyPrompt
+                or (combined:find("chest", 1, true) ~= nil)
                 or (combined:find("crate", 1, true) ~= nil)
                 or (combined:find("vault", 1, true) ~= nil)
                 or (combined:find("claim reward", 1, true) ~= nil)
                 or (combined:find("loot", 1, true) ~= nil)
                 or (actTxt:find("claim", 1, true) ~= nil)
                 or (actTxt:find("collect", 1, true) ~= nil)
+                or (actTxt:find("grab", 1, true) ~= nil)
+                or (actTxt:find("pick", 1, true) ~= nil)
             local hasClaimAction = (actTxt:find("claim", 1, true) or actTxt:find("open", 1, true) or actTxt:find("collect", 1, true)) ~= nil
 
             if strictBossOnly and not (hasBossWord and hasChestOrReward) then
@@ -8689,8 +8146,10 @@ local BossEngine = {
                 or CollectionService:HasTag(ch, "BossChest")
                 or CollectionService:HasTag(ch, "RewardChest")
             )
-            local isBossNamed = (nl:find("boss", 1, true) ~= nil) or isChristmasRewardKeyword(nl)
-            local isChestNamed = (nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true) or nl:find("loot", 1, true) or nl:find("drop", 1, true)) ~= nil
+            local wantKeyDrop = BossEngine.collectingKeyDrop or BossEngine.lastTrackedWasWanderer or (Config.SelectedBoss == "Gingerbread Wanderer")
+            local isKeyDrop = wantKeyDrop and isWandererKeyDropObj(ch, nl)
+            local isBossNamed = isKeyDrop or (nl:find("boss", 1, true) ~= nil) or isChristmasRewardKeyword(nl)
+            local isChestNamed = isKeyDrop or (nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true) or nl:find("loot", 1, true) or nl:find("drop", 1, true)) ~= nil
             if (isTagged or isChestNamed) and not isNonBossStaticChest(nl) and not isViewOnlyPromptOrChest(ch) then
                 if strictBossOnly and not (isTagged or isBossNamed) then return end
                 local pp = hasActiveCollectablePrompt(ch)
@@ -8727,7 +8186,7 @@ local BossEngine = {
         local deepRoots = {}
         local wsEv = workspace:FindFirstChild("Events")
         if wsEv then deepRoots[#deepRoots + 1] = wsEv end
-        for _, fn in ipairs({"Chests", "BossArena", "BossEvent", "ChristmasEvent", "Christmas", "ChristmasBosses", "WinterEvent", "bossMaps", "BossMaps", "EventArena", "BossChests"}) do
+        for _, fn in ipairs({"Chests", "BossArena", "BossEvent", "ChristmasEvent", "Christmas", "ChristmasBosses", "ChristmasGym", "Drops", "Keys", "Pickups", "Loot", "WinterEvent", "bossMaps", "BossMaps", "EventArena", "BossChests"}) do
             local c = workspace:FindFirstChild(fn)
             if c then deepRoots[#deepRoots + 1] = c end
         end
@@ -8886,7 +8345,8 @@ local BossEngine = {
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if root then
-            if BossEngine.arenaFloorY then
+            local isWandHold = (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true) or BossEngine.collectingKeyDrop
+            if BossEngine.arenaFloorY and not isWandHold then
                 local minY = BossEngine.arenaFloorY + getCharHipOffset(hum, root) + 2.0
                 if holdCF.Position.Y < minY then
                     holdCF = CFrame.new(holdCF.Position.X, minY, holdCF.Position.Z) * (holdCF - holdCF.Position)
@@ -8984,7 +8444,8 @@ local BossEngine = {
                 -- Always check for a boss reward chest after boss dies OR despawns (Beach Boss often destroys the model on kill before HP reads 0!)
                 if actuallyDead or likelyKilledOnDespawn then
                     BossEngine.collectingChest = true
-                    BossEngine.chestWaitUntil = now + 3.2
+                    BossEngine.collectingKeyDrop = (BossEngine.lastTrackedWasWanderer == true)
+                    BossEngine.chestWaitUntil = now + (BossEngine.collectingKeyDrop and 4.5 or 3.2)
                     BossEngine.chestFoundAt = 0
                     BossEngine.chestTriggerCount = 0
                     BossEngine.chestLastScanT = -100
@@ -9024,6 +8485,7 @@ local BossEngine = {
             BossEngine.tweenStartPos = nil
             local finishChestPhase = function(msg)
                 BossEngine.collectingChest = false
+                BossEngine.collectingKeyDrop = false
                 BossEngine.trackedChest = nil
                 BossEngine.trackedChestPrompt = nil
                 BossEngine.chestFoundAt = 0
@@ -9080,7 +8542,8 @@ local BossEngine = {
                 elseif not BossEngine.trackedChestPrompt then
                     BossEngine.trackedChestPrompt = chestPrompt or hasActiveCollectablePrompt(chest)
                 end
-                local cPos = chestPart.Position + Vector3.new(0, 2.5, 0)
+                local isKeyClaim = BossEngine.collectingKeyDrop or isWandererKeyDropObj(chest)
+                local cPos = isKeyClaim and (chestPart.Position + Vector3.new(0, 0.35, 0)) or (chestPart.Position + Vector3.new(0, 2.5, 0))
                 local cCF = CFrame.new(cPos)
                 BossEngine.lastHoverCF = cCF
                 root.AssemblyLinearVelocity = Vector3.zero
@@ -9280,7 +8743,8 @@ local BossEngine = {
         BossEngine.currentBossHum = target.hum
         BossEngine.currentTargetObj = target
         BossEngine.lastTrackedBossModel = target.model
-        BossEngine.lastTrackedBossCategory = target.category or "beach" 
+        BossEngine.lastTrackedBossCategory = target.category or "beach"
+        BossEngine.lastTrackedWasWanderer = (target.isWanderer == true)
         -- Tracked boss recorded
         if target.part and target.part.Parent then
             BossEngine.lastBossDeathPos = target.part.Position
@@ -9315,7 +8779,11 @@ local BossEngine = {
             BossEngine.arenaCenter = Vector3.new(target.part.Position.X, arenaFloorY, target.part.Position.Z)
         end
 
-        local aoeDetected, aoeRadius, hazardMeta = detectBossAOEOrUlt(target, now, arenaFloorY)
+        local isWandererTgt = (target.isWanderer == true)
+        local aoeDetected, aoeRadius, hazardMeta = false, 36, nil
+        if not isWandererTgt then
+            aoeDetected, aoeRadius, hazardMeta = detectBossAOEOrUlt(target, now, arenaFloorY)
+        end
 
         if aoeDetected or now < BossEngine.evadeUntil or now < BossEngine.postAttackHoldUntil or now < (BossEngine.evadeMinUntil or 0) then
             local bossCenter = target.part.Position
@@ -9522,25 +8990,110 @@ local BossEngine = {
             headDepth = 2.5
         end
 
-        -- Position behind the back of the boss's head; on Mythic bosses (especially in Auto All Bosses),
-        -- step much farther back and higher above the head so frontal red skills cannot reach!
+        -- Position cleanly:
+        --   * Christmas Bosses: hover HIGH directly on top of the boss's head with a LOCKED world yaw
+        --     (ZERO orbiting around the boss's spinning LookVector -> completely eliminates crazy spinning!)
+        --   * Beach Bosses: hover behind the back of the boss's head (farther/higher on Mythic)
+        -- GINGERBREAD WANDERER: Ground/torso-level continuous smooth chase-tween (NO hovering on top of head!)
+        -- Follows every sprint/direction change when hit so punches land nonstop until defeat + key drop.
+        if isWandererTgt then
+            local wPos = target.part.Position
+            local curPos = root.Position
+            local flatVec = Vector3.new(curPos.X - wPos.X, 0, curPos.Z - wPos.Z)
+            local chaseBackDir
+            if flatVec.Magnitude > 0.35 then
+                chaseBackDir = flatVec.Unit
+            else
+                local wFwd = (target.part.CFrame.LookVector * Vector3.new(1, 0, 1))
+                chaseBackDir = (wFwd.Magnitude > 0.05) and (-wFwd.Unit) or Vector3.new(0, 0, 1)
+            end
+            -- Stay right behind/next to the Wanderer at its ground/body height (no head hover!)
+            local goalY = M.max(wPos.Y, -40)
+            local goalPos = Vector3.new(wPos.X + chaseBackDir.X * 3.5, goalY, wPos.Z + chaseBackDir.Z * 3.5)
+            local deltaVec = goalPos - curPos
+            local distW = deltaVec.Magnitude
+
+            local stepPos
+            if distW > 360 then
+                -- Only stream-snap if Wanderer is across the entire map (>360 studs)
+                BossEngine.streamSettleUntil = M.max(BossEngine.streamSettleUntil or 0, now + 0.45)
+                task.spawn(function()
+                    pcall(function()
+                        if Player.RequestStreamAroundAsync then Player:RequestStreamAroundAsync(goalPos) end
+                    end)
+                end)
+                stepPos = goalPos
+            elseif distW > 0.15 then
+                -- Smooth real-time chase-tween: fast responsive glide (95..240 studs/s) that tracks every juke/sprint!
+                local safeDtW = M.clamp(tonumber(dt) or 0.016, 0.004, 0.05)
+                local chaseSpeed = M.clamp(distW * 8.0, 95, 240)
+                local stepLen = M.min(distW, chaseSpeed * safeDtW)
+                stepPos = curPos + (deltaVec / distW) * stepLen
+            else
+                stepPos = goalPos
+            end
+
+            local lookTarget = Vector3.new(wPos.X, stepPos.Y, wPos.Z)
+            local nextWandCF = ((lookTarget - stepPos).Magnitude > 0.20)
+                and CFrame.new(stepPos, lookTarget)
+                or CFrame.new(stepPos)
+
+            BossEngine.tweenStartPos = nil
+            BossEngine.hasLandedOnHead = true
+            BossEngine.lastSafeSpot = stepPos
+            BossEngine.lastHoverCF = nextWandCF
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = nextWandCF
+
+            BossEngine.statusText = curPending
+                and M.fmtStr("Action: Chasing %s (Tweening)...", target.name)
+                or M.fmtStr("Action: Chasing %s | HP: %s / %s", target.name, Core.fmtCompact(curHP), Core.fmtCompact(curMax))
+            return
+        end
+
         local bodySpan = (target.bodyStats and target.bodyStats.maxSpan) or 18
         local tierLow = (target.tierWord or ""):lower()
+        local isXmasBoss = (target.category == "christmas")
         local isMythicTgt = (tierLow == "mythic" or (target.searchTag and target.searchTag:find("mythic", 1, true) ~= nil))
-        local behindHeadOff = isMythicTgt
-            and M.clamp(headDepth + bodySpan * 0.52 + 12.0, 21.0, 34.0)
-            or  M.clamp(headDepth + bodySpan * 0.28 + 5.0, 10.5, 18.0)
-        local backHeadPos = Vector3.new(headPos.X - faceDir.X * behindHeadOff, headPos.Y, headPos.Z - faceDir.Z * behindHeadOff)
 
-        local extraLift = isMythicTgt and M.clamp(headHalfH * 2.4 + 13.5, 14.0, 24.0) or (headHalfH * 0.35 + 1.0)
-        local rawHoverY = M.max(headPos.Y + extraLift, minLegalY)
-        if not BossEngine.smoothHoverY or M.abs(rawHoverY - BossEngine.smoothHoverY) > 26 then
-            BossEngine.smoothHoverY = rawHoverY
+        local hoverPos, hoverCF
+        if isXmasBoss then
+            if BossEngine.xmasYawModel ~= target.model then
+                BossEngine.xmasYawModel = target.model
+                local _, curYaw = root.CFrame:ToEulerAnglesYXZ()
+                BossEngine.xmasLockedYaw = (curYaw == curYaw) and curYaw or 0
+            end
+            local headTopY = M.max(
+                headPos.Y + headHalfH,
+                (target.bodyStats and target.bodyStats.valid and target.bodyStats.maxY) or (headPos.Y + headHalfH)
+            )
+            -- High above the Christmas boss's head (safe from melee/swings, well inside the expanded hitbox)
+            local xmasLift = M.clamp(headHalfH + 11.5 + (bodySpan * 0.16), 13.5, 24.0)
+            local rawHoverY = M.max(headTopY + xmasLift, minLegalY + 8.0)
+            if not BossEngine.smoothHoverY or M.abs(rawHoverY - BossEngine.smoothHoverY) > 26 then
+                BossEngine.smoothHoverY = rawHoverY
+            else
+                BossEngine.smoothHoverY += (rawHoverY - BossEngine.smoothHoverY) * M.clamp((tonumber(dt) or 0.016) * 8, 0.10, 0.25)
+            end
+            hoverPos = Vector3.new(headPos.X, BossEngine.smoothHoverY, headPos.Z)
+            hoverCF = CFrame.new(hoverPos) * CFrame.Angles(0, BossEngine.xmasLockedYaw or 0, 0)
         else
-            BossEngine.smoothHoverY += (rawHoverY - BossEngine.smoothHoverY) * M.clamp((tonumber(dt) or 0.016) * 10, 0.10, 0.30)
+            local behindHeadOff = isMythicTgt
+                and M.clamp(headDepth + bodySpan * 0.52 + 12.0, 21.0, 34.0)
+                or  M.clamp(headDepth + bodySpan * 0.28 + 5.0, 10.5, 18.0)
+            local backHeadPos = Vector3.new(headPos.X - faceDir.X * behindHeadOff, headPos.Y, headPos.Z - faceDir.Z * behindHeadOff)
+            local extraLift = isMythicTgt and M.clamp(headHalfH * 2.4 + 13.5, 14.0, 24.0) or (headHalfH * 0.35 + 1.0)
+            local rawHoverY = M.max(headPos.Y + extraLift, minLegalY)
+            if not BossEngine.smoothHoverY or M.abs(rawHoverY - BossEngine.smoothHoverY) > 26 then
+                BossEngine.smoothHoverY = rawHoverY
+            else
+                BossEngine.smoothHoverY += (rawHoverY - BossEngine.smoothHoverY) * M.clamp((tonumber(dt) or 0.016) * 10, 0.10, 0.30)
+            end
+            hoverPos = Vector3.new(backHeadPos.X, BossEngine.smoothHoverY, backHeadPos.Z)
+            local lookPt = Vector3.new(headPos.X, hoverPos.Y, headPos.Z)
+            hoverCF = ((lookPt - hoverPos).Magnitude > 0.25) and CFrame.new(hoverPos, lookPt) or CFrame.new(hoverPos)
         end
-        local hoverPos = Vector3.new(backHeadPos.X, BossEngine.smoothHoverY, backHeadPos.Z)
-        local hoverCF = CFrame.new(hoverPos, Vector3.new(headPos.X, hoverPos.Y, headPos.Z))
 
         -- INSTANT TELEPORT on initial turn-on / new boss engage so skills do NOT trigger on approach;
         -- AFTER landing behind the boss's back head, smoothly TWEEN directly behind its back head (both on post-dodge return & live boss movement/rotation)!
@@ -9604,13 +9157,16 @@ local BossEngine = {
                 if (hoverPos - stepPos).Magnitude <= 3.5 then
                     BossEngine.tweenStartPos = nil
                     nextCF = hoverCF
+                elseif isXmasBoss then
+                    nextCF = CFrame.new(stepPos) * CFrame.Angles(0, BossEngine.xmasLockedYaw or 0, 0)
                 else
-                    nextCF = CFrame.new(stepPos, Vector3.new(headPos.X, stepPos.Y, headPos.Z))
+                    local lp = Vector3.new(headPos.X, stepPos.Y, headPos.Z)
+                    nextCF = ((lp - stepPos).Magnitude > 0.25) and CFrame.new(stepPos, lp) or CFrame.new(stepPos)
                 end
             end
         else
             BossEngine.tweenStartPos = nil
-            -- Smooth micro-tween behind the boss's back head while it walks or turns
+            -- Smooth micro-tween above/behind the boss while it walks (steady locked yaw on Christmas bosses -> zero spin!)
             local followAlpha = M.clamp((tonumber(dt) or 0.016) * 16, 0.18, 0.65)
             local curPos = root.Position
             local smPos = Vector3.new(
@@ -9618,7 +9174,12 @@ local BossEngine = {
                 M.max(curPos.Y + (hoverPos.Y - curPos.Y) * followAlpha, minLegalY),
                 curPos.Z + (hoverPos.Z - curPos.Z) * followAlpha
             )
-            nextCF = CFrame.new(smPos, Vector3.new(headPos.X, smPos.Y, headPos.Z))
+            if isXmasBoss then
+                nextCF = CFrame.new(smPos) * CFrame.Angles(0, BossEngine.xmasLockedYaw or 0, 0)
+            else
+                local lp = Vector3.new(headPos.X, smPos.Y, headPos.Z)
+                nextCF = ((lp - smPos).Magnitude > 0.25) and CFrame.new(smPos, lp) or CFrame.new(smPos)
+            end
         end
 
         if nextCF.Position.Y < minLegalY then
@@ -9665,6 +9226,8 @@ local CharPhysics = {
     walkSpeedConn = nil, trackedHum = nil, trackedSizeChar = nil, lastVoxelCheck = 0,
     freezeEnabled = false, freezeCF = nil, freezeAnchoredBackup = nil,
     freezeSpeedBackup = nil, freezeJumpPowBackup = nil, freezeJumpHtBackup = nil, freezeChar = nil,
+    ragdollHum = nil, ragdollConn = nil, lastSafeRootCF = nil,
+    antiFlingBackup = setmetatable({}, {__mode = "k"}), lastOtherPlrSweep = 0, antiFlingBlocked = 0,
 }
 
 ;(function()
@@ -9974,6 +9537,189 @@ local CharPhysics = {
                 elseif vObj.Value ~= vObj.Value or M.abs(vObj.Value - targetScale) > 0.005 then
                     vObj.Value = targetScale
                 end
+            end
+        end
+    end
+
+    ----------------------------------------------------------------
+    -- Always-ON Anti-Ragdoll & Anti-Fling Protection
+    ----------------------------------------------------------------
+    local RAGDOLL_STATES = {
+        Enum.HumanoidStateType.FallingDown,
+        Enum.HumanoidStateType.Ragdoll,
+        Enum.HumanoidStateType.Physics,
+    }
+    local FOREIGN_MOVER_CLASSES = {
+        BodyVelocity = true, BodyAngularVelocity = true, BodyForce = true,
+        BodyThrust = true, RocketPropulsion = true, LinearVelocity = true,
+        AngularVelocity = true, VectorForce = true,
+    }
+
+    function CharPhysics.applyAntiRagdoll(forceState)
+        local on = (forceState ~= nil) and forceState or (Config.Active and Config.AntiRagdoll)
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not on then
+            if CharPhysics.ragdollConn then
+                pcall(function() CharPhysics.ragdollConn:Disconnect() end)
+                CharPhysics.ragdollConn = nil
+            end
+            if hum then
+                for _, st in ipairs(RAGDOLL_STATES) do
+                    pcall(hum.SetStateEnabled, hum, st, true)
+                end
+                pcall(hum.SetStateEnabled, hum, Enum.HumanoidStateType.PlatformStanding, true)
+            end
+            CharPhysics.ragdollHum = nil
+            return
+        end
+        if not (hum and hum.Health > 0) then return end
+        for _, st in ipairs(RAGDOLL_STATES) do
+            pcall(hum.SetStateEnabled, hum, st, false)
+        end
+        if not Config.FlyEnabled then
+            pcall(hum.SetStateEnabled, hum, Enum.HumanoidStateType.PlatformStanding, false)
+        end
+        if CharPhysics.ragdollHum ~= hum then
+            if CharPhysics.ragdollConn then pcall(function() CharPhysics.ragdollConn:Disconnect() end) end
+            CharPhysics.ragdollHum = hum
+            CharPhysics.ragdollConn = hum.StateChanged:Connect(function(_, newState)
+                if not (Config.Active and Config.AntiRagdoll) then return end
+                if newState == Enum.HumanoidStateType.FallingDown
+                    or newState == Enum.HumanoidStateType.Ragdoll
+                    or newState == Enum.HumanoidStateType.Physics
+                    or (newState == Enum.HumanoidStateType.PlatformStanding and not Config.FlyEnabled) then
+                    pcall(function()
+                        if not Config.FlyEnabled and hum.PlatformStand then hum.PlatformStand = false end
+                        hum:ChangeState(Enum.HumanoidStateType.Running)
+                        local r = char and char:FindFirstChild("HumanoidRootPart")
+                        if r then
+                            r.AssemblyAngularVelocity = Vector3.zero
+                            local upY = r.CFrame.UpVector.Y
+                            if upY < 0.65 then
+                                local _, yaw = r.CFrame:ToEulerAnglesYXZ()
+                                r.CFrame = CFrame.new(r.Position) * CFrame.Angles(0, (yaw == yaw) and yaw or 0, 0)
+                            end
+                        end
+                    end)
+                end
+            end)
+        end
+    end
+
+    function CharPhysics.stepAntiRagdoll()
+        if not (Config.Active and Config.AntiRagdoll) then return end
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not (hum and hum.Health > 0 and root) then return end
+        if CharPhysics.ragdollHum ~= hum then
+            CharPhysics.applyAntiRagdoll(true)
+        end
+        -- Never force hum.Sit = false (preserves sitting on gym benches/machines!)
+        if not Config.FlyEnabled and hum.PlatformStand then
+            pcall(function() hum.PlatformStand = false end)
+        end
+        local curSt = hum:GetState()
+        if curSt == Enum.HumanoidStateType.FallingDown
+            or curSt == Enum.HumanoidStateType.Ragdoll
+            or curSt == Enum.HumanoidStateType.Physics
+            or (curSt == Enum.HumanoidStateType.PlatformStanding and not Config.FlyEnabled) then
+            pcall(function()
+                hum:ChangeState(Enum.HumanoidStateType.Running)
+                root.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
+        -- Auto-right character if knocked tilted (unless seated or flying)
+        if not Config.FlyEnabled and not Config.AutoKillBoss and not hum.Sit then
+            if root.CFrame.UpVector.Y < 0.60 then
+                local _, yaw = root.CFrame:ToEulerAnglesYXZ()
+                pcall(function()
+                    root.AssemblyAngularVelocity = Vector3.zero
+                    root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, (yaw == yaw) and yaw or 0, 0)
+                end)
+            end
+        end
+    end
+
+    function CharPhysics.setAntiFling(on)
+        if not on then
+            for part, origCollide in pairs(CharPhysics.antiFlingBackup) do
+                pcall(function() if part and part.Parent then part.CanCollide = origCollide end end)
+                CharPhysics.antiFlingBackup[part] = nil
+            end
+            return
+        end
+        -- Immediately disable CanCollide on all other players' characters so fling exploiters pass cleanly through
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= Player and other.Character then
+                for _, d in ipairs(other.Character:GetDescendants()) do
+                    if d:IsA("BasePart") then
+                        if CharPhysics.antiFlingBackup[d] == nil then
+                            CharPhysics.antiFlingBackup[d] = d.CanCollide
+                        end
+                        if d.CanCollide then d.CanCollide = false end
+                    end
+                end
+            end
+        end
+    end
+
+    function CharPhysics.stepAntiFling()
+        if not (Config.Active and Config.AntiFling) then return end
+        local now = M.clock()
+        if (now - CharPhysics.lastOtherPlrSweep) >= 0.40 then
+            CharPhysics.lastOtherPlrSweep = now
+            CharPhysics.setAntiFling(true)
+        end
+
+        local char = Player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (root and hum and hum.Health > 0) then return end
+
+        -- Purge foreign fling physics movers injected into our character (preserve our own Fly BodyVelocity/BodyGyro!)
+        for _, ch in ipairs(root:GetChildren()) do
+            if FOREIGN_MOVER_CLASSES[ch.ClassName] and ch ~= CharPhysics.bodyVel and ch ~= CharPhysics.bodyGyro then
+                pcall(function() ch:Destroy() end)
+            end
+        end
+
+        -- Clamp extreme spin / velocity spikes
+        local okV, linVel = pcall(function() return root.AssemblyLinearVelocity end)
+        local okA, angVel = pcall(function() return root.AssemblyAngularVelocity end)
+        local vMag = (okV and linVel) and linVel.Magnitude or 0
+        local aMag = (okA and angVel) and angVel.Magnitude or 0
+
+        if aMag > 16 then
+            pcall(function() root.AssemblyAngularVelocity = Vector3.zero end)
+            pcall(function() root.RotVelocity = Vector3.zero end)
+        end
+
+        if Config.AutoKillBoss or CharPhysics.freezeEnabled then
+            return
+        end
+
+        local wsLim = (Config.WalkSpeedEnabled and M.min(tonumber(Config.WalkSpeedValue) or 100, 1500) or 100) * 1.8
+        local flyLim = (Config.FlyEnabled and M.min(tonumber(Config.FlySpeed) or 80, 2500) or 80) * 1.6
+        local maxLegalSpeed = M.max(175, wsLim, flyLim)
+
+        if vMag <= (maxLegalSpeed * 0.65) and aMag <= 10 and root.Position.Y > -80 then
+            CharPhysics.lastSafeRootCF = root.CFrame
+        elseif vMag > maxLegalSpeed or root.Position.Y < -140 then
+            CharPhysics.antiFlingBlocked += 1
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                root.Velocity = Vector3.zero
+                root.RotVelocity = Vector3.zero
+            end)
+            if CharPhysics.lastSafeRootCF and (root.Position.Y < -120 or (root.Position - CharPhysics.lastSafeRootCF.Position).Magnitude > 48) then
+                local sp = CharPhysics.lastSafeRootCF.Position
+                local _, yaw = CharPhysics.lastSafeRootCF:ToEulerAnglesYXZ()
+                pcall(function()
+                    root.CFrame = CFrame.new(sp) * CFrame.Angles(0, (yaw == yaw) and yaw or 0, 0)
+                end)
             end
         end
     end
@@ -13499,28 +13245,6 @@ local UIBuilders = {}
             refreshOverlordUI()
         end)
 
-        createToggle(P, "Strength", "🎄 Xmas Machine Fast Rep (Auto-Detect)", "XmasMachineFastRep", nil, function(on)
-            if not on and Remotes.XmasMachine then Remotes.XmasMachine.resetSession() end
-        end)
-        local copyXmasBtn = UILib.new("TextButton", {
-            Size = UDim2.new(1, -6, 0, 22), BackgroundColor3 = Color3.fromRGB(22, 42, 48),
-            BackgroundTransparency = Runtime.UI.HasBgImage and 0.45 or 0,
-            Text = "📋 Copy Xmas Machine Remotes / Info", TextColor3 = Theme.CyberCyan,
-            Font = Enum.Font.GothamBold, TextSize = 8, LayoutOrder = nextOrder(), ZIndex = 4,
-        }, P)
-        UILib.corner(copyXmasBtn, UDim.new(0, 6)); UILib.stroke(copyXmasBtn, Theme.CyberCyan, 1, 0.45); UILib.attachPressSpring(copyXmasBtn)
-        copyXmasBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
-            if Remotes.XmasMachine then
-                local okC = Remotes.XmasMachine.copyDebugReport()
-                copyXmasBtn.Text = okC and "✅ Copied Xmas Info to Clipboard!" or "✅ Printed Xmas Info to Console!"
-                task.delay(1.8, function()
-                    if copyXmasBtn and copyXmasBtn.Parent then
-                        copyXmasBtn.Text = "📋 Copy Xmas Machine Remotes / Info"
-                    end
-                end)
-            end
-        end)
         createToggle(P, "Strength", "Anti-Lag Popups & VFX Shield", "RepAntiLag", nil, function(on)
             Perf.syncRepPopupShield()
             if on then task.defer(Perf.sweepRepPopups) end
@@ -13820,7 +13544,7 @@ local UIBuilders = {}
         end
 
         buildBossCategorySection(1, "🏖️ Beach Bosses (Common → Rainbow · Auto All = Beach Only)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
-        buildBossCategorySection(3, "🎄 Christmas Event Bosses (5 Event Bosses · Single Target)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
+        buildBossCategorySection(3, "🎄 Christmas Event (5 Bosses + Gingerbread Wanderer + Power Auto All)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
         refreshBossChoiceHighlights()
 
         SelectorToggleBtn.MouseButton1Click:Connect(function()
@@ -13960,7 +13684,13 @@ local UIBuilders = {}
 
     function UIBuilders.Misc(P, ctx)
         local createStatusLabel, createToggle, createNumberInput = ctx.createStatusLabel, ctx.createToggle, ctx.createNumberInput
-        createStatusLabel(P, "Character Physics, Movement & Size Overrides", Theme.CyberCyan, false, 9)
+        createStatusLabel(P, "Character Protection, Physics, Movement & Size Overrides", Theme.CyberCyan, false, 9)
+        createToggle(P, "Misc", "🛡️ Anti-Ragdoll (No Random Falls)", "AntiRagdoll", nil, function(on)
+            CharPhysics.applyAntiRagdoll(on)
+        end)
+        createToggle(P, "Misc", "🛡️ Anti-Fling (Collision + Velocity Shield)", "AntiFling", nil, function(on)
+            CharPhysics.setAntiFling(on)
+        end)
         createToggle(P, "Misc", "Fly", "FlyEnabled", nil, function(on) if not on then CharPhysics.destroyFly() end end)
         createNumberInput(P, "Fly Speed", "FlySpeed", 0, nil, true)
         createToggle(P, "Misc", "Walk on Water", "WalkOnWater", nil, CharPhysics.setWalkOnWater)
@@ -14431,6 +14161,8 @@ local function startLoops()
         end))
     end
     if Player.Character then watchCharacter(Player.Character) end
+    if Config.AntiRagdoll then task.defer(CharPhysics.applyAntiRagdoll, true) end
+    if Config.AntiFling then task.defer(CharPhysics.setAntiFling, true) end
 
     Core.track(Player.CharacterAdded:Connect(function(newChar)
         Combat.char = nil; Combat.joints = {}; Combat.origC0 = {}
@@ -14438,6 +14170,8 @@ local function startLoops()
         Combat.lastTargetScan = -100; Combat.lastDeepScan = -100
         CharPhysics.bodyVel = nil; CharPhysics.bodyGyro = nil
         CharPhysics.trackedHum = nil; CharPhysics.trackedSizeChar = nil; CharPhysics.scaleBackup = {}
+        CharPhysics.ragdollHum = nil; CharPhysics.lastSafeRootCF = nil
+        if CharPhysics.ragdollConn then pcall(function() CharPhysics.ragdollConn:Disconnect() end); CharPhysics.ragdollConn = nil end
         CharPhysics.freezeCF = nil; CharPhysics.freezeChar = nil; CharPhysics.freezeAnchoredBackup = nil
         BossEngine.lastHoverCF = nil; BossEngine.tweenStartPos = nil; BossEngine.hasLandedOnHead = false; BossEngine.noClipChar = nil
         BossEngine.evadingAOE = false; BossEngine.evadeHoldCF = nil; BossEngine.arenaCenter = nil; BossEngine.dodgeEscapeDir = nil; BossEngine.evadeUntil = 0; BossEngine.aoeFlagUntil = 0
@@ -14445,6 +14179,8 @@ local function startLoops()
         BossEngine.currentTargetObj = nil; BossEngine.prevEngagedModel = nil; BossEngine.prevEngagedHP = nil
         Remotes.lastScan = -100
         if Config.HideNameEnabled then task.defer(Visuals.refreshHideNames) end
+        if Config.AntiRagdoll then task.defer(CharPhysics.applyAntiRagdoll, true) end
+        if Config.AntiFling then task.defer(CharPhysics.setAntiFling, true) end
         if Config.SizeEnabled then task.defer(CharPhysics.applySize) end
         if CharPhysics.freezeEnabled then task.defer(function() CharPhysics.applyFreeze(true) end) end
         watchCharacter(newChar)
@@ -14634,30 +14370,21 @@ local function startLoops()
             end
             Runtime.RepGateOpen = true
 
+            local remote = Remotes.getPrimaryMuscle()
+            if not (remote and remote.Parent) then return end
+
             local nowT = M.clock()
-            local xmasSeated = (Remotes.XmasMachine ~= nil) and Remotes.XmasMachine.getSeatedContext(nowT) or false
-            local remote = nil
-            if not xmasSeated then
-                remote = Remotes.getPrimaryMuscle()
-                if not (remote and remote.Parent) then return end
-                remote = runRepCalibration(remote, nowT)
-                if not (remote and remote.Parent) then return end
-            end
+            remote = runRepCalibration(remote, nowT)
+            if not (remote and remote.Parent) then return end
 
             local safeDt = (dt == dt and dt > 0) and M.min(dt, 0.05) or 0.01667
             if carryRemainder ~= carryRemainder or carryRemainder < 0 then carryRemainder = 0 end
 
-            local isFunc, fireFn, argCount, arg1, arg2 = false, nil, 0, nil, nil
-            if not xmasSeated then
-                isFunc = remote:IsA("RemoteFunction")
-                fireFn = isFunc and remote.InvokeServer or remote.FireServer
-                local variant = Remotes.argVariants[Remotes.variantByRemote[remote] or 1]
-                argCount = variant and #variant or 0
-                arg1, arg2 = variant and variant[1] or nil, variant and variant[2] or nil
-            end
-            local function isRepTokenAlive()
-                return Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep
-            end
+            local isFunc = remote:IsA("RemoteFunction")
+            local fireFn = isFunc and remote.InvokeServer or remote.FireServer
+            local variant = Remotes.argVariants[Remotes.variantByRemote[remote] or 1]
+            local argCount = variant and #variant or 0
+            local arg1, arg2 = variant and variant[1] or nil, variant and variant[2] or nil
             local jumpMult = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 100)
             local budgetSec = Perf.frameBudgetSec
 
@@ -14752,20 +14479,11 @@ local function startLoops()
                             or ((targetPerSec >= 1500) and 0.0055 or M.clamp(budgetSec * 2.2, 0.0028, 0.0045))
                     end
                     local rfCap = M.clamp(needed, 1, guardOn and 80 or 160)
-                    if xmasSeated then
-                        done, trippedPing = Remotes.XmasMachine.stepBurst(
-                            needed, baseSlice, rfCap, nowT, readInstantPingMs,
-                            guardOn and FAST_REP_PING_STOP_MS or nil,
-                            guardOn and FAST_REP_SEND_SPIKE_KBPS or nil,
-                            isRepTokenAlive
-                        )
-                    else
-                        done, trippedPing = fireRepBatch(
-                            remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap,
-                            guardOn and FAST_REP_PING_STOP_MS or nil,
-                            guardOn and FAST_REP_SEND_SPIKE_KBPS or nil
-                        )
-                    end
+                    done, trippedPing = fireRepBatch(
+                        remote, isFunc, fireFn, argCount, arg1, arg2, needed, baseSlice, rfCap,
+                        guardOn and FAST_REP_PING_STOP_MS or nil,
+                        guardOn and FAST_REP_SEND_SPIKE_KBPS or nil
+                    )
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
 
@@ -14865,11 +14583,7 @@ local function startLoops()
                 local done = 0
                 if toFire > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
                     local aiBudget = M.clamp(budgetSec * 1.5, 0.0014, 0.0032)
-                    if xmasSeated then
-                        done = Remotes.XmasMachine.stepBurst(toFire, aiBudget, 24, nowT, readInstantPingMs, nil, nil, isRepTokenAlive)
-                    else
-                        done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, toFire, aiBudget, 24, nil, nil)
-                    end
+                    done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, toFire, aiBudget, 24, nil, nil)
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
                 local rem = exactQuota - done
@@ -14882,12 +14596,7 @@ local function startLoops()
                 local steps = M.floor(autoRepAcc)
                 if steps > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
                     autoRepAcc -= steps
-                    local done
-                    if xmasSeated then
-                        done = Remotes.XmasMachine.stepBurst(steps, 0.0020, 8, nowT, readInstantPingMs, nil, nil, isRepTokenAlive)
-                    else
-                        done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, steps, 0.0020, 8, nil, nil)
-                    end
+                    local done = fireRepBatch(remote, isFunc, fireFn, argCount, arg1, arg2, steps, 0.0020, 8, nil, nil)
                     if done > 0 then Telemetry.recordEvent(Telemetry.repTracker, done) end
                 end
             end
@@ -14941,12 +14650,6 @@ local function startLoops()
                 elseif Config.FastRep and Config.RepPingGuard ~= false and (Telemetry.fastRepState == "PING-PAUSE" or Telemetry.fastRepState == "PREDICT-PAUSE") then
                     local pauseTag = (Telemetry.fastRepState == "PREDICT-PAUSE") and "Pre-Spike Drain (<300ms)" or "Ping Pause (Resumes <300ms)"
                     setLbl(UI.strStatus, M.fmtStr("Status: %s | Ping: %d ms", pauseTag, Telemetry.rawPing > 0 and Telemetry.rawPing or Telemetry.livePing), Theme.Yellow)
-                elseif Remotes.XmasMachine and Remotes.XmasMachine.active then
-                    local xm = Remotes.XmasMachine
-                    local pDisp = xm.livePower and Core.fmtCompact(xm.livePower) or "--"
-                    local rateDisp = (xm.powerPerSec and xm.powerPerSec > 0) and M.fmtStr(" (+%s/s · %.1f hits/s)", Core.fmtCompact(xm.powerPerSec), xm.popupRatePerSec or 0) or ""
-                    local col = (xm.verdict == "BOOSTED") and Theme.Green or ((xm.verdict == "SERVER-SYNC" or xm.verdict == "SERVER-CAPPED") and Theme.Yellow or Theme.CyberCyan)
-                    setLbl(UI.strStatus, M.fmtStr("🎄 %s | Power: %s%s | %d ms", tostring(xm.statusLabel), pDisp, rateDisp, Telemetry.livePing), col)
                 else
                     local isOpen = Config.FastRep and (Config.RepLimiterOpen or tonumber(Config.RepSpeed) == M.huge)
                     local rDisp = isOpen and ("Inf (" .. Core.fmtCompact(smoothRepRate) .. ")") or Core.fmtExactInt(M.floor(smoothRepRate + 0.5))
@@ -15143,8 +14846,12 @@ local function startLoops()
                 HudSmooth.bossDmg = smoothNum(HudSmooth.bossDmg, BossEngine.damageDealt, hudDt, 16, true)
                 HudSmooth.bossDps = smoothNum(HudSmooth.bossDps, BossEngine.liveDps, hudDt, 10, false)
                 local tgtName = BossEngine.currentBossModel and BossEngine.currentBossModel.Name or tostring(Config.SelectedBoss)
-                setLbl(UI.bossDamageLine, M.fmtStr("Boss Damage: %s (DPS: %s/s) | Targeted: %s",
-                    Core.fmtCompact(HudSmooth.bossDmg), Core.fmtCompact(HudSmooth.bossDps), tgtName))
+                local pwrTag = ""
+                if Config.SelectedBoss == "All Christmas Bosses (Auto)" and BossEngine.readChristmasPower then
+                    pwrTag = M.fmtStr(" (Pwr: %s)", Core.fmtCompact(BossEngine.readChristmasPower()))
+                end
+                setLbl(UI.bossDamageLine, M.fmtStr("Boss Damage: %s (DPS: %s/s) | Targeted: %s%s",
+                    Core.fmtCompact(HudSmooth.bossDmg), Core.fmtCompact(HudSmooth.bossDps), tgtName, pwrTag))
             end
             if UI.bossChargeLine then
                 local nowC = now or M.clock()
@@ -15231,6 +14938,8 @@ local function startLoops()
             if (Config.FastRep or Config.AIFastRep) and Runtime.RepGateOpen then
                 stepRepEngine(stepDt)
             end
+            if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
+            if Config.AntiFling then CharPhysics.stepAntiFling() end
             if Config.AutoKillBoss then BossEngine.maintainHold() end
             if CharPhysics.freezeEnabled and not Config.AutoKillBoss then CharPhysics.stepFreeze() end
             if Config.AutoPunch or Config.AutoKillBoss or Combat.swingProgress < 1 then
@@ -15539,6 +15248,8 @@ local function startLoops()
                     Perf.realCyclesThisSec += M.min(activeJump - 1, 20)
                 end
 
+                if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
+                if Config.AntiFling then CharPhysics.stepAntiFling() end
                 if Config.AutoKillBoss then
                     BossEngine.step(dt)
                 end
@@ -15632,7 +15343,6 @@ end
 local function resetAllFeaturesToNormal()
     for k in pairs(Runtime.SessionTokens) do Runtime.SessionTokens[k] += 1 end
     Core.forceKillAllRepWorkers()
-    if Remotes.XmasMachine then Remotes.XmasMachine.resetSession() end
     for k, v in pairs(DefaultConfig) do Config[k] = v end
     RewardEngine.isWheelSpinning = false
     RewardEngine.questPassBusy = false
@@ -15665,6 +15375,8 @@ local function resetAllFeaturesToNormal()
     Perf.frameBudgetSec = 0.0016
     Perf.activeWorkers = 2
     Perf.aiSchedulerMode = "Standard"
+    pcall(CharPhysics.applyAntiRagdoll, false)
+    pcall(CharPhysics.setAntiFling, false)
     pcall(CharPhysics.applyFreeze, false)
     pcall(CharPhysics.destroyFly)
     pcall(CharPhysics.setWalkOnWater, false)
@@ -15747,7 +15459,6 @@ destroyAll = function()
     teardownUIOnly()
     if Runtime.SoundContainer then pcall(function() Runtime.SoundContainer:Destroy() end) end
     Runtime.MeowSounds = {}
-    Env.__YUI_ML_XMAS_SPY_HANDLER = nil
     Env.YuiHubEA = nil
     _yuiReleaseSingletonLock()
 end
