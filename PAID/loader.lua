@@ -4854,6 +4854,8 @@ local BossEngine = {
     lastTrackedBossParent = nil,
     lastTrackedBossCategory = "beach",
     lastTrackedWasWanderer = false,
+    lastWandererKillPos = nil,
+    lastWandererKillTime = -100,
     dealtDamageToTracked = false,
     lastKillTime = -100,
     collectingKeyDrop = false,
@@ -6867,8 +6869,9 @@ local BossEngine = {
                 if tool.Parent ~= char then pcall(function() tool.Parent = char end) end
             end
             local now = M.clock()
-            -- When muscleEvent is present, throttle tool:Activate() to 0.35s for BOTH Boss & AutoPunch (eliminates client Punch LocalScript VFX/audio lag!)
-            local actCd = m and 0.35 or (focusBoss and 0.16 or 0.14)
+            -- Keep 0.08s active swing window on Bosses (proven v38 hit registration for Event & Beach bosses),
+            -- while keeping AutoPunch at 0.30s so client Punch LocalScript doesn't flood VFX/audio!
+            local actCd = focusBoss and 0.08 or (m and 0.30 or 0.14)
             if now - lastActivate >= actCd then
                 lastActivate = now
                 pcall(tool.Activate, tool)
@@ -6883,20 +6886,27 @@ local BossEngine = {
             end
         end
         if not skipAnim then
-            triggerVisualSwing(char, hum, tool, focusBoss and 150 or 140)
+            triggerVisualSwing(char, hum, tool, focusBoss and 180 or 140)
         end
 
+        local dualRealBoss = focusBoss and focusBoss.hasDamageHitbox == true
         if m then
             if m:IsA("RemoteFunction") then
                 if Combat.rfInFlight[m] == nil then
                     Combat.rfInFlight[m] = true
                     task.spawn(function()
                         pcall(m.InvokeServer, m, "punch", handArg)
+                        if dualRealBoss then
+                            pcall(m.InvokeServer, m, "punch", isRightHand and "leftHand" or "rightHand")
+                        end
                         Combat.rfInFlight[m] = nil
                     end)
                 end
             else
                 pcall(m.FireServer, m, "punch", handArg)
+                if dualRealBoss then
+                    pcall(m.FireServer, m, "punch", isRightHand and "leftHand" or "rightHand")
+                end
             end
         end
         if #Remotes.punchRemotes > 0 then
@@ -6963,15 +6973,18 @@ local BossEngine = {
                         local hitParts = bObj.hitParts
                         local pCount = #hitParts
                         if pCount > 0 then
-                            -- Touch top 2 priority hit parts (BossDamageHitbox + Head/Root) in both touch directions for 100% Event & Beach hit registration!
+                            -- Touch top 2 priority hit parts against BOTH hand (hitter) AND HumanoidRootPart (root)
+                            -- so Event Bosses register 100% of hits even when character Size is tiny/shrunk!
                             local maxTouches = M.min(pCount, 2)
                             for ti = 1, maxTouches do
                                 local tgt = hitParts[ti]
                                 if tgt and tgt.Parent then
                                     pcall(firetouchinterest, tgt, hitter, 0)
                                     pcall(firetouchinterest, tgt, hitter, 1)
-                                    pcall(firetouchinterest, hitter, tgt, 0)
-                                    pcall(firetouchinterest, hitter, tgt, 1)
+                                    if focusBoss and root ~= hitter then
+                                        pcall(firetouchinterest, tgt, root, 0)
+                                        pcall(firetouchinterest, tgt, root, 1)
+                                    end
                                 end
                             end
                         end
@@ -8227,14 +8240,14 @@ local BossEngine = {
         local isWandHb = (target.isWanderer == true)
         local isXmasHb = (target.category == "christmas") and not isWandHb
         local spanXZ = isWandHb
-            and M.clamp(M.max(bodySpan * 1.8, 24), 22, 38)
+            and M.clamp(M.max(bodySpan * 2.0, 28), 26, 42)
             or (isXmasHb
-                and M.clamp(M.max(bodySpan * 1.5, 28), 26, 44)
+                and M.clamp(M.max(bodySpan * 1.8, 36), 34, 54)
                 or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210))
         local spanY = isWandHb
-            and M.clamp(M.max(bodyHeight + 12, 24), 22, 36)
+            and M.clamp(M.max(bodyHeight + 16, 28), 26, 42)
             or (isXmasHb
-                and M.clamp(M.max(bodyHeight + 22, 34), 34, 52)
+                and M.clamp(M.max(bodyHeight + 28, 44), 42, 64)
                 or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
@@ -9541,30 +9554,27 @@ local BossEngine = {
             return true
         end
 
-        -- 1. Fire native executor fireproximityprompt (both zero-hold and native-hold forms)
-        if fireproximityprompt then
+        if origHold <= 0.05 then
+            -- Instant (0s hold) prompt: fire native executor + signals + InputHoldBegin/End
+            if fireproximityprompt then
+                pcall(fireproximityprompt, pp)
+                pcall(fireproximityprompt, pp, 1)
+            end
             pcall(function()
-                pp.HoldDuration = 0
-                fireproximityprompt(pp)
-                pp.HoldDuration = origHold
-                fireproximityprompt(pp, 1)
-                fireproximityprompt(pp)
+                firePromptSignals(pp.PromptButtonHoldBegan, Player)
+                firePromptSignals(pp.Triggered, Player)
+                firePromptSignals(pp.PromptButtonHoldEnded, Player)
+                pp:InputHoldBegin()
+                pp:InputHoldEnd()
             end)
-        end
-
-        -- 2. Fire Roblox ProximityPrompt signals directly (PromptButtonHoldBegan -> Triggered -> PromptButtonHoldEnded)
-        pcall(function()
-            firePromptSignals(pp.PromptButtonHoldBegan, Player)
-            firePromptSignals(pp.Triggered, Player)
-            firePromptSignals(pp.PromptButtonHoldEnded, Player)
-        end)
-
-        -- 3. Run full uninterrupted native InputHoldBegin -> Hold -> InputHoldEnd + VirtualInputManager [E] hold!
-        if pp and pp.Parent and pp.Enabled then
-            local holdSec = M.clamp(origHold + 0.16, 0.30, 2.20)
-            BossEngine.promptHoldBusyUntil[pp] = curT + holdSec + 0.12
+        else
+            -- Hold prompt (e.g. [E] Normal Key / Pick up): NEVER overwrite HoldDuration=0 (server rejects early Triggered)!
+            -- Run ONE clean uninterrupted native InputHoldBegin + [E] hold for the full origHold duration, then InputHoldEnd!
+            local holdSec = M.clamp(origHold + 0.16, 0.25, 2.50)
+            BossEngine.promptHoldBusyUntil[pp] = curT + holdSec + 0.25
             pcall(function()
                 pp.HoldDuration = origHold
+                firePromptSignals(pp.PromptButtonHoldBegan, Player)
                 pp:InputHoldBegin()
             end)
             local kc = nil
@@ -9580,10 +9590,14 @@ local BossEngine = {
             task.delay(holdSec, function()
                 if pp and pp.Parent then
                     pcall(pp.InputHoldEnd, pp)
-                    if fireproximityprompt then
-                        pcall(fireproximityprompt, pp)
+                    pcall(firePromptSignals, pp.PromptButtonHoldEnded, Player)
+                    if attemptNum >= 2 then
+                        if fireproximityprompt then
+                            pcall(fireproximityprompt, pp, 1)
+                            pcall(fireproximityprompt, pp)
+                        end
+                        pcall(firePromptSignals, pp.Triggered, Player)
                     end
-                    pcall(firePromptSignals, pp.Triggered, Player)
                 end
                 if vim and kc then
                     pcall(vim.SendKeyEvent, vim, false, kc, false, game)
@@ -9862,14 +9876,19 @@ local BossEngine = {
                 -- Always enter post-kill reward/chest collection phase right after killing a boss or Gingerbread Wanderer!
                 if actuallyDead or likelyKilledOnDespawn then
                     BossEngine.lastKillTime = now
+                    local wasWandKill = (BossEngine.lastTrackedWasWanderer == true)
+                    if wasWandKill then
+                        BossEngine.lastWandererKillTime = now
+                        BossEngine.lastWandererKillPos = BossEngine.lastBossDeathPos or root.Position
+                    end
                     BossEngine.collectingChest = true
-                    BossEngine.collectingKeyDrop = (BossEngine.lastTrackedWasWanderer == true)
+                    BossEngine.collectingKeyDrop = wasWandKill
                     BossEngine.chestCollectCategory = BossEngine.lastTrackedBossCategory or "beach"
                     BossEngine.chestDidSeedForKill = false
                     BossEngine.postClaimCheckUntil = 0
                     BossEngine.lastArenaCenter = BossEngine.arenaCenter or BossEngine.lastBossDeathPos
                     local isXmasChestWait = (BossEngine.chestCollectCategory == "christmas")
-                    BossEngine.chestWaitUntil = now + (BossEngine.collectingKeyDrop and 12.0 or (isXmasChestWait and 6.5 or 4.5))
+                    BossEngine.chestWaitUntil = now + (wasWandKill and 14.0 or (isXmasChestWait and 6.5 or 4.5))
                     BossEngine.chestFoundAt = 0
                     BossEngine.chestTriggerCount = 0
                     BossEngine.chestLastScanT = -100
@@ -10662,21 +10681,22 @@ local BossEngine = {
             end
             if BossEngine.xmasLiftModel ~= target.model then
                 BossEngine.xmasLiftModel = target.model
-                -- Hover inside BossDamageHitbox & server reach (~8..13 studs above head top) so every punch lands on frame 1!
-                local defaultHigh = M.clamp(headHalfH + 7.5 + (bodySpan * 0.08), 8.0, 13.0)
+                -- Hover right on top of the boss's head inside BossDamageHitbox (2.0..5.0 studs above head top)
+                -- so shrunk AND full-size avatars connect on the very first punch!
+                local defaultHigh = M.clamp(headHalfH + 1.5, 2.0, 5.0)
                 BossEngine.xmasCurLift = BossEngine.xmasLiftCache[bKey] or defaultHigh
                 BossEngine.lastHitConfirmedAt = now
                 BossEngine.lastLiftAdjustAt = now
             end
 
             -- LIVE SERVER-REACH AUTO-CALIBRATION:
-            -- If 0.35s passes with zero boss HP drop while landed, smoothly step down 3.5 studs until punches connect!
+            -- If 0.30s passes with zero boss HP drop while landed, step down inside torso/hitbox until punches connect!
             if BossEngine.hasLandedOnHead and not curPending and curMax > 0 and curHP > 0 then
                 local sinceHit = now - (BossEngine.lastHitConfirmedAt or now)
                 local sinceAdj = now - (BossEngine.lastLiftAdjustAt or 0)
-                if sinceHit >= 0.35 and sinceAdj >= 0.30 then
+                if sinceHit >= 0.30 and sinceAdj >= 0.25 then
                     BossEngine.lastLiftAdjustAt = now
-                    BossEngine.xmasCurLift = M.max(-5.0, (BossEngine.xmasCurLift or 10.0) - 3.5)
+                    BossEngine.xmasCurLift = M.max(-8.0, (BossEngine.xmasCurLift or 3.0) - 3.0)
                     if BossEngine.xmasLiftCache[bKey] and BossEngine.xmasCurLift < BossEngine.xmasLiftCache[bKey] then
                         BossEngine.xmasLiftCache[bKey] = nil
                     end
@@ -16725,20 +16745,39 @@ local function startLoops()
             or nl:find("pickup", 1, true) or nl:find("token", 1, true) or nl:find("bag", 1, true)) ~= nil
     end
 
+    local function isKeyTextMatch(rawTxt)
+        if type(rawTxt) ~= "string" or rawTxt == "" then return false end
+        local tl = rawTxt:gsub("<[^>]+>", " "):lower()
+        if tl:find("defeat", 1, true) or tl:find("house", 1, true) or tl:find("locked", 1, true) then
+            return false
+        end
+        return (tl:find("normal key", 1, true) or tl:find("special key", 1, true)
+            or tl:find("golden key", 1, true) or tl:find("%f[%a]key%f[%A]")
+            or tl:find("pick up", 1, true) or tl:find("wanderer", 1, true)) ~= nil
+    end
+
     local function recordLiveDropCandidate(inst, pp, cd, tt, forceKeyDrop)
         if not Config.AutoKillBoss then return end
         local nowD = M.clock()
+        local recentWandKill = (nowD - (BossEngine.lastWandererKillTime or -100)) <= 20.0
         local isWandCtx = (forceKeyDrop == true)
+            or recentWandKill
             or BossEngine.collectingKeyDrop
             or BossEngine.lastTrackedWasWanderer
             or (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
-        local isPostKillWin = BossEngine.collectingChest or ((nowD - (BossEngine.lastKillTime or -100)) <= 12.0)
+        local isPostKillWin = BossEngine.collectingChest or ((nowD - (BossEngine.lastKillTime or -100)) <= 14.0)
         if not (isWandCtx or isPostKillWin) then return end
         local myChar = Player.Character
         if myChar and inst:IsDescendantOf(myChar) then return end
 
         local part = inst:IsA("BasePart") and inst or inst:FindFirstAncestorOfClass("BasePart")
+        if not part and inst:IsA("BillboardGui") and inst.Adornee then
+            part = inst.Adornee:IsA("BasePart") and inst.Adornee or inst.Adornee:FindFirstChildWhichIsA("BasePart", true)
+        end
         local host = inst:IsA("Model") and inst or inst:FindFirstAncestorOfClass("Model")
+        if not host and part then
+            host = part:FindFirstAncestorOfClass("Model")
+        end
         if not part and host and host:IsA("Model") then
             part = host.PrimaryPart or host:FindFirstChildWhichIsA("BasePart", true)
         end
@@ -16748,10 +16787,11 @@ local function startLoops()
         host = host or part
         if not (host and part and part.Parent) then return end
 
-        local refPos = BossEngine.lastBossDeathPos
+        local refPos = BossEngine.lastWandererKillPos
+            or BossEngine.lastBossDeathPos
             or (BossEngine.currentTargetObj and BossEngine.currentTargetObj.part and BossEngine.currentTargetObj.part.Parent and BossEngine.currentTargetObj.part.Position)
             or (myChar and myChar:FindFirstChild("HumanoidRootPart") and myChar.HumanoidRootPart.Position)
-        if not refPos or (part.Position - refPos).Magnitude > 260 then return end
+        if not refPos or (part.Position - refPos).Magnitude > 300 then return end
 
         local hl = host.Name:lower()
         if hl:find("tree", 1, true) or hl:find("snow", 1, true) or hl:find("floor", 1, true)
@@ -16809,13 +16849,36 @@ local function startLoops()
                 end
             end
             return
+        elseif cn == "TextLabel" then
+            if Config.AutoKillBoss then
+                local checkLbl = function()
+                    if not (d and d.Parent) then return end
+                    if d:FindFirstAncestorOfClass("BillboardGui") and isKeyTextMatch(d.Text) then
+                        recordLiveDropCandidate(d, nil, nil, nil, true)
+                    end
+                end
+                if isKeyTextMatch(d.Text) then
+                    checkLbl()
+                else
+                    task.defer(checkLbl)
+                end
+            end
+            return
         end
 
         if cn == "ProximityPrompt" then
             BossEngine.knownChestPrompts[d] = true
             if Config.AutoKillBoss then
                 BossEngine.recentChestPrompts[d] = M.clock()
-                recordLiveDropCandidate(d, d, nil, nil)
+                local isKeyPp = isKeyTextMatch(d.ObjectText) or isKeyTextMatch(d.ActionText) or isDropKeywordName(d.Name:lower())
+                recordLiveDropCandidate(d, d, nil, nil, isKeyPp)
+                -- Re-check after 1 tick once Roblox replicates ObjectText = "Normal Key" / "Special Key"
+                task.defer(function()
+                    if d and d.Parent and Config.AutoKillBoss then
+                        local defKey = isKeyTextMatch(d.ObjectText) or isKeyTextMatch(d.ActionText) or isDropKeywordName(d.Name:lower())
+                        recordLiveDropCandidate(d, d, nil, nil, defKey)
+                    end
+                end)
                 BossEngine.chestLastScanT = -100
             end
             return
