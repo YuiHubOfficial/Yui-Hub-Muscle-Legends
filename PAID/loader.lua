@@ -4698,6 +4698,10 @@ local Perf = {
     jumpAppliedQuality = false,
     jumpAppliedShadows = false,
     jumpAppliedDecor = false,
+    jumpAppliedEnv = false,
+    jumpAppliedVfx = false,
+    jumpVfxGen = 0,
+    fpsCapReassertFails = 0,
     potatoGen = 0,
     lastSweepT = 0,
 }
@@ -11909,14 +11913,19 @@ end)()
         end
 
         Perf.desiredFpsCap = execCap
+        Perf.fpsCapReassertFails = 0
 
-        -- Step 1: Raise native Roblox UserGameSettings FIRST (clamped <= 240 so Roblox never rejects or clamps setfpscap after!)
+        -- Step 1: Raise native Roblox UserGameSettings ONLY if changed (prevents settings disk-flush micro-stutters!)
         pcall(function()
             local ugs = UserSettings():GetService("UserGameSettings")
             local nativeCap = unlockMode and 240 or M.min(execCap, 240)
-            pcall(function() ugs.FramerateCap = nativeCap end)
+            pcall(function()
+                if ugs.FramerateCap ~= nativeCap then ugs.FramerateCap = nativeCap end
+            end)
             if unlockMode or execCap > 60 then
-                pcall(function() ugs.VSync = false end)
+                pcall(function()
+                    if ugs.VSync ~= false then ugs.VSync = false end
+                end)
             end
         end)
 
@@ -11946,6 +11955,20 @@ end)()
                 end
             end
         end
+        if fnSetFpsCap2 then pcall(fnSetFpsCap2, unlockMode and 0 or execCap) end
+        if fnSetFps then pcall(fnSetFps, unlockMode and 9999 or execCap) end
+    end
+
+    -- Ultra-lightweight FPS cap reassert ONLY (NEVER touches QualityLevel, Lighting, Terrain, or FFlags!)
+    function Perf.reassertFpsCapOnly()
+        local cap = tonumber(Perf.desiredFpsCap)
+        if cap == nil then cap = tonumber(Config.FPSCap) or 240 end
+        local unlockMode = (cap <= 0) or (cap == M.huge) or (cap >= 9999)
+        local execCap = unlockMode and 0 or M.clamp(M.floor(cap), 1, 10000)
+        local fnSetFpsCap = resolveExecFn("setfpscap", setfpscap)
+        local fnSetFpsCap2 = resolveExecFn("set_fps_cap", set_fps_cap)
+        local fnSetFps = resolveExecFn("setfps", setfps)
+        if fnSetFpsCap then pcall(fnSetFpsCap, unlockMode and 0 or execCap) end
         if fnSetFpsCap2 then pcall(fnSetFpsCap2, unlockMode and 0 or execCap) end
         if fnSetFps then pcall(fnSetFps, unlockMode and 9999 or execCap) end
     end
@@ -12188,23 +12211,133 @@ end)()
         end
     end
 
+    local jumpPostBackup = setmetatable({}, {__mode = "k"})
+    local jumpVfxBackup = setmetatable({}, {__mode = "k"})
+    local jumpVfxConn = nil
+    local lastGcPauseApplied, lastGcStepApplied = nil, nil
+
+    local JUMP_VFX_CLASSES = {
+        ParticleEmitter = true, Trail = true, Beam = true, Fire = true,
+        Smoke = true, Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true,
+    }
+
+    local function shedJumpVfxInst(inst)
+        if not (inst and inst.Parent and JUMP_VFX_CLASSES[inst.ClassName]) then return end
+        local myChar = Player.Character
+        if myChar and inst:IsDescendantOf(myChar) then return end
+        local okE, isEn = pcall(function() return inst.Enabled end)
+        if okE and isEn == true then
+            if jumpVfxBackup[inst] == nil then jumpVfxBackup[inst] = true end
+            pcall(function() inst.Enabled = false end)
+        end
+    end
+
+    local function restoreJumpVfx()
+        Perf.jumpVfxGen += 1
+        if jumpVfxConn then
+            pcall(function() jumpVfxConn:Disconnect() end)
+            jumpVfxConn = nil
+        end
+        if Perf.jumpAppliedVfx then
+            Perf.jumpAppliedVfx = false
+            local myGenV = Perf.jumpVfxGen
+            task.spawn(function()
+                local sliceT0, n = M.clock(), 0
+                for inst, origEn in pairs(jumpVfxBackup) do
+                    if myGenV ~= Perf.jumpVfxGen then return end
+                    if inst and inst.Parent and not Config.FPSBoost then
+                        pcall(function() inst.Enabled = origEn end)
+                    end
+                    jumpVfxBackup[inst] = nil
+                    n += 1
+                    if (n % 64 == 0) and (M.clock() - sliceT0 >= 0.0012) then
+                        task.wait()
+                        sliceT0 = M.clock()
+                    end
+                end
+            end)
+        end
+    end
+
+    local function applyJumpVfxShed()
+        if Perf.jumpAppliedVfx or Config.FPSBoost then return end
+        Perf.jumpAppliedVfx = true
+        Perf.jumpVfxGen += 1
+        local myGenV = Perf.jumpVfxGen
+        if not jumpVfxConn then
+            jumpVfxConn = workspace.DescendantAdded:Connect(function(d)
+                if Config.Active and Perf.jumpAppliedVfx and JUMP_VFX_CLASSES[d.ClassName] then
+                    shedJumpVfxInst(d)
+                end
+            end)
+        end
+        -- Time-sliced 1.2ms/frame max pass so enabling high CycleJump NEVER freezes!
+        task.spawn(function()
+            local sliceT0 = M.clock()
+            local desc = workspace:GetDescendants()
+            for idx = 1, #desc do
+                if not Config.Active or not Perf.jumpAppliedVfx or myGenV ~= Perf.jumpVfxGen then return end
+                local d = desc[idx]
+                if JUMP_VFX_CLASSES[d.ClassName] then
+                    shedJumpVfxInst(d)
+                end
+                if (idx % 96 == 0) and (M.clock() - sliceT0 >= 0.0012) then
+                    task.wait()
+                    sliceT0 = M.clock()
+                end
+            end
+        end)
+    end
+
+    local function restoreJumpPostEffects()
+        for pe, origEn in pairs(jumpPostBackup) do
+            if pe and pe.Parent and not Config.FPSBoost then
+                pcall(function() pe.Enabled = origEn end)
+            end
+            jumpPostBackup[pe] = nil
+        end
+    end
+
     function Perf.restoreCycleJump()
         Perf.skipStride = 1
+        restoreJumpVfx()
         pcall(function()
+            restoreJumpPostEffects()
             if Perf.jumpAppliedShadows and not Config.FPSBoost then
-                Lighting.GlobalShadows = OriginalState.GlobalShadows
+                if Lighting.GlobalShadows ~= OriginalState.GlobalShadows then
+                    Lighting.GlobalShadows = OriginalState.GlobalShadows
+                end
             end
             if Perf.jumpAppliedDecor and not Config.FPSBoost then
                 local terrain = workspace:FindFirstChildOfClass("Terrain")
-                if terrain then pcall(function() terrain.Decoration = OriginalState.Decoration end) end
+                if terrain then
+                    pcall(function()
+                        if terrain.Decoration ~= OriginalState.Decoration then
+                            terrain.Decoration = OriginalState.Decoration
+                        end
+                    end)
+                end
+            end
+            if Perf.jumpAppliedEnv and not Config.FPSBoost and not Config.AmbientLightEnabled then
+                Lighting.EnvironmentDiffuseScale = OriginalState.EnvironmentDiffuseScale
+                Lighting.EnvironmentSpecularScale = OriginalState.EnvironmentSpecularScale
             end
             if Perf.jumpAppliedQuality and not Config.FPSBoost then
-                settings().Rendering.QualityLevel = OriginalState.QualityLevel
-                UserSettings():GetService("UserGameSettings").SavedQualityLevel = OriginalState.SavedQualityLevel
+                if settings().Rendering.QualityLevel ~= OriginalState.QualityLevel then
+                    settings().Rendering.QualityLevel = OriginalState.QualityLevel
+                end
+                local ugs = UserSettings():GetService("UserGameSettings")
+                if ugs.SavedQualityLevel ~= OriginalState.SavedQualityLevel then
+                    ugs.SavedQualityLevel = OriginalState.SavedQualityLevel
+                end
+            end
+            if OriginalState.EagerBulkExecution ~= nil then
+                pcall(function() settings().Rendering.EagerBulkExecution = OriginalState.EagerBulkExecution end)
             end
         end)
         Perf.jumpAppliedShadows = false
         Perf.jumpAppliedDecor = false
+        Perf.jumpAppliedEnv = false
         Perf.jumpAppliedQuality = false
         Perf.gpuQualityTag = Config.FPSBoost and "Potato" or "Auto"
     end
@@ -12214,32 +12347,25 @@ end)()
         local cRate = M.clamp(M.floor(tonumber(Config.CycleRate) or 100), 50, 1000)
         local rateRatio = cRate / 100
 
-        -- 1. HARDWARE CYCLE RATE ALLOCATION (CPU Slice, Cores/Workers, RAM/GC Budget, GPU Pipeline)
-        Perf.frameBudgetSec  = M.clamp(0.0016 * rateRatio, 0.0007, 0.0090)
+        -- 1. HARDWARE CYCLE RATE ALLOCATION (Zero-Thrash: NEVER cap native CPU threads or force aggressive GC/EagerBulk!)
+        Perf.frameBudgetSec  = M.clamp(0.0016 * rateRatio, 0.0007, 0.0045)
         Perf.activeWorkers   = M.clamp(M.floor(rateRatio * 1.5 + 0.5), 1, 16)
         Perf.activeCores     = M.clamp(M.floor(2 + rateRatio * 2.0 + 0.5), 2, 16)
-        Perf.gcPauseTarget   = M.clamp(M.floor(220 - rateRatio * 14), 95, 220)
-        Perf.gcStepMulTarget = M.clamp(M.floor(150 + rateRatio * 30), 120, 450)
+        -- Gentle Lua GC tuning (high pause, low stepmul -> prevents GC CPU stalls during FPS Jump!)
+        Perf.gcPauseTarget   = M.clamp(M.floor(215 - rateRatio * 4), 175, 220)
+        Perf.gcStepMulTarget = M.clamp(M.floor(130 + rateRatio * 6), 120, 185)
         Perf.ramBudgetMb     = M.clamp(M.floor(1600 - rateRatio * 70), 650, 1600)
 
-        pcall(function()
-            collectgarbage("setpause", Perf.gcPauseTarget)
-            collectgarbage("setstepmul", Perf.gcStepMulTarget)
-        end)
-
-        -- Tune Roblox engine thread/render/physics scheduler flags safely when supported by executor
-        local fnSetFFlag = resolveExecFn("setfflag", setfflag)
-        if fnSetFFlag then
-            OriginalState.saveFFlag("DFIntTaskSchedulerThreadCount")
-            OriginalState.saveFFlag("FIntTaskSchedulerThreadMin")
-            pcall(fnSetFFlag, "DFIntTaskSchedulerThreadCount", tostring(Perf.activeCores))
-            pcall(fnSetFFlag, "FIntTaskSchedulerThreadMin", tostring(M.max(2, M.floor(Perf.activeCores * 0.5))))
+        if lastGcPauseApplied ~= Perf.gcPauseTarget or lastGcStepApplied ~= Perf.gcStepMulTarget then
+            lastGcPauseApplied = Perf.gcPauseTarget
+            lastGcStepApplied = Perf.gcStepMulTarget
+            pcall(function()
+                collectgarbage("setpause", Perf.gcPauseTarget)
+                collectgarbage("setstepmul", Perf.gcStepMulTarget)
+            end)
         end
-        pcall(function()
-            settings().Rendering.EagerBulkExecution = (cRate >= 120) or (jump > 1) or Config.AIPerfMode
-        end)
 
-        -- 2. REAL CYCLE SKIPPING / FPS JUMPING (Actual Non-Critical Frame Skipping + GPU/Physics Load Shedding + FPS Unlock)
+        -- 2. REAL CYCLE SKIPPING / FPS JUMPING (Non-Critical Frame Skipping + Dirty-Checked GPU/Shader Load Shedding + Clean FPS Unlock)
         local typedCap = tonumber(Config.FPSCap)
         local isUncapped = (typedCap ~= nil and (typedCap <= 0 or typedCap == M.huge))
         local refBase = M.max(60, M.floor(((Perf.baselineFPS and Perf.baselineFPS >= 30) and Perf.baselineFPS or (Telemetry.liveRawFPS or 60)) + 0.5))
@@ -12248,47 +12374,113 @@ end)()
         Perf.skipStride = (jump <= 1) and 1 or M.clamp(jump, 2, 16)
 
         if jump > 1 or Config.AIPerfMode then
-            local finalCap
-            if Config.AIPerfMode or isUncapped or jumpTarget >= 9999 or jump >= 2 then
-                finalCap = (jump >= 2 and not isUncapped and typedCap and typedCap > jumpTarget) and typedCap or 0
-            else
-                finalCap = M.max(typedCap or 240, jumpTarget)
-            end
+            -- Never blindly jam setfpscap(0) on low jump multipliers when user has a numeric cap (avoids mobile busy-wait throttling)
+            local finalCap = (isUncapped or jumpTarget >= 9999) and 0 or M.max(typedCap or 240, jumpTarget)
             Perf.applyFPSCap(finalCap, false)
             pcall(function()
-                if not Config.PingBoost then pcall(function() settings().Physics.AllowSleep = true end) end
-                pcall(function() workspace.InterpolationThrottling = Enum.InterpolationThrottlingMode.Enabled end)
+                -- EagerBulkExecution MUST be FALSE for high FPS (true forces synchronous single-frame bulk stalls!)
                 pcall(function()
-                    settings().Physics.PhysicsEnvironmentalThrottle = (jump >= 3)
+                    if settings().Rendering.EagerBulkExecution ~= false then
+                        settings().Rendering.EagerBulkExecution = false
+                    end
+                end)
+                if not Config.PingBoost then
+                    pcall(function()
+                        if settings().Physics.AllowSleep ~= true then settings().Physics.AllowSleep = true end
+                    end)
+                end
+                pcall(function()
+                    if workspace.InterpolationThrottling ~= Enum.InterpolationThrottlingMode.Enabled then
+                        workspace.InterpolationThrottling = Enum.InterpolationThrottlingMode.Enabled
+                    end
+                end)
+                pcall(function()
+                    local wantThrot = (jump >= 2)
                         and Enum.EnviromentalPhysicsThrottle.Always
                         or Enum.EnviromentalPhysicsThrottle.DefaultAuto
+                    if settings().Physics.PhysicsEnvironmentalThrottle ~= wantThrot then
+                        settings().Physics.PhysicsEnvironmentalThrottle = wantThrot
+                    end
                 end)
+
+                -- Tier 1 (jump >= 2): Shed real-time shadow maps + terrain grass decoration (dirty-checked!)
                 if jump >= 2 and not Config.FPSBoost then
-                    Lighting.GlobalShadows = false
+                    if Lighting.GlobalShadows ~= false then Lighting.GlobalShadows = false end
                     Perf.jumpAppliedShadows = true
                     local terrain = workspace:FindFirstChildOfClass("Terrain")
                     if terrain then
-                        pcall(function() terrain.Decoration = false end)
+                        pcall(function()
+                            if terrain.Decoration ~= false then terrain.Decoration = false end
+                        end)
                         Perf.jumpAppliedDecor = true
                     end
                 elseif Perf.jumpAppliedShadows and not Config.FPSBoost then
-                    Lighting.GlobalShadows = OriginalState.GlobalShadows
+                    if Lighting.GlobalShadows ~= OriginalState.GlobalShadows then
+                        Lighting.GlobalShadows = OriginalState.GlobalShadows
+                    end
                     Perf.jumpAppliedShadows = false
                 end
+
+                -- Tier 2 (jump >= 3): Shed expensive Lighting PostEffects & PBR environment reflections
+                if jump >= 3 and not Config.FPSBoost then
+                    for _, ch in ipairs(Lighting:GetChildren()) do
+                        if ch:IsA("PostEffect") and ch.Enabled then
+                            local isUserManaged = (Config.SunRaysEnabled and ch == Visuals.managedSunRays)
+                                or (Config.BloomEnabled and (ch == Visuals.managedBloom or ch == Visuals.managedBloomCC))
+                                or (Config.AmbientLightEnabled and ch == Visuals.managedAmbientCC)
+                            if not isUserManaged then
+                                if jumpPostBackup[ch] == nil then jumpPostBackup[ch] = true end
+                                pcall(function() ch.Enabled = false end)
+                            end
+                        end
+                    end
+                    if not Config.AmbientLightEnabled then
+                        if Lighting.EnvironmentDiffuseScale ~= 0 then Lighting.EnvironmentDiffuseScale = 0 end
+                        if Lighting.EnvironmentSpecularScale ~= 0 then Lighting.EnvironmentSpecularScale = 0 end
+                        Perf.jumpAppliedEnv = true
+                    end
+                else
+                    restoreJumpPostEffects()
+                    if Perf.jumpAppliedEnv and not Config.FPSBoost and not Config.AmbientLightEnabled then
+                        Lighting.EnvironmentDiffuseScale = OriginalState.EnvironmentDiffuseScale
+                        Lighting.EnvironmentSpecularScale = OriginalState.EnvironmentSpecularScale
+                        Perf.jumpAppliedEnv = false
+                    end
+                end
+
+                -- Tier 3 (jump >= 4): Step down Render Quality ONCE (dirty-checked so shader pipeline NEVER rebuilds twice!)
                 if jump >= 4 and not Config.FPSBoost then
                     local lvl = (jump >= 8) and Enum.QualityLevel.Level01 or Enum.QualityLevel.Level02
                     local sLvl = (jump >= 8) and Enum.SavedQualitySetting.QualityLevel1 or Enum.SavedQualitySetting.QualityLevel2
-                    settings().Rendering.QualityLevel = lvl
-                    UserSettings():GetService("UserGameSettings").SavedQualityLevel = sLvl
+                    if settings().Rendering.QualityLevel ~= lvl then
+                        settings().Rendering.QualityLevel = lvl
+                    end
+                    local ugs = UserSettings():GetService("UserGameSettings")
+                    if ugs.SavedQualityLevel ~= sLvl then
+                        ugs.SavedQualityLevel = sLvl
+                    end
                     Perf.jumpAppliedQuality = true
                     Perf.gpuQualityTag = (jump >= 8) and "Jump-L1" or "Jump-L2"
                 elseif Perf.jumpAppliedQuality and not Config.FPSBoost then
-                    settings().Rendering.QualityLevel = OriginalState.QualityLevel
-                    UserSettings():GetService("UserGameSettings").SavedQualityLevel = OriginalState.SavedQualityLevel
+                    if settings().Rendering.QualityLevel ~= OriginalState.QualityLevel then
+                        settings().Rendering.QualityLevel = OriginalState.QualityLevel
+                    end
+                    local ugs = UserSettings():GetService("UserGameSettings")
+                    if ugs.SavedQualityLevel ~= OriginalState.SavedQualityLevel then
+                        ugs.SavedQualityLevel = OriginalState.SavedQualityLevel
+                    end
                     Perf.jumpAppliedQuality = false
-                    Perf.gpuQualityTag = "Skip-Shadows"
+                    Perf.gpuQualityTag = (jump >= 3) and "Jump-Lite" or "Skip-Shadows"
                 else
-                    Perf.gpuQualityTag = Config.FPSBoost and "Potato" or ((jump >= 2) and "Skip-Shadows" or "Auto")
+                    Perf.gpuQualityTag = Config.FPSBoost and "Potato" or ((jump >= 3) and "Jump-Lite" or ((jump >= 2) and "Skip-Shadows" or "Auto"))
+                end
+
+                -- Tier 4 (jump >= 6): Time-sliced world particle/beam/trail/light shedder for maximum FPS gain!
+                if jump >= 6 and not Config.FPSBoost then
+                    applyJumpVfxShed()
+                    Perf.gpuQualityTag = (jump >= 8) and "Jump-Max" or "Jump-VFX"
+                else
+                    restoreJumpVfx()
                 end
             end)
         else
@@ -17291,7 +17483,7 @@ local function startLoops()
             if CharPhysics.freezeEnabled and not Config.AutoKillBoss then CharPhysics.stepFreeze() end
             if Config.AutoPunch or Config.AutoKillBoss or Combat.swingProgress < 1 then
                 local stStride = Perf.skipStride or 1
-                if stStride >= 3 and (Perf.cycleTick % 2 ~= 0) then
+                if stStride >= 2 and (Perf.cycleTick % M.min(stStride, 4) ~= 0) then
                     Perf.skippedCyclesThisSec += 1
                 else
                     Combat.stepKinematics(stepDt)
@@ -17325,6 +17517,11 @@ local function startLoops()
                     end
                 end
             end
+            -- Only read heavy hardware/VRAM/PerformanceStats tags when Perf Stats tab is actually open!
+            local uiMain = Runtime.UI and Runtime.UI.Main
+            local perfTabOpen = uiMain and uiMain.Visible and not Config.Minimized and Runtime.activeTabName == "Perf Stats"
+            if not perfTabOpen then return end
+
             local okR, recv = pcall(function() return Stats.DataReceiveKbps end)
             if okR and type(recv) == "number" then Perf.netRecvKbps = recv end
             local okS, sent = pcall(function() return Stats.DataSendKbps end)
@@ -17378,15 +17575,6 @@ local function startLoops()
             if vramSum > 0 then Perf.vramMb = M.floor(vramSum + 0.5) end
             local okPm, pm = pcall(Stats.GetMemoryUsageMbForTag, Stats, Enum.DeveloperMemoryTag.PhysicsParts)
             if okPm and type(pm) == "number" and pm >= 0 then Perf.physicsMemMb = M.floor(pm + 0.5) end
-
-            -- Active Cycle-Rate RAM Guard: gently trims Lua heap when RAM exceeds CycleRate budget (zero freeze!)
-            if (Perf.totalMemMb > (Perf.ramBudgetMb or 1530) or Perf.luaHeapMb > 36) and curFrameMs < 24 then
-                local cRatio = M.clamp((tonumber(Config.CycleRate) or 100) / 100, 0.5, 10)
-                local stepUnits = M.clamp(M.floor(10 * cRatio), 6, 48)
-                if pcall(collectgarbage, "step", stepUnits) then
-                    Perf.aiGcSteppedKb += stepUnits
-                end
-            end
         end
 
         local lastHudRefresh, lastPingSample, lastFpsEnforce = 0, 0, 0
@@ -17402,20 +17590,22 @@ local function startLoops()
 
             local jumpActive = (tonumber(Config.CycleJump) or 1) > 1 or Config.AIPerfMode
             local wantFpsCap = tonumber(Perf.desiredFpsCap) or tonumber(Config.FPSCap) or 240
-            if (now - lastFpsEnforce >= 2.0) then
+            -- Lightweight FPS-cap check ONLY every 6s with 2-strike backoff (NEVER re-runs QualityLevel/Lighting/FFlags!)
+            if (now - lastFpsEnforce >= 6.0) then
                 lastFpsEnforce = now
                 local fnGetCap = (type(getfpscap) == "function" and getfpscap) or (Env and type(Env.getfpscap) == "function" and Env.getfpscap) or nil
-                if fnGetCap then
+                if fnGetCap and (Perf.fpsCapReassertFails or 0) < 2 then
                     local okCap, curCap = pcall(fnGetCap)
                     if okCap and type(curCap) == "number" then
                         local snappedDown = (wantFpsCap == 0 and curCap > 0 and curCap < 900)
                             or (wantFpsCap > 0 and curCap > 0 and curCap < M.min(wantFpsCap, 999))
                         if snappedDown then
-                            task.spawn(Perf.applyCycleSettings)
+                            Perf.fpsCapReassertFails = (Perf.fpsCapReassertFails or 0) + 1
+                            Perf.reassertFpsCapOnly()
+                        else
+                            Perf.fpsCapReassertFails = 0
                         end
                     end
-                elseif jumpActive then
-                    task.spawn(Perf.applyCycleSettings)
                 end
             end
 
@@ -17443,7 +17633,7 @@ local function startLoops()
 
             Perf.cycleTick += 1
             local skipN = Perf.skipStride or 1
-            local telMinInt = (skipN > 1) and M.clamp(0.12 * M.min(skipN, 5), 0.18, 0.55) or 0.12
+            local telMinInt = (skipN > 1) and M.clamp(0.30 * M.min(skipN, 4), 0.45, 1.00) or 0.25
             if now - lastPingSample >= telMinInt then
                 lastPingSample = now
                 sampleLivePerfTelemetry()
