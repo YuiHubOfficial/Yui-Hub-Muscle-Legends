@@ -4740,12 +4740,21 @@ local BossEngine = {
     prevEngagedModel = nil,
     prevEngagedHP = nil,
     lastTrackedBossModel = nil,
+    lastTrackedBossParent = nil,
     lastTrackedBossCategory = "beach",
     lastTrackedWasWanderer = false,
+    dealtDamageToTracked = false,
+    lastKillTime = -100,
     collectingKeyDrop = false,
     chestCollectCategory = "beach",
+    chestDidSeedForKill = false,
+    postClaimCheckUntil = 0,
+    wandererDropsClaimed = 0,
     lastArenaCenter = nil,
     recentChestPrompts = setmetatable({}, {__mode = "k"}),
+    recentDroppedRewards = setmetatable({}, {__mode = "k"}),
+    origPromptHold = setmetatable({}, {__mode = "k"}),
+    promptHoldBusyUntil = setmetatable({}, {__mode = "k"}),
     lastBossDeathPos = nil,
     savedOriginCF = nil,
     collectingChest = false,
@@ -8566,6 +8575,7 @@ local BossEngine = {
             for s = 1, strikes do
                 if (tonumber(target.hp) or 0) <= 0 then break end
                 bossHandRight = not bossHandRight
+                BossEngine.dealtDamageToTracked = true
                 Combat.executeStrike(bossHandRight, target.hasDamageHitbox and 2 or 1, s > 1, target)
                 if Telemetry then
                     Telemetry.punchesTotal += 1
@@ -8625,20 +8635,37 @@ local BossEngine = {
             or strLow:find("advent", 1, true) or strLow:find("snow", 1, true)) ~= nil
     end
 
+    local function isPermanentXmasBossChestName(nl)
+        if not nl or nl == "" then return false end
+        return (nl:find("cookie crate", 1, true) or nl:find("frostfang chest", 1, true)
+            or nl:find("peppermint chest", 1, true) or nl:find("krampus strongbox", 1, true)
+            or nl:find("north star vault", 1, true) or nl:find("strongbox", 1, true)
+            or (nl:find("northstar", 1, true) and nl:find("vault", 1, true))) ~= nil
+    end
+
     local function isWandererKeyDropObj(inst, nameLow)
         if not inst then return false end
+        if BossEngine.recentDroppedRewards[inst] and BossEngine.recentDroppedRewards[inst].isWandererDrop then
+            return true
+        end
         local nl = nameLow or inst.Name:lower()
-        if nl:find("chest", 1, true) or nl:find("house", 1, true) or nl:find("door", 1, true) or nl:find("shop", 1, true) or nl:find("sign", 1, true) then
+        if isPermanentXmasBossChestName(nl) or nl:find("house", 1, true) or nl:find("door", 1, true)
+            or nl:find("shop", 1, true) or nl:find("sign", 1, true) or nl:find("tree", 1, true)
+            or nl:find("bench", 1, true) or nl:find("machine", 1, true) or nl:find("portal", 1, true) then
             return false
         end
-        if nl:find("%f[%a]key%f[%A]") or nl:find("keydrop", 1, true) or nl:find("normalkey", 1, true) or nl:find("goldenkey", 1, true) then
+        if nl:find("%f[%a]key%f[%A]") or nl:find("keydrop", 1, true) or nl:find("normalkey", 1, true)
+            or nl:find("goldenkey", 1, true) or nl:find("wanderer", 1, true)
+            or (nl:find("gingerbread", 1, true) and (nl:find("drop", 1, true) or nl:find("gift", 1, true) or nl:find("present", 1, true) or nl:find("reward", 1, true) or nl:find("bag", 1, true) or nl:find("loot", 1, true) or nl:find("pickup", 1, true) or nl:find("chest", 1, true)))
+            or nl:find("rewarddrop", 1, true) or nl:find("lootdrop", 1, true) or nl:find("giftdrop", 1, true) or nl:find("pickup", 1, true) then
             return true
         end
         if inst:IsA("Model") or inst:IsA("BasePart") then
             for _, d in ipairs(inst:GetDescendants()) do
                 if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" and d:FindFirstAncestorOfClass("BillboardGui") then
-                    local tl = d.Text:lower()
-                    if tl:find("%f[%a]key%f[%A]") and not tl:find("chest", 1, true) and not tl:find("house", 1, true) then
+                    local tl = d.Text:gsub("<[^>]+>", " "):lower()
+                    if (tl:find("%f[%a]key%f[%A]") or tl:find("wanderer", 1, true) or tl:find("collect", 1, true) or tl:find("pick up", 1, true))
+                        and not tl:find("defeat", 1, true) and not tl:find("house", 1, true) and not tl:find("locked", 1, true) then
                         return true
                     end
                 end
@@ -8696,31 +8723,110 @@ local BossEngine = {
         return nil
     end
 
-    local function inspectChristmasChestState(inst)
+    local function inspectChristmasChestState(inst, refPart)
         if not (inst and inst.Parent) then return "UNKNOWN" end
         local sawReady, sawLocked = false, false
-        local function scanLabels(root)
-            if not root then return end
-            for _, d in ipairs(root:GetDescendants()) do
-                if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" then
-                    local tl = d.Text:gsub("<[^>]+>", " "):lower()
-                    if tl:find("ready to open", 1, true) then
-                        sawReady = true
-                    elseif tl:find("defeat ", 1, true) and tl:find("to open", 1, true) then
+
+        local function inspectAttrsAndBools(node)
+            if not node then return end
+            for ak, av in pairs(node:GetAttributes()) do
+                local al = tostring(ak):lower()
+                if av == true and (al == "locked" or al == "islocked" or al == "claimed" or al == "isclaimed" or al == "opened" or al == "oncooldown") then
+                    sawLocked = true
+                elseif av == false and (al == "unlocked" or al == "canopen" or al == "canclaim" or al == "ready" or al == "isready") then
+                    sawLocked = true
+                elseif av == true and (al == "unlocked" or al == "canopen" or al == "canclaim" or al == "ready" or al == "isready") then
+                    sawReady = true
+                end
+            end
+            for _, ch in ipairs(node:GetChildren()) do
+                if ch:IsA("BoolValue") then
+                    local cl = ch.Name:lower()
+                    if ch.Value == true and (cl == "locked" or cl == "islocked" or cl == "claimed" or cl == "isclaimed" or cl == "opened" or cl == "oncooldown") then
                         sawLocked = true
+                    elseif ch.Value == false and (cl == "unlocked" or cl == "canopen" or cl == "canclaim" or cl == "ready" or cl == "isready") then
+                        sawLocked = true
+                    elseif ch.Value == true and (cl == "unlocked" or cl == "canopen" or cl == "canclaim" or cl == "ready" or cl == "isready") then
+                        sawReady = true
                     end
                 end
             end
         end
-        scanLabels(inst)
-        if not sawReady and not sawLocked and inst.Parent and inst.Parent ~= workspace then
-            local pLow = inst.Parent.Name:lower()
-            if pLow:find("chest", 1, true) or pLow:find("crate", 1, true) or pLow:find("vault", 1, true) or pLow:find("strongbox", 1, true) then
-                scanLabels(inst.Parent)
+
+        local function classifyLabelText(rawTxt)
+            if type(rawTxt) ~= "string" or rawTxt == "" then return end
+            local tl = rawTxt:gsub("<[^>]+>", " "):lower()
+            local isCountdown = false
+            local m1, m2 = tl:match("(%d+):(%d%d)")
+            if m1 and m2 and ((tonumber(m1) or 0) + (tonumber(m2) or 0)) > 0 then
+                isCountdown = true
+            end
+            if tl:find("defeat", 1, true)
+                or tl:find("locked", 1, true)
+                or (tl:find("%f[%a]lock%f[%A]") and not tl:find("unlock", 1, true))
+                or tl:find("not ready", 1, true)
+                or tl:find("cooldown", 1, true)
+                or tl:find("respawn", 1, true)
+                or tl:find("already claimed", 1, true)
+                or tl:find("already opened", 1, true)
+                or tl:find("come back", 1, true)
+                or tl:find("0/1", 1, true)
+                or tl:find("0 / 1", 1, true)
+                or isCountdown then
+                sawLocked = true
+            elseif tl:find("ready to open", 1, true)
+                or tl:find("ready to claim", 1, true)
+                or tl:find("ready!", 1, true)
+                or tl:find("unlocked", 1, true)
+                or tl:find("open chest", 1, true)
+                or tl:find("open crate", 1, true)
+                or tl:find("open vault", 1, true)
+                or tl:find("open strongbox", 1, true)
+                or tl:find("claim reward", 1, true)
+                or tl:find("claim chest", 1, true)
+                or tl:find("click to open", 1, true)
+                or tl:find("press e to open", 1, true)
+                or tl:find("1/1", 1, true) then
+                sawReady = true
             end
         end
-        if sawReady then return "READY" end
+
+        local function scanLabels(root)
+            if not root then return end
+            inspectAttrsAndBools(root)
+            for _, d in ipairs(root:GetDescendants()) do
+                if d:IsA("TextLabel") then
+                    classifyLabelText(d.Text)
+                end
+            end
+        end
+
+        scanLabels(inst)
+        local par = inst.Parent
+        if not sawReady and not sawLocked and par and par ~= workspace then
+            local pLow = par.Name:lower()
+            if pLow:find("chest", 1, true) or pLow:find("crate", 1, true) or pLow:find("vault", 1, true)
+                or pLow:find("strongbox", 1, true) or pLow:find("reward", 1, true) or pLow:find("stand", 1, true) then
+                scanLabels(par)
+            elseif refPart and refPart:IsA("BasePart") then
+                local rPos = refPart.Position
+                for _, sib in ipairs(par:GetChildren()) do
+                    if sib ~= inst then
+                        if sib:IsA("BillboardGui") then
+                            local ad = sib.Adornee
+                            if ad and (ad == inst or ad:IsDescendantOf(inst)) then
+                                scanLabels(sib)
+                            end
+                        elseif sib:IsA("BasePart") and (sib.Position - rPos).Magnitude <= 14 then
+                            local bb = sib:FindFirstChildOfClass("BillboardGui")
+                            if bb then scanLabels(bb) end
+                        end
+                    end
+                end
+            end
+        end
         if sawLocked then return "LOCKED" end
+        if sawReady then return "READY" end
         return "UNKNOWN"
     end
 
@@ -8730,11 +8836,54 @@ local BossEngine = {
         "EventChest", "HolidayChest", "WinterChest", "GiftChest",
     }
 
-    local function findNearbyBossChest(refPos, strictBossOnly, altRefPos)
+    local function isDropHiddenCollected(inst)
+        if not (inst and inst.Parent) then return true end
+        local anyVisiblePart, anyActiveInteract = false, false
+        if inst:IsA("BasePart") then
+            if inst.Transparency < 0.98 then anyVisiblePart = true end
+            if inst:FindFirstChildOfClass("TouchTransmitter") or inst:FindFirstChildOfClass("ClickDetector") then
+                anyActiveInteract = true
+            end
+            local pp = inst:FindFirstChildOfClass("ProximityPrompt")
+            if pp and pp.Enabled then anyActiveInteract = true end
+        else
+            for _, d in ipairs(inst:GetDescendants()) do
+                if d:IsA("BasePart") and d.Transparency < 0.98 then
+                    anyVisiblePart = true
+                elseif d:IsA("TouchTransmitter") or d:IsA("ClickDetector") then
+                    anyActiveInteract = true
+                elseif d:IsA("ProximityPrompt") and d.Enabled then
+                    anyActiveInteract = true
+                end
+            end
+        end
+        return (not anyVisiblePart) and (not anyActiveInteract)
+    end
+
+    local function isChestOrDropCollected(chest, chestPart, chestPrompt, isKeyClaim, triggerCount)
+        if not (chest and chest.Parent) then return true end
+        if chestPart and not chestPart.Parent then return true end
+        if chestPrompt ~= nil then
+            if (not chestPrompt.Parent) or (chestPrompt.Enabled == false) then
+                return true
+            end
+        end
+        if not isKeyClaim and inspectChristmasChestState(chest, chestPart) == "LOCKED" then
+            return true
+        end
+        if isKeyClaim and (triggerCount or 0) >= 2 and isDropHiddenCollected(chest) then
+            return true
+        end
+        return false
+    end
+
+    local function findNearbyBossChest(refPos, strictBossOnly, altRefPos, requireVerifiedReady)
         if not refPos then return nil, nil, nil end
         local now = M.clock()
         local bestChest, bestPart, bestPrompt, bestScore = nil, nil, nil, -1e9
         local seenInst = {}
+        local isPostKill = (BossEngine.collectingChest == true) and (requireVerifiedReady ~= true)
+        local isWandererClaim = isPostKill and (BossEngine.collectingKeyDrop == true)
         local inXmasCtx = (BossEngine.chestCollectCategory == "christmas")
             or (BossEngine.lastTrackedBossCategory == "christmas")
             or ((getSelectedBossOption() and getSelectedBossOption().category) == "christmas")
@@ -8754,10 +8903,40 @@ local BossEngine = {
             return untilT ~= nil and now < untilT
         end
 
+        local function considerDroppedReward(host, rec)
+            if not (host and host.Parent) or host == Player.Character or isIgnored(host) or seenInst[host] then return end
+            if Players:GetPlayerFromCharacter(host) or Combat.candidateBossModels[host] then return end
+            local part = (rec and rec.part and rec.part.Parent and rec.part:IsA("BasePart")) and rec.part or nil
+            if not part then
+                part = host:IsA("BasePart") and host or (host.PrimaryPart or host:FindFirstChild("Main", true) or host:FindFirstChildWhichIsA("BasePart", true))
+            end
+            if not (part and part.Parent) then return end
+            if isDropHiddenCollected(host) then return end
+            local xState = inspectChristmasChestState(host, part)
+            if xState == "LOCKED" then return end
+            if isViewOnlyPromptOrChest(host) then return end
+
+            local pp = (rec and rec.prompt and isPromptCollectable(rec.prompt)) and rec.prompt or hasActiveCollectablePrompt(host)
+            if pp and isIgnored(pp) then return end
+            local dist = distToRef(part.Position)
+            local maxR = isWandererClaim and 130 or 220
+            if dist > maxR then return end
+
+            seenInst[host] = true
+            local score = (isWandererClaim and 22000 or 16000) + (pp and 1800 or 0) - dist
+            if score > bestScore then
+                bestScore = score
+                bestChest = host
+                bestPart = part
+                bestPrompt = pp
+            end
+        end
+
         local function considerPrompt(pp, isFreshSpawn)
             if not isPromptCollectable(pp) or isIgnored(pp) then return end
             local host, part, pPos = getPromptPartAndHost(pp)
             if not (host and part and pPos) or host == Player.Character or isIgnored(host) then return end
+            if Players:GetPlayerFromCharacter(host) or Combat.candidateBossModels[host] then return end
 
             local objTxt = tostring(pp.ObjectText or ""):lower()
             local actTxt = tostring(pp.ActionText or ""):lower()
@@ -8771,7 +8950,8 @@ local BossEngine = {
             if combined:find("sit", 1, true) or combined:find("use machine", 1, true) or combined:find("bench", 1, true)
                 or combined:find("squat", 1, true) or combined:find("treadmill", 1, true) or combined:find("teleport", 1, true)
                 or combined:find("portal", 1, true) or combined:find("buy", 1, true) or combined:find("purchase", 1, true)
-                or combined:find("hatch", 1, true) or combined:find("egg", 1, true) or combined:find("duel", 1, true) then
+                or combined:find("hatch", 1, true) or combined:find("egg", 1, true) or combined:find("duel", 1, true)
+                or (combined:find("view", 1, true) and not (actTxt:find("claim", 1, true) or actTxt:find("open", 1, true) or actTxt:find("collect", 1, true))) then
                 return
             end
             if isNonBossStaticChest(objTxt .. " " .. hostName .. " " .. partName, inXmasCtx) then return end
@@ -8779,17 +8959,34 @@ local BossEngine = {
                 return
             end
 
-            local xState = inspectChristmasChestState(host)
-            -- Strictly skip locked Christmas boss chests ("DEFEAT <BOSS> TO OPEN")!
+            local xState = inspectChristmasChestState(host, part)
+            -- Strictly skip locked Christmas boss chests ("DEFEAT <BOSS> TO OPEN" / cooldown / locked)!
             if xState == "LOCKED" then return end
 
             local isReadyXmas = (xState == "READY")
-            local hasBossWord = isReadyXmas
+            local isFreshDrop = (isFreshSpawn == true) or (BossEngine.recentDroppedRewards[host] ~= nil)
+            local isPermChest = isPermanentXmasBossChestName(hostName .. " " .. objTxt)
+            local hasKeyPrompt = isWandererKeyDropObj(host, hostName)
+                or ((combined:find("%f[%a]key%f[%A]") ~= nil) and not (combined:find("chest", 1, true) or combined:find("house", 1, true)))
+
+            -- STRICT ANTI-PROXIMITY-TELEPORT GATE:
+            -- If the player did NOT just kill a boss (requireVerifiedReady == true), NEVER teleport just because a chest/prompt is nearby!
+            -- ONLY allow chests that are explicitly VERIFIED READY/CLAIMABLE or freshly dropped rewards!
+            if requireVerifiedReady then
+                if isPermChest or (inXmasCtx and not hasKeyPrompt and not isFreshDrop) then
+                    if not isReadyXmas then return end
+                elseif not isReadyXmas and not isFreshDrop and not hasKeyPrompt then
+                    return
+                end
+            elseif isWandererClaim then
+                -- Right after killing Gingerbread Wanderer: focus on Wanderer drops/keys/rewards near death pos (skip unrelated unready arena chests!)
+                if isPermChest and not isReadyXmas then return end
+            end
+
+            local hasBossWord = isReadyXmas or isFreshDrop or hasKeyPrompt
                 or (combined:find("boss", 1, true) ~= nil)
                 or isChristmasRewardKeyword(combined)
-                or (isFreshSpawn == true)
-            local hasKeyPrompt = (combined:find("%f[%a]key%f[%A]") ~= nil) and not (combined:find("chest", 1, true) or combined:find("house", 1, true))
-            local hasChestOrReward = isReadyXmas or hasKeyPrompt
+            local hasChestOrReward = isReadyXmas or hasKeyPrompt or isFreshDrop
                 or (combined:find("chest", 1, true) ~= nil)
                 or (combined:find("crate", 1, true) ~= nil)
                 or (combined:find("vault", 1, true) ~= nil)
@@ -8800,13 +8997,15 @@ local BossEngine = {
                 or (combined:find("prize", 1, true) ~= nil)
                 or (combined:find("sleigh", 1, true) ~= nil)
                 or (combined:find("loot", 1, true) ~= nil)
+                or (combined:find("drop", 1, true) ~= nil)
+                or (combined:find("pickup", 1, true) ~= nil)
                 or (actTxt:find("claim", 1, true) ~= nil)
                 or (actTxt:find("collect", 1, true) ~= nil)
                 or (actTxt:find("open", 1, true) ~= nil)
                 or (actTxt:find("grab", 1, true) ~= nil)
                 or (actTxt:find("pick", 1, true) ~= nil)
                 or (actTxt:find("redeem", 1, true) ~= nil)
-            local hasClaimAction = (actTxt:find("claim", 1, true) or actTxt:find("open", 1, true) or actTxt:find("collect", 1, true) or actTxt:find("grab", 1, true) or actTxt:find("redeem", 1, true)) ~= nil
+            local hasClaimAction = (actTxt:find("claim", 1, true) or actTxt:find("open", 1, true) or actTxt:find("collect", 1, true) or actTxt:find("grab", 1, true) or actTxt:find("pick", 1, true) or actTxt:find("redeem", 1, true)) ~= nil
 
             if strictBossOnly and not (hasBossWord and hasChestOrReward) then
                 return
@@ -8816,10 +9015,15 @@ local BossEngine = {
             end
 
             local dist = distToRef(pPos)
-            local maxRange = isReadyXmas and 650 or ((isFreshSpawn and 200) or (hasBossWord and 300 or 165))
+            local maxRange = isWandererClaim and (isReadyXmas and 220 or 125)
+                or (isReadyXmas and 650 or ((isFreshDrop and 200) or (hasBossWord and 260 or 150)))
             if dist > maxRange then return end
 
-            local score = (isReadyXmas and 14000 or 0) + (isFreshSpawn and 6500 or 0) + (hasBossWord and 5000 or 1000) + (hasClaimAction and 1200 or 0) - dist
+            local score = (isReadyXmas and 16000 or 0)
+                + ((isWandererClaim and (hasKeyPrompt or isFreshDrop)) and 18000 or 0)
+                + (isFreshDrop and 7500 or 0)
+                + (hasBossWord and 4500 or 1000)
+                + (hasClaimAction and 1200 or 0) - dist
             if score > bestScore then
                 bestScore = score
                 bestChest = host
@@ -8831,6 +9035,7 @@ local BossEngine = {
         local function considerChest(ch)
             if not (ch and ch.Parent and (ch:IsA("Model") or ch:IsA("BasePart")) and ch ~= Player.Character) then return end
             if seenInst[ch] or isIgnored(ch) then return end
+            if Players:GetPlayerFromCharacter(ch) or Combat.candidateBossModels[ch] then return end
             seenInst[ch] = true
             local nl = ch.Name:lower()
             local ancL = (ch.Parent and ch.Parent.Name or ""):lower()
@@ -8845,27 +9050,19 @@ local BossEngine = {
                 or (Config.SelectedBoss == "Gingerbread Wanderer")
                 or (Config.SelectedBoss == "All Christmas Bosses (Auto)")
                 or (Config.SelectedBoss == "Christmas Multi" and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
-            local isKeyDrop = wantKeyDrop and isWandererKeyDropObj(ch, nl)
+            local isFreshDrop = (BossEngine.recentDroppedRewards[ch] ~= nil)
+            local isKeyDrop = wantKeyDrop and (isFreshDrop or isWandererKeyDropObj(ch, nl))
             local isBossNamed = isKeyDrop or (nl:find("boss", 1, true) ~= nil) or (ancL:find("boss", 1, true) ~= nil)
                 or isChristmasRewardKeyword(nl) or isChristmasRewardKeyword(ancL)
             local isChestNamed = isKeyDrop or (nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true)
                 or nl:find("strongbox", 1, true) or nl:find("gift", 1, true) or nl:find("present", 1, true)
                 or nl:find("reward", 1, true) or nl:find("prize", 1, true) or nl:find("sleigh", 1, true)
-                or nl:find("loot", 1, true) or nl:find("drop", 1, true)) ~= nil
+                or nl:find("loot", 1, true) or nl:find("drop", 1, true) or nl:find("pickup", 1, true)
+                or nl:find("bag", 1, true)) ~= nil
             if (isTagged or isChestNamed) and not isNonBossStaticChest(nl, inXmasCtx) and not isViewOnlyPromptOrChest(ch) then
                 if strictBossOnly and not (isTagged or isBossNamed) then return end
-                local xState = inspectChristmasChestState(ch)
-                -- NEVER sit on a locked persistent Christmas chest ("DEFEAT ... TO OPEN")!
-                if xState == "LOCKED" then return end
-                local isReadyXmas = (xState == "READY")
                 local pp = hasActiveCollectablePrompt(ch)
                 if pp and isIgnored(pp) then return end
-                -- For permanent Christmas chests (Cookie Crate / Frostfang Chest / Peppermint Chest / Krampus Strongbox / North Star Vault),
-                -- require EITHER "READY TO OPEN!" billboard OR an active enabled ProximityPrompt (unless it's a Wanderer Key drop)!
-                local isXmasPersistentChest = isChristmasRewardKeyword(nl) and not isKeyDrop
-                if isXmasPersistentChest and not isReadyXmas and not pp then
-                    return
-                end
                 local part = nil
                 if pp then
                     local _, pPart = getPromptPartAndHost(pp)
@@ -8874,23 +9071,63 @@ local BossEngine = {
                 if not part then
                     part = ch:IsA("BasePart") and ch or (ch.PrimaryPart or ch:FindFirstChild("Main", true) or ch:FindFirstChildWhichIsA("BasePart", true))
                 end
-                if part then
-                    local dist = distToRef(part.Position)
-                    local maxR = isReadyXmas and 650 or ((isTagged or isBossNamed) and 280 or 160)
-                    if dist <= maxR then
-                        local score = (isReadyXmas and 12000 or 0) + ((isTagged or isBossNamed) and 4000 or 600) + (pp and 1600 or 0) - dist
-                        if score > bestScore then
-                            bestScore = score
-                            bestChest = ch
-                            bestPart = part
-                            bestPrompt = pp
-                        end
+                if not part then return end
+                if isKeyDrop and isDropHiddenCollected(ch) then return end
+
+                local xState = inspectChristmasChestState(ch, part)
+                -- NEVER sit on a locked persistent Christmas chest ("DEFEAT ... TO OPEN" / cooldown / locked)!
+                if xState == "LOCKED" then return end
+                local isReadyXmas = (xState == "READY")
+                local isPermChest = isPermanentXmasBossChestName(nl) or (isChristmasRewardKeyword(nl) and not isKeyDrop)
+
+                -- STRICT ANTI-PROXIMITY-TELEPORT GATE:
+                if requireVerifiedReady then
+                    if isPermChest then
+                        if not isReadyXmas then return end
+                    elseif isKeyDrop then
+                        local hasLiveTouchOrPrompt = (pp ~= nil) or (ch:FindFirstChildWhichIsA("TouchTransmitter", true) ~= nil) or (ch:FindFirstChildWhichIsA("ClickDetector", true) ~= nil)
+                        if not isFreshDrop and not hasLiveTouchOrPrompt then return end
+                    elseif not isReadyXmas and not isTagged and not isFreshDrop then
+                        return
+                    end
+                elseif isWandererClaim then
+                    if isPermChest and not isReadyXmas then return end
+                end
+
+                -- For permanent Christmas chests, require EITHER "READY TO OPEN!" billboard OR (post-kill only) an active enabled ProximityPrompt!
+                if isPermChest and not isReadyXmas and not (isPostKill and pp ~= nil) then
+                    return
+                end
+
+                local dist = distToRef(part.Position)
+                local maxR = isWandererClaim and (isReadyXmas and 220 or 125)
+                    or (isReadyXmas and 650 or ((isTagged or isBossNamed) and 260 or 150))
+                if dist <= maxR then
+                    local score = (isReadyXmas and 14000 or 0)
+                        + ((isWandererClaim and isKeyDrop) and 18000 or 0)
+                        + (isFreshDrop and 8000 or 0)
+                        + ((isTagged or isBossNamed) and 4000 or 600)
+                        + (pp and 1600 or 0) - dist
+                    if score > bestScore then
+                        bestScore = score
+                        bestChest = ch
+                        bestPart = part
+                        bestPrompt = pp
                     end
                 end
             end
         end
 
-        -- Pass 0: Check freshly spawned ProximityPrompts recorded by DescendantAdded
+        -- Pass 0A (Highest Priority, O(1)): Freshly spawned drops/chests captured by DescendantAdded!
+        for host, rec in pairs(BossEngine.recentDroppedRewards) do
+            if not (host and host.Parent) or (now - (rec.t or 0) > 25) then
+                BossEngine.recentDroppedRewards[host] = nil
+            else
+                considerDroppedReward(host, rec)
+            end
+        end
+
+        -- Pass 0B: Check freshly spawned ProximityPrompts recorded by DescendantAdded
         for pp, spT in pairs(BossEngine.recentChestPrompts) do
             if not (pp and pp.Parent) or (now - spT > 25) then
                 BossEngine.recentChestPrompts[pp] = nil
@@ -8930,30 +9167,52 @@ local BossEngine = {
             if ch:IsA("Model") or ch:IsA("BasePart") then considerChest(ch) end
         end
 
-        -- Pass 2 (Rare Seed Only — at most once every 12s when cache missed!):
-        -- NEVER walk tens of thousands of Christmas Event parts every 0.1s!
-        if not bestPrompt and not bestChest and (now - (BossEngine.lastFullPromptSeedT or -100)) >= 12.0 then
-            BossEngine.lastFullPromptSeedT = now
-            local seedRoots = {}
+        -- Pass 2: Immediate 1-time post-kill local arena seed (bypasses 12s cooldown once per kill so event chests & Wanderer drops are NEVER missed!),
+        -- otherwise throttled to once every 12s to guarantee zero FPS drops!
+        local needPostKillSeed = isPostKill and not BossEngine.chestDidSeedForKill and not bestChest
+        if (needPostKillSeed or (not bestPrompt and not bestChest and (now - (BossEngine.lastFullPromptSeedT or -100)) >= 12.0)) then
+            if needPostKillSeed then
+                BossEngine.chestDidSeedForKill = true
+            else
+                BossEngine.lastFullPromptSeedT = now
+            end
+            local seedRoots, seenRoots = {}, {}
+            local function addSeedRoot(c)
+                if c and c.Parent and c ~= workspace and not seenRoots[c] then
+                    seenRoots[c] = true
+                    seedRoots[#seedRoots + 1] = c
+                end
+            end
+            if BossEngine.lastTrackedBossParent and BossEngine.lastTrackedBossParent ~= workspace then
+                addSeedRoot(BossEngine.lastTrackedBossParent)
+            end
             for _, fn in ipairs({
-                "Events", "Chests", "BossArena", "BossEvent", "ChristmasEvent", "Christmas",
-                "ChristmasBosses", "ChristmasArenas", "ChristmasGym", "Drops", "Keys",
-                "Pickups", "Loot", "Rewards", "WinterEvent", "HolidayEvent", "bossMaps",
-                "BossMaps", "EventArena", "BossChests",
+                "Drops", "Keys", "Pickups", "Loot", "Rewards", "Chests", "BossChests",
+                "Events", "BossArena", "BossEvent", "ChristmasEvent", "Christmas",
+                "ChristmasBosses", "ChristmasArenas", "ChristmasGym",
+                "WinterEvent", "HolidayEvent", "bossMaps", "BossMaps", "EventArena",
             }) do
-                local c = workspace:FindFirstChild(fn)
-                if c then seedRoots[#seedRoots + 1] = c end
+                addSeedRoot(workspace:FindFirstChild(fn))
             end
             local function seedFromContainer(cont)
                 for _, d in ipairs(cont:GetDescendants()) do
                     if d:IsA("ProximityPrompt") then
                         BossEngine.knownChestPrompts[d] = true
                         considerPrompt(d, false)
-                    elseif d:IsA("Model") then
+                    elseif d:IsA("Model") or (isWandererClaim and d:IsA("BasePart") and (d:FindFirstChildOfClass("TouchTransmitter") or d:FindFirstChildOfClass("ClickDetector"))) then
                         local nl = d.Name:lower()
-                        if nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true)
+                        if isWandererClaim then
+                            local pRef = d:IsA("BasePart") and d or (d.PrimaryPart or d:FindFirstChildWhichIsA("BasePart", true))
+                            if pRef and distToRef(pRef.Position) <= 115 and not Players:GetPlayerFromCharacter(d) and not Combat.candidateBossModels[d] then
+                                if d:FindFirstChildWhichIsA("TouchTransmitter", true) or d:FindFirstChildWhichIsA("ClickDetector", true)
+                                    or d:FindFirstChildWhichIsA("ProximityPrompt", true) or isWandererKeyDropObj(d, nl) then
+                                    BossEngine.knownChestHosts[d] = true
+                                    considerChest(d)
+                                end
+                            end
+                        elseif nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true)
                             or nl:find("strongbox", 1, true) or nl:find("sleigh", 1, true)
-                            or nl:find("key", 1, true) or nl:find("reward", 1, true) then
+                            or nl:find("key", 1, true) or nl:find("reward", 1, true) or nl:find("present", 1, true) then
                             BossEngine.knownChestHosts[d] = true
                             considerChest(d)
                         end
@@ -8963,7 +9222,7 @@ local BossEngine = {
             for _, cont in ipairs(seedRoots) do
                 seedFromContainer(cont)
             end
-            if not bestPrompt and not bestChest then
+            if not bestPrompt and not bestChest and not needPostKillSeed then
                 for _, d in ipairs(workspace:GetDescendants()) do
                     if d:IsA("ProximityPrompt") then
                         BossEngine.knownChestPrompts[d] = true
@@ -8976,43 +9235,56 @@ local BossEngine = {
         return bestChest, bestPart, bestPrompt
     end
 
-    local function triggerPromptAllMethods(pp, attemptNum)
+    local function triggerPromptAllMethods(pp, attemptNum, now)
         if not isPromptCollectable(pp) then return false end
-        local origHold = 0
+        local curT = now or M.clock()
+        if BossEngine.origPromptHold[pp] == nil then
+            local okH, hd = pcall(function() return tonumber(pp.HoldDuration) or 0 end)
+            BossEngine.origPromptHold[pp] = okH and hd or 0
+        end
+        local origHold = BossEngine.origPromptHold[pp] or 0
         pcall(function()
-            origHold = tonumber(pp.HoldDuration) or 0
             pp.RequiresLineOfSight = false
             if (tonumber(pp.MaxActivationDistance) or 0) < 50 then
                 pp.MaxActivationDistance = 50
             end
         end)
-        -- Alternate instant zero-hold fireproximityprompt AND authentic server-safe hold duration!
-        if fireproximityprompt then
+
+        -- NEVER interrupt an active ProximityPrompt hold!
+        local busyUntil = BossEngine.promptHoldBusyUntil[pp] or 0
+        if curT < busyUntil then
+            return true
+        end
+
+        -- Odd attempts: instant fireproximityprompt (zero-hold on attempt 1, native origHold on attempt 3+)
+        -- Even attempts: uninterrupted native InputHoldBegin -> InputHoldEnd for full origHold duration + VIM fallback
+        if (attemptNum % 2) == 1 and fireproximityprompt then
             pcall(function()
-                pp.HoldDuration = 0
-                if (attemptNum % 2) == 1 then
+                if attemptNum == 1 then
+                    pp.HoldDuration = 0
                     fireproximityprompt(pp)
+                    pp.HoldDuration = origHold
                 else
+                    pp.HoldDuration = origHold
                     fireproximityprompt(pp, 1)
                     fireproximityprompt(pp)
                 end
             end)
-        end
-        pcall(function()
-            local holdSec = M.clamp(origHold + 0.08, 0.12, 1.05)
-            pp:InputHoldBegin()
-            task.delay(holdSec, function()
-                pcall(pp.InputHoldEnd, pp)
+        else
+            local holdSec = M.clamp(origHold + 0.14, 0.18, 1.85)
+            BossEngine.promptHoldBusyUntil[pp] = curT + holdSec + 0.10
+            pcall(function()
+                pp.HoldDuration = origHold
+                pp:InputHoldBegin()
+                task.delay(holdSec, function()
+                    pcall(pp.InputHoldEnd, pp)
+                end)
             end)
-        end)
-        -- Backup: VirtualInputManager key press for prompts gated on native client input
-        if (attemptNum % 2) == 0 then
             pcall(function()
                 local kc = pp.KeyboardKeyCode
                 if kc and kc ~= Enum.KeyCode.Unknown then
                     local vim = SafeService("VirtualInputManager")
                     if vim then
-                        local holdSec = M.clamp(origHold + 0.08, 0.10, 0.90)
                         vim:SendKeyEvent(true, kc, false, game)
                         task.delay(holdSec, function()
                             pcall(vim.SendKeyEvent, vim, false, kc, false, game)
@@ -9027,24 +9299,24 @@ local BossEngine = {
     local function collectBossChest(chest, chestPart, chestPrompt, root, now)
         if not (chest and chest.Parent and chestPart and root) then return end
         local curT = now or M.clock()
-        if (curT - (BossEngine.chestLastTriggerT or 0)) < 0.14 then return end
+        if (curT - (BossEngine.chestLastTriggerT or 0)) < 0.22 then return end
         BossEngine.chestLastTriggerT = curT
         BossEngine.chestTriggerCount = (BossEngine.chestTriggerCount or 0) + 1
         local attempt = BossEngine.chestTriggerCount
 
         local firedPrompt = false
         if chestPrompt and isPromptCollectable(chestPrompt) then
-            firedPrompt = triggerPromptAllMethods(chestPrompt, attempt)
+            firedPrompt = triggerPromptAllMethods(chestPrompt, attempt, curT)
         end
         for _, d in ipairs(chest:GetDescendants()) do
             if d:IsA("ProximityPrompt") and d ~= chestPrompt and isPromptCollectable(d) then
-                if triggerPromptAllMethods(d, attempt) then firedPrompt = true end
+                if triggerPromptAllMethods(d, attempt, curT) then firedPrompt = true end
             end
         end
         if chestPart:IsA("BasePart") then
             for _, ch in ipairs(chestPart:GetChildren()) do
                 if ch:IsA("ProximityPrompt") and ch ~= chestPrompt and isPromptCollectable(ch) then
-                    if triggerPromptAllMethods(ch, attempt) then firedPrompt = true end
+                    if triggerPromptAllMethods(ch, attempt, curT) then firedPrompt = true end
                 end
             end
         end
@@ -9225,6 +9497,12 @@ local BossEngine = {
             BossEngine.lockedAutoObj = nil
             BossEngine.prevEngagedModel = nil
             BossEngine.prevEngagedHP = nil
+            BossEngine.dealtDamageToTracked = false
+            BossEngine.postClaimCheckUntil = 0
+            BossEngine.collectingChest = false
+            BossEngine.collectingKeyDrop = false
+            BossEngine.trackedChest = nil
+            BossEngine.trackedChestPrompt = nil
             BossEngine.statusText = "Action: Inactive"
             if BossEngine.noClipChar then BossEngine.restoreNoClip() end
             return
@@ -9252,7 +9530,12 @@ local BossEngine = {
             local despawned = (not tracked.Parent) and not actuallyDead
             if actuallyDead or despawned then
                 local engagedDur = now - (BossEngine.engagedAt or now)
-                local likelyKilledOnDespawn = despawned and (BossEngine.prevEngagedModel == tracked) and (engagedDur >= 0.35)
+                -- Catch 1-shot kills too (especially Gingerbread Wanderer & fast Christmas kills under 0.35s!)
+                local likelyKilledOnDespawn = despawned and (
+                    BossEngine.dealtDamageToTracked == true
+                    or (BossEngine.lastTrackedWasWanderer == true and engagedDur >= 0.08)
+                    or (BossEngine.prevEngagedModel == tracked and engagedDur >= 0.12)
+                )
                 if (actuallyDead or likelyKilledOnDespawn) and not BossEngine.countedDead[tracked] then
                     BossEngine.countedDead[tracked] = true
                     if BossEngine.prevEngagedModel == tracked and BossEngine.prevEngagedHP and BossEngine.prevEngagedHP > 0 then
@@ -9266,14 +9549,17 @@ local BossEngine = {
                         recordBeachBossKilledInServer()
                     end
                 end
-                -- Always check for a boss reward chest after boss dies OR despawns (Beach Boss often destroys the model on kill before HP reads 0!)
+                -- Always enter post-kill reward/chest collection phase right after killing a boss or Gingerbread Wanderer!
                 if actuallyDead or likelyKilledOnDespawn then
+                    BossEngine.lastKillTime = now
                     BossEngine.collectingChest = true
                     BossEngine.collectingKeyDrop = (BossEngine.lastTrackedWasWanderer == true)
                     BossEngine.chestCollectCategory = BossEngine.lastTrackedBossCategory or "beach"
+                    BossEngine.chestDidSeedForKill = false
+                    BossEngine.postClaimCheckUntil = 0
                     BossEngine.lastArenaCenter = BossEngine.arenaCenter or BossEngine.lastBossDeathPos
                     local isXmasChestWait = (BossEngine.chestCollectCategory == "christmas")
-                    BossEngine.chestWaitUntil = now + (BossEngine.collectingKeyDrop and 4.8 or (isXmasChestWait and 5.2 or 3.8))
+                    BossEngine.chestWaitUntil = now + (BossEngine.collectingKeyDrop and 5.5 or (isXmasChestWait and 5.5 or 4.0))
                     BossEngine.chestFoundAt = 0
                     BossEngine.chestTriggerCount = 0
                     BossEngine.chestLastScanT = -100
@@ -9281,6 +9567,7 @@ local BossEngine = {
                     BossEngine.trackedChestPrompt = nil
                 end
                 BossEngine.lastTrackedBossModel = nil
+                BossEngine.dealtDamageToTracked = false
                 if BossEngine.lockedAutoModel == tracked then
                     BossEngine.lockedAutoModel = nil
                     BossEngine.lockedAutoObj = nil
@@ -9318,19 +9605,34 @@ local BossEngine = {
             local finishChestPhase = function(msg, checkMoreInArena)
                 if checkMoreInArena then
                     local refMore = BossEngine.lastBossDeathPos or BossEngine.lastArenaCenter or root.Position
-                    local moreCh, moreP, morePr = findNearbyBossChest(refMore, false, BossEngine.lastArenaCenter)
+                    local moreCh, moreP, morePr = findNearbyBossChest(refMore, false, BossEngine.lastArenaCenter, false)
                     if moreCh and moreP and moreCh ~= BossEngine.trackedChest then
                         BossEngine.trackedChest = moreCh
                         BossEngine.trackedChestPrompt = morePr or hasActiveCollectablePrompt(moreCh)
                         BossEngine.chestFoundAt = now
                         BossEngine.chestTriggerCount = 0
-                        BossEngine.chestWaitUntil = now + 4.8
-                        BossEngine.statusText = "Action: Claiming Next Boss Chest..."
+                        BossEngine.postClaimCheckUntil = 0
+                        BossEngine.chestWaitUntil = now + (BossEngine.collectingKeyDrop and 7.5 or 5.5)
+                        BossEngine.statusText = BossEngine.collectingKeyDrop
+                            and "Action: Claiming Next Wanderer Drop..."
+                            or "Action: Claiming Next Boss Chest..."
+                        return
+                    end
+                    -- For Gingerbread Wanderer: hold briefly (0.75s) at death spot after claiming a drop
+                    -- so any second delayed reward drop is ALWAYS collected before flying back to another boss!
+                    if BossEngine.collectingKeyDrop and (BossEngine.postClaimCheckUntil or 0) <= 0 then
+                        BossEngine.trackedChest = nil
+                        BossEngine.trackedChestPrompt = nil
+                        BossEngine.chestTriggerCount = 0
+                        BossEngine.postClaimCheckUntil = now + 0.75
+                        BossEngine.chestWaitUntil = M.max(BossEngine.chestWaitUntil, now + 0.85)
+                        BossEngine.statusText = "Action: Wanderer Drop Claimed — Checking Extra Drops..."
                         return
                     end
                 end
                 BossEngine.collectingChest = false
                 BossEngine.collectingKeyDrop = false
+                BossEngine.postClaimCheckUntil = 0
                 BossEngine.trackedChest = nil
                 BossEngine.trackedChestPrompt = nil
                 BossEngine.chestFoundAt = 0
@@ -9345,16 +9647,31 @@ local BossEngine = {
                 end
             end
 
-            -- If tracked chest disappeared, its ProximityPrompt disabled, OR its billboard flipped back to LOCKED ("DEFEAT ... TO OPEN"), claim succeeded!
+            -- Verify if the tracked chest/drop is truly collected!
             if BossEngine.trackedChest then
-                local chestGone = not BossEngine.trackedChest.Parent
-                local promptDone = (BossEngine.trackedChestPrompt ~= nil)
-                    and ((not BossEngine.trackedChestPrompt.Parent) or (BossEngine.trackedChestPrompt.Enabled == false))
-                local lockedNow = (not chestGone) and (inspectChristmasChestState(BossEngine.trackedChest) == "LOCKED")
-                if chestGone or promptDone or lockedNow then
-                    finishChestPhase("Action: Boss Chest Claimed", true)
+                local isWandTracked = BossEngine.collectingKeyDrop or isWandererKeyDropObj(BossEngine.trackedChest)
+                local trackedPart = nil
+                if BossEngine.trackedChestPrompt and BossEngine.trackedChestPrompt.Parent then
+                    local _, pP = getPromptPartAndHost(BossEngine.trackedChestPrompt)
+                    trackedPart = pP
+                end
+                if not trackedPart and BossEngine.trackedChest.Parent then
+                    trackedPart = BossEngine.trackedChest:IsA("BasePart") and BossEngine.trackedChest
+                        or (BossEngine.trackedChest.PrimaryPart or BossEngine.trackedChest:FindFirstChildWhichIsA("BasePart", true))
+                end
+                if isChestOrDropCollected(BossEngine.trackedChest, trackedPart, BossEngine.trackedChestPrompt, isWandTracked, BossEngine.chestTriggerCount) then
+                    BossEngine.recentDroppedRewards[BossEngine.trackedChest] = nil
+                    if isWandTracked then BossEngine.wandererDropsClaimed += 1 end
+                    finishChestPhase(isWandTracked and "Action: Wanderer Reward Claimed" or "Action: Boss Chest Claimed", true)
                     return
                 end
+            end
+
+            -- If we finished the post-claim extra-drop check window for Wanderer with no more drops, proceed cleanly to next boss!
+            if (BossEngine.postClaimCheckUntil or 0) > 0 and now >= BossEngine.postClaimCheckUntil and not BossEngine.trackedChest then
+                BossEngine.postClaimCheckUntil = 0
+                finishChestPhase("Action: Wanderer Reward Claimed", false)
+                return
             end
 
             local chest, chestPart, chestPrompt = BossEngine.trackedChest, nil, BossEngine.trackedChestPrompt
@@ -9370,12 +9687,12 @@ local BossEngine = {
                 end
             else
                 chest, chestPart, chestPrompt = nil, nil, nil
-                if (now - (BossEngine.chestLastScanT or 0)) >= 0.10 then
+                if (now - (BossEngine.chestLastScanT or 0)) >= 0.14 then
                     BossEngine.chestLastScanT = now
                     local refP = BossEngine.lastBossDeathPos or BossEngine.lastArenaCenter or root.Position
-                    chest, chestPart, chestPrompt = findNearbyBossChest(refP, false, BossEngine.lastArenaCenter)
+                    chest, chestPart, chestPrompt = findNearbyBossChest(refP, false, BossEngine.lastArenaCenter, false)
                     if not chest and refP ~= root.Position then
-                        chest, chestPart, chestPrompt = findNearbyBossChest(root.Position, false, BossEngine.lastArenaCenter)
+                        chest, chestPart, chestPrompt = findNearbyBossChest(root.Position, false, BossEngine.lastArenaCenter, false)
                     end
                 end
             end
@@ -9386,7 +9703,9 @@ local BossEngine = {
                     BossEngine.trackedChestPrompt = chestPrompt or hasActiveCollectablePrompt(chest)
                     BossEngine.chestFoundAt = now
                     BossEngine.chestTriggerCount = 0
-                    BossEngine.chestWaitUntil = M.max(BossEngine.chestWaitUntil, now + 5.2)
+                    BossEngine.postClaimCheckUntil = 0
+                    local isWandFound = BossEngine.collectingKeyDrop or isWandererKeyDropObj(chest)
+                    BossEngine.chestWaitUntil = M.max(BossEngine.chestWaitUntil, now + (isWandFound and 7.5 or 6.0))
                 elseif not BossEngine.trackedChestPrompt then
                     BossEngine.trackedChestPrompt = chestPrompt or hasActiveCollectablePrompt(chest)
                 end
@@ -9395,10 +9714,11 @@ local BossEngine = {
                     promptWorldPos = pWPos
                 end
                 local isKeyClaim = BossEngine.collectingKeyDrop or isWandererKeyDropObj(chest)
+                local hasActivePrompt = (BossEngine.trackedChestPrompt ~= nil and BossEngine.trackedChestPrompt.Parent ~= nil and BossEngine.trackedChestPrompt.Enabled ~= false)
                 local anchorPos = promptWorldPos or chestPart.Position
-                -- Stand right at the exact ProximityPrompt Attachment/WorldPosition so huge chests (Strongbox/Vault/Chest/Crate) always trigger!
-                local jitterX = ((BossEngine.chestTriggerCount or 0) % 2 == 0) and 0 or 0.35
-                local yOff = isKeyClaim and 0.30 or (promptWorldPos and 0.85 or 1.6)
+                -- Never jitter CFrame while holding a ProximityPrompt (prevents cancelling hold!); only micro-sweep for touch-only drops!
+                local jitterX = (not hasActivePrompt and ((BossEngine.chestTriggerCount or 0) % 2 == 1)) and 0.35 or 0
+                local yOff = isKeyClaim and 0.35 or (promptWorldPos and 0.90 or 1.65)
                 local cPos = anchorPos + Vector3.new(jitterX, yOff, 0)
                 local cCF = CFrame.new(cPos)
                 BossEngine.lastHoverCF = cCF
@@ -9407,69 +9727,94 @@ local BossEngine = {
                 root.CFrame = cCF
                 collectBossChest(chest, chestPart, BossEngine.trackedChestPrompt, root, now)
 
-                local doneNow = (not chest.Parent)
-                    or (BossEngine.trackedChestPrompt ~= nil and ((not BossEngine.trackedChestPrompt.Parent) or (BossEngine.trackedChestPrompt.Enabled == false)))
-                    or (inspectChristmasChestState(chest) == "LOCKED")
-                if doneNow then
-                    finishChestPhase("Action: Boss Chest Claimed", true)
+                if isChestOrDropCollected(chest, chestPart, BossEngine.trackedChestPrompt, isKeyClaim, BossEngine.chestTriggerCount) then
+                    BossEngine.recentDroppedRewards[chest] = nil
+                    if isKeyClaim then BossEngine.wandererDropsClaimed += 1 end
+                    finishChestPhase(isKeyClaim and "Action: Wanderer Reward Claimed" or "Action: Boss Chest Claimed", true)
                     return
                 elseif now >= BossEngine.chestWaitUntil then
-                    BossEngine.ignoredChests[chest] = now + 25
-                    if BossEngine.trackedChestPrompt then BossEngine.ignoredChests[BossEngine.trackedChestPrompt] = now + 25 end
-                    finishChestPhase("Action: Chest Timeout")
+                    BossEngine.ignoredChests[chest] = now + 45
+                    BossEngine.recentDroppedRewards[chest] = nil
+                    if BossEngine.trackedChestPrompt then BossEngine.ignoredChests[BossEngine.trackedChestPrompt] = now + 45 end
+                    finishChestPhase("Action: Chest Timeout", false)
                     return
                 end
-                BossEngine.statusText = "Action: Claiming Boss Chest..."
+                BossEngine.statusText = isKeyClaim and "Action: Collecting Wanderer Reward..." or "Action: Claiming Boss Chest..."
                 return
             else
+                -- While waiting for Gingerbread Wanderer's drop to appear, stay right over lastBossDeathPos so touch-pickups auto-collect immediately!
+                if BossEngine.collectingKeyDrop and BossEngine.lastBossDeathPos then
+                    local holdPos = BossEngine.lastBossDeathPos + Vector3.new(0, 1.8, 0)
+                    local holdCF = CFrame.new(holdPos)
+                    BossEngine.lastHoverCF = holdCF
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                    root.CFrame = holdCF
+                end
                 if now >= BossEngine.chestWaitUntil then
-                    finishChestPhase("Action: No Chest Found")
+                    finishChestPhase(BossEngine.collectingKeyDrop and "Action: No Wanderer Drop Found" or "Action: No Chest Found", false)
                     return
                 else
-                    BossEngine.statusText = "Action: Waiting for Boss Chest..."
+                    BossEngine.statusText = BossEngine.collectingKeyDrop
+                        and "Action: Waiting for Wanderer Reward Drop..."
+                        or "Action: Waiting for Boss Chest..."
                     return
                 end
             end
         end
 
-        -- Before engaging a new boss (when not mid-fight), claim any READY Christmas Boss Chest already unlocked nearby!
+        -- STRICT ANTI-PROXIMITY-TELEPORT PRE-ENGAGE CHECK:
+        -- NEVER teleport to a chest just because the user is near it!
+        -- ONLY claim before engaging a boss if the chest is explicitly VERIFIED CLAIMABLE ("READY TO OPEN!") OR a freshly dropped Wanderer reward!
         local selOptPre = getSelectedBossOption()
         if (selOptPre and selOptPre.category == "christmas") and BossEngine.currentBossModel == nil and (now - (BossEngine.chestLastScanT or 0)) >= 1.80 then
             BossEngine.chestLastScanT = now
-            local rCh, rPart, rPr = findNearbyBossChest(root.Position, true, BossEngine.lastArenaCenter)
-            if rCh and rPart and (inspectChristmasChestState(rCh) == "READY" or rPr ~= nil) then
+            local rCh, rPart, rPr = findNearbyBossChest(root.Position, true, BossEngine.lastArenaCenter, true)
+            local isVerifiedClaimable = rCh and rPart and (
+                inspectChristmasChestState(rCh, rPart) == "READY"
+                or BossEngine.recentDroppedRewards[rCh] ~= nil
+            )
+            if isVerifiedClaimable then
                 if not BossEngine.savedOriginCF then BossEngine.savedOriginCF = root.CFrame end
+                local isWandDrop = (BossEngine.recentDroppedRewards[rCh] and BossEngine.recentDroppedRewards[rCh].isWandererDrop == true) or isWandererKeyDropObj(rCh)
                 BossEngine.collectingChest = true
+                BossEngine.collectingKeyDrop = isWandDrop
                 BossEngine.chestCollectCategory = "christmas"
+                BossEngine.postClaimCheckUntil = 0
                 BossEngine.trackedChest = rCh
                 BossEngine.trackedChestPrompt = rPr or hasActiveCollectablePrompt(rCh)
                 BossEngine.chestFoundAt = now
                 BossEngine.chestTriggerCount = 0
-                BossEngine.chestWaitUntil = now + 5.2
-                BossEngine.statusText = "Action: Claiming Ready Christmas Chest..."
+                BossEngine.chestWaitUntil = now + (isWandDrop and 7.5 or 6.0)
+                BossEngine.statusText = isWandDrop and "Action: Collecting Wanderer Reward..." or "Action: Claiming Ready Christmas Chest..."
                 return
             end
         end
 
         local target = getSelectedBossObj()
         if not target then
-            -- If an unclaimed Boss Chest is already sitting in the arena (e.g., player killed boss right before enabling or prompt spawned late), claim it!
-            if (now - (BossEngine.chestLastScanT or 0)) >= 1.40 then
+            -- STRICT IDLE CHEST CHECK: ONLY claim verified-claimable chests (READY billboard / freshly dropped reward) — NEVER teleport just because user is near a locked/static chest!
+            if (now - (BossEngine.chestLastScanT or 0)) >= 1.80 then
                 BossEngine.chestLastScanT = now
                 local refP = BossEngine.lastBossDeathPos or root.Position
-                local idleChest, idlePart, idlePrompt = findNearbyBossChest(refP, true)
-                if not idleChest and refP ~= root.Position then
-                    idleChest, idlePart, idlePrompt = findNearbyBossChest(root.Position, true)
-                end
-                if idleChest and idlePart then
+                local idleChest, idlePart, idlePrompt = findNearbyBossChest(refP, true, root.Position, true)
+                local isIdleVerified = idleChest and idlePart and (
+                    inspectChristmasChestState(idleChest, idlePart) == "READY"
+                    or BossEngine.recentDroppedRewards[idleChest] ~= nil
+                    or (idlePrompt ~= nil and BossEngine.recentChestPrompts[idlePrompt] ~= nil)
+                )
+                if isIdleVerified then
                     if not BossEngine.savedOriginCF then BossEngine.savedOriginCF = root.CFrame end
+                    local isWandDrop = (BossEngine.recentDroppedRewards[idleChest] and BossEngine.recentDroppedRewards[idleChest].isWandererDrop == true) or isWandererKeyDropObj(idleChest)
                     BossEngine.collectingChest = true
+                    BossEngine.collectingKeyDrop = isWandDrop
+                    BossEngine.postClaimCheckUntil = 0
                     BossEngine.trackedChest = idleChest
                     BossEngine.trackedChestPrompt = idlePrompt or hasActiveCollectablePrompt(idleChest)
                     BossEngine.chestFoundAt = now
                     BossEngine.chestTriggerCount = 0
-                    BossEngine.chestWaitUntil = now + 4.0
-                    BossEngine.statusText = "Action: Claiming Boss Chest..."
+                    BossEngine.chestWaitUntil = now + (isWandDrop and 7.5 or 5.5)
+                    BossEngine.statusText = isWandDrop and "Action: Collecting Wanderer Reward..." or "Action: Claiming Boss Chest..."
                     return
                 end
             end
@@ -9624,6 +9969,7 @@ local BossEngine = {
         BossEngine.currentBossHum = target.hum
         BossEngine.currentTargetObj = target
         BossEngine.lastTrackedBossModel = target.model
+        BossEngine.lastTrackedBossParent = target.model.Parent
         BossEngine.lastTrackedBossCategory = target.category or "beach"
         BossEngine.lastTrackedWasWanderer = (target.isWanderer == true)
         -- Tracked boss recorded
@@ -9636,6 +9982,7 @@ local BossEngine = {
             local delta = BossEngine.prevEngagedHP - curHP
             if delta > 0 and delta <= (curMax * 1.1) then
                 BossEngine.damageDealt += delta
+                BossEngine.dealtDamageToTracked = true
                 BossEngine.lastHitConfirmedAt = now
                 local instDps = delta / M.max(dt, 0.016)
                 BossEngine.liveDps += (instDps - BossEngine.liveDps) * M.clamp(dt * 4, 0.05, 0.35)
@@ -15753,11 +16100,64 @@ local function startLoops()
             end
         end
 
+        local function recordLiveDropCandidate(inst, pp, cd, tt)
+            if not Config.AutoKillBoss then return end
+            local myChar = Player.Character
+            if myChar and inst:IsDescendantOf(myChar) then return end
+            local nowD = M.clock()
+            local isWandCtx = BossEngine.collectingKeyDrop
+                or BossEngine.lastTrackedWasWanderer
+                or (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
+            local isPostKillWin = BossEngine.collectingChest or ((nowD - (BossEngine.lastKillTime or -100)) <= 8.0)
+            if not (isWandCtx or isPostKillWin) then return end
+
+            local part = inst:IsA("BasePart") and inst or inst:FindFirstAncestorOfClass("BasePart")
+            local host = inst:FindFirstAncestorOfClass("Model")
+            if host and (host == workspace or host == myChar or Players:GetPlayerFromCharacter(host) or Combat.candidateBossModels[host] or host.Name:lower():find("arena", 1, true) or host.Name:lower() == "map") then
+                host = part
+            end
+            host = host or part
+            if not (host and part and part.Parent) then return end
+
+            local refPos = BossEngine.lastBossDeathPos
+                or (BossEngine.currentTargetObj and BossEngine.currentTargetObj.part and BossEngine.currentTargetObj.part.Parent and BossEngine.currentTargetObj.part.Position)
+                or (myChar and myChar:FindFirstChild("HumanoidRootPart") and myChar.HumanoidRootPart.Position)
+            if not refPos or (part.Position - refPos).Magnitude > 130 then return end
+
+            local hl = host.Name:lower()
+            if hl:find("tree", 1, true) or hl:find("snow", 1, true) or hl:find("floor", 1, true)
+                or hl:find("wall", 1, true) or hl:find("house", 1, true) or hl:find("portal", 1, true) then
+                return
+            end
+            local prev = BossEngine.recentDroppedRewards[host]
+            BossEngine.recentDroppedRewards[host] = {
+                t = nowD,
+                part = part,
+                prompt = pp or (prev and prev.prompt) or nil,
+                click = cd or (prev and prev.click) or nil,
+                touch = tt or (prev and prev.touch) or nil,
+                isWandererDrop = isWandCtx == true,
+            }
+            BossEngine.knownChestHosts[host] = true
+            BossEngine.chestLastScanT = -100
+        end
+
         if d:IsA("ProximityPrompt") then
             BossEngine.knownChestPrompts[d] = true
             if Config.AutoKillBoss then
                 BossEngine.recentChestPrompts[d] = M.clock()
+                recordLiveDropCandidate(d, d, nil, nil)
                 BossEngine.chestLastScanT = -100
+            end
+            return
+        elseif d:IsA("ClickDetector") then
+            if Config.AutoKillBoss then
+                recordLiveDropCandidate(d, nil, d, nil)
+            end
+            return
+        elseif d:IsA("TouchTransmitter") then
+            if Config.AutoKillBoss then
+                recordLiveDropCandidate(d, nil, nil, d)
             end
             return
         end
@@ -15765,6 +16165,14 @@ local function startLoops()
             if d.Name == "BossDamageHitbox" then
                 Combat.registerCandidateModel(d)
                 return
+            end
+            if Config.AutoKillBoss then
+                local dlDrop = d.Name:lower()
+                if dlDrop:find("key", 1, true) or dlDrop:find("drop", 1, true) or dlDrop:find("gift", 1, true)
+                    or dlDrop:find("present", 1, true) or dlDrop:find("reward", 1, true) or dlDrop:find("loot", 1, true)
+                    or dlDrop:find("chest", 1, true) or dlDrop:find("crate", 1, true) or dlDrop:find("pickup", 1, true) then
+                    recordLiveDropCandidate(d, nil, nil, nil)
+                end
             end
             if not (Config.AutoKillBoss and BossEngine.currentBossModel) then return end
             -- Skip ALL AOE/danger BasePart analysis on Christmas bosses & Wanderer (dodge is OFF -> massive FPS gain!)
