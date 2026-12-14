@@ -389,6 +389,7 @@ local DefaultConfig = {
 
     AutoKillBoss = false,
     SelectedBoss = "Common Boss",
+    SelectedChristmasBosses = {},
 
     AutoCollectRewards = false,
     AutoSpinReward = false,
@@ -426,7 +427,9 @@ local DefaultConfig = {
 }
 
 local Config = {}
-for k, v in pairs(DefaultConfig) do Config[k] = v end
+for k, v in pairs(DefaultConfig) do
+    Config[k] = (type(v) == "table") and {} or v
+end
 
 local Runtime = {
     Gen = 0,
@@ -1526,9 +1529,17 @@ local Remotes = {
     copyProfile = "Scanning Universal ML Copy...",
     variantByRemote = setmetatable({}, {__mode = "k"}),
     argVariants = {
-        {"rep"}, {}, {"Rep"}, {"lift"}, {"Lift"}, {"workout"}, {"train"}, {"click"},
-        {"rep", Player}, {{Action = "Rep"}},
+        {"rep"}, {}, {"Rep"}, {"lift"}, {"Lift"}, {"workout"}, {"Workout"},
+        {"train"}, {"Train"}, {"click"}, {"Click"}, {"gain"}, {"Strength"},
+        {"rep", "_TOOL"}, {"_TOOL"}, {"_TOOLNAME"}, {"rep", "_TOOLNAME"},
+        {"rep", 1}, {1}, {true}, {"rep", Player},
+        {{Action = "Rep"}}, {{action = "rep"}}, {{Type = "Rep"}},
     },
+    fallbackMuscleList = {},
+    usingFallbackPool = false,
+    useToolActivateFallback = false,
+    lastToolEquipAttempt = -100,
+    lastToolActivateT = -100,
     calibratedRemote = nil,
     calibratedArgIdx = setmetatable({}, {__mode = "k"}),
     gainScores = setmetatable({}, {__mode = "k"}),
@@ -1572,7 +1583,7 @@ local Remotes = {
     }
 
     local function isRemoteObj(inst)
-        return inst ~= nil and (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction"))
+        return inst ~= nil and (inst:IsA("RemoteEvent") or inst:IsA("UnreliableRemoteEvent") or inst:IsA("RemoteFunction"))
     end
 
     local function getContextStrings(inst)
@@ -1643,7 +1654,130 @@ local Remotes = {
                 end
             end
         end
+        -- Fallback for copies with localized/unusual weight tool names: any non-punch/non-consumable Tool
+        for _, box in ipairs({char, bp}) do
+            if box then
+                for _, t in ipairs(box:GetChildren()) do
+                    if t:IsA("Tool") then
+                        local nl = t.Name:lower()
+                        if not Remotes.isPunchToolName(nl)
+                            and not (nl:find("egg") or nl:find("pet") or nl:find("protein")
+                                or nl:find("shake") or nl:find("food") or nl:find("drink")
+                                or nl:find("potion") or nl:find("gift") or nl:find("key")) then
+                            return t
+                        end
+                    end
+                end
+            end
+        end
         return nil
+    end
+
+    function Remotes.extractRemotesFromTrainingTool(tool, outList, seenMap)
+        if not (tool and tool:IsA("Tool")) then return end
+        local function pushR(inst)
+            if typeof(inst) == "Instance" and inst.Parent and isRemoteObj(inst) then
+                local nl, _, _, fl = getContextStrings(inst)
+                if not isBlockedRemote(nl, fl) then
+                    local ci = cloneref(inst)
+                    if not seenMap[ci] then
+                        seenMap[ci] = true
+                        outList[#outList + 1] = ci
+                    end
+                end
+            end
+        end
+        for _, d in ipairs(tool:GetDescendants()) do
+            if isRemoteObj(d) then pushR(d) end
+        end
+        local gconn = getconnections
+        local gup = (debug and debug.getupvalues) or getupvalues
+        if type(gconn) == "function" and type(gup) == "function" then
+            local function scanFn(fn, depth)
+                if type(fn) ~= "function" or depth > 2 then return end
+                local okU, ups = pcall(gup, fn)
+                if not (okU and type(ups) == "table") then return end
+                for _, v in pairs(ups) do
+                    if typeof(v) == "Instance" then
+                        pushR(v)
+                    elseif type(v) == "table" and depth < 2 then
+                        for _, tv in pairs(v) do
+                            if typeof(tv) == "Instance" then pushR(tv) end
+                        end
+                    elseif type(v) == "function" and depth < 2 then
+                        scanFn(v, depth + 1)
+                    end
+                end
+            end
+            local okC, conns = pcall(gconn, tool.Activated)
+            if okC and type(conns) == "table" then
+                for _, c in ipairs(conns) do
+                    if c and type(c.Function) == "function" then scanFn(c.Function, 1) end
+                end
+            end
+        end
+    end
+
+    function Remotes.injectTrainingToolRemotes(tool)
+        if not (tool and tool:IsA("Tool")) then return 0 end
+        local found, seen = {}, {}
+        Remotes.extractRemotesFromTrainingTool(tool, found, seen)
+        if #found == 0 then return 0 end
+        local added = 0
+        for i = #found, 1, -1 do
+            local r = found[i]
+            local exists = false
+            for _, ex in ipairs(Remotes.muscleList) do
+                if ex == r then exists = true; break end
+            end
+            if not exists then
+                table.insert(Remotes.muscleList, 1, r)
+                added += 1
+            end
+        end
+        return added
+    end
+
+    local FALLBACK_REJECT_KW = {
+        "wheel", "spin", "quest", "gift", "daily", "shop", "store", "pet", "egg",
+        "rebirth", "prestige", "renac", "chest", "code", "setting", "popup",
+        "effect", "notif", "brawl", "king", "boss", "punch", "combat", "attack",
+        "chat", "emote", "dance", "morph", "equip", "unequip", "skin", "trail",
+        "clan", "party", "friend", "music", "sound", "audio", "camera", "gui",
+        "ui", "menu", "leaderboard", "badge", "rank", "title", "portal", "zone",
+    }
+
+    function Remotes.buildUniversalFallbackPool()
+        local list, seen = {}, {}
+        for _, ex in ipairs(Remotes.muscleList) do seen[ex] = true end
+        local roots = {Player, Player:FindFirstChildOfClass("Backpack"), Player.Character, ReplicatedStorage}
+        for _, root in ipairs(roots) do
+            if root then
+                for _, inst in ipairs(root:GetDescendants()) do
+                    if isRemoteObj(inst) then
+                        local cInst = cloneref(inst)
+                        if not seen[cInst] then
+                            local n, pLow, gpLow, f = getContextStrings(inst)
+                            if not isBlockedRemote(n, f) then
+                                local ctx = n .. " " .. pLow .. " " .. gpLow
+                                local rejected = false
+                                for _, rk in ipairs(FALLBACK_REJECT_KW) do
+                                    if ctx:find(rk, 1, true) then rejected = true; break end
+                                end
+                                if not rejected then
+                                    seen[cInst] = true
+                                    list[#list + 1] = cInst
+                                    if #list >= 20 then break end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if #list >= 20 then break end
+        end
+        Remotes.fallbackMuscleList = list
+        return list
     end
 
     local function scoreMuscleRemote(inst)
@@ -1967,6 +2101,12 @@ local Remotes = {
                 if #Remotes.muscleList >= 10 then break end
             end
         end
+        if #Remotes.muscleList == 0 or (buckets.mCandidates[1] and buckets.mCandidates[1].score < 100) then
+            local tTool = Remotes.findTrainingTool()
+            if tTool then
+                Remotes.injectTrainingToolRemotes(tTool)
+            end
+        end
         if Remotes.activeMuscleIdx > #Remotes.muscleList then Remotes.activeMuscleIdx = 1 end
 
         Remotes.rebirthList = {}
@@ -2015,9 +2155,25 @@ local Remotes = {
             if not (r and r.Parent and isRemoteObj(r)) then table.remove(Remotes.muscleList, i) end
         end
         if #Remotes.muscleList == 0 then Remotes.refresh(true) end
+        if Remotes.usingFallbackPool and #Remotes.fallbackMuscleList > 0 then
+            for i = #Remotes.fallbackMuscleList, 1, -1 do
+                local r = Remotes.fallbackMuscleList[i]
+                if not (r and r.Parent and isRemoteObj(r)) then table.remove(Remotes.fallbackMuscleList, i) end
+            end
+            if #Remotes.fallbackMuscleList > 0 then
+                return Remotes.fallbackMuscleList[M.clamp(Remotes.activeMuscleIdx, 1, #Remotes.fallbackMuscleList)]
+            end
+            Remotes.usingFallbackPool = false
+        end
         if #Remotes.muscleList == 0 then
             local direct = Player:FindFirstChild("muscleEvent")
             if isRemoteObj(direct) and direct.Parent then return cloneref(direct) end
+            local fb = Remotes.buildUniversalFallbackPool()
+            if #fb > 0 then
+                Remotes.usingFallbackPool = true
+                Remotes.activeMuscleIdx = 1
+                return fb[1]
+            end
             return nil
         end
         return Remotes.muscleList[M.clamp(Remotes.activeMuscleIdx, 1, #Remotes.muscleList)]
@@ -6162,7 +6318,10 @@ local BossEngine = {
         local now = M.clock()
         local hasLockedBoss = (Config.AutoKillBoss and BossEngine.currentBossModel ~= nil and BossEngine.currentBossModel.Parent ~= nil)
         local watchWandererSpawn = Config.AutoKillBoss
-            and (Config.SelectedBoss == "All Christmas Bosses (Auto)")
+            and (Config.SelectedBoss == "All Christmas Bosses (Auto)"
+                or (Config.SelectedBoss == "Christmas Multi"
+                    and type(Config.SelectedChristmasBosses) == "table"
+                    and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true))
             and not (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
         local scanMinInt = watchWandererSpawn and 1.25
             or (hasLockedBoss and 3.5 or (Config.AutoKillBoss and 1.2 or (Config.AutoPunch and 1.8 or 3.0)))
@@ -6482,7 +6641,7 @@ local BossEngine = {
                 local bObj = focusBoss or Combat.bossTargets[1]
                 local bInReach = false
                 if bObj and bObj.model and bObj.model.Parent then
-                    local reachLim = focusBoss and M.max(195, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 130) or 35
+                    local reachLim = focusBoss and M.max(230, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 165) or 35
                     local dmgHb = bObj.hitParts and bObj.hitParts[1]
                     if dmgHb and dmgHb.Parent and (dmgHb.Position - root.Position).Magnitude <= reachLim then
                         bInReach = true
@@ -6594,10 +6753,55 @@ local BossEngine = {
         return true
     end
 
+    function BossEngine.getSelectedChristmasList()
+        local list = {}
+        local map = Config.SelectedChristmasBosses
+        if type(map) ~= "table" then return list end
+        for _, opt in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+            if opt.keys[1] ~= "*" and map[opt.label] == true then
+                list[#list + 1] = opt
+            end
+        end
+        return list
+    end
+
+    function BossEngine.isChristmasSelectionActive()
+        if Config.SelectedBoss == "Christmas Multi" or Config.SelectedBoss == "All Christmas Bosses (Auto)" then
+            return true
+        end
+        for _, opt in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+            if opt.label == Config.SelectedBoss then return true end
+        end
+        return false
+    end
+
+    function BossEngine.getSelectedBossDisplayText()
+        if Config.SelectedBoss == "Christmas Multi" then
+            local list = BossEngine.getSelectedChristmasList()
+            if #list == 0 then return "Christmas (None)" end
+            if #list == 1 then return list[1].label end
+            local names = {}
+            for i = 1, M.min(#list, 2) do
+                names[i] = list[i].label
+                    :gsub(" Commander", "")
+                    :gsub(" Warlord", "")
+                    :gsub(" Wanderer", "")
+                    :gsub(" Crusher", "")
+                    :gsub(" Titan", "")
+            end
+            local extra = (#list > 2) and M.fmtStr(" +%d", #list - 2) or ""
+            return M.fmtStr("Xmas (%d): %s%s", #list, table.concat(names, ", "), extra)
+        end
+        return tostring(Config.SelectedBoss or "Common Boss")
+    end
+
     local function getSelectedBossOption()
         local sel = Config.SelectedBoss or "Common Boss"
         if sel == "All Bosses (Auto)" then
             sel = "All Beach Bosses (Auto)"
+        end
+        if sel == "Christmas Multi" then
+            return {label = "Christmas Multi", keys = {"*"}, tier = nil, category = "christmas", isMulti = true}
         end
         for _, opt in ipairs(BossEngine.OPTIONS) do
             if opt.label == sel then return opt end
@@ -6715,11 +6919,26 @@ local BossEngine = {
         return M.huge
     end
 
-    local function isBossEntryMatchesSelection(b, wantCategory, keys, wantTier, wantXmasId)
+    local function matchesChristmasOption(b, opt)
+        if not (b and opt and b.category == "christmas") then return false end
+        if opt.xmasId and b.xmasId == opt.xmasId then return true end
+        for _, kw in ipairs(opt.keys) do
+            if b.searchTag and b.searchTag:find(kw, 1, true) then return true end
+        end
+        return false
+    end
+
+    local function isBossEntryMatchesSelection(b, wantCategory, keys, wantTier, wantXmasId, multiXmasList)
         if not (b and b.model and b.model.Parent and b.part and b.part.Parent) then return false end
         if BossEngine.countedDead[b.model] then return false end
         local bCat = b.category or "beach"
         if bCat ~= wantCategory then return false end
+        if multiXmasList then
+            for _, opt in ipairs(multiXmasList) do
+                if matchesChristmasOption(b, opt) then return true end
+            end
+            return false
+        end
         if keys[1] == "*" then
             return true
         end
@@ -6743,14 +6962,25 @@ local BossEngine = {
 
     local function getSelectedBossObj()
         local selOpt = getSelectedBossOption()
+        local isMultiXmas = (selOpt and selOpt.isMulti == true)
+        local multiXmasList = isMultiXmas and BossEngine.getSelectedChristmasList() or nil
+        if isMultiXmas and #multiXmasList == 0 then
+            BossEngine.lockedAutoModel = nil
+            BossEngine.lockedAutoObj = nil
+            return nil
+        end
+
         local wantCategory = (selOpt and selOpt.category) or "beach"
         local keys = (selOpt and selOpt.keys) or {"common"}
         local wantTier = selOpt and selOpt.tier
         local wantXmasId = selOpt and selOpt.xmasId
 
-        -- TOP-PRIORITY OVERRIDE FOR ALL CHRISTMAS BOSSES (AUTO):
-        -- If a Gingerbread Wanderer spawns, IMMEDIATELY prioritize it over regular Christmas bosses!
-        if keys[1] == "*" and wantCategory == "christmas" then
+        -- TOP-PRIORITY OVERRIDE FOR GINGERBREAD WANDERER (in All Christmas Auto OR Multi-Select when Wanderer is checked):
+        local wantWandererPriority = (wantCategory == "christmas") and (
+            (not isMultiXmas and keys[1] == "*")
+            or (isMultiXmas and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
+        )
+        if wantWandererPriority then
             local bestWand, bestWandDist = nil, 1e9
             for _, b in ipairs(Combat.bossTargets) do
                 if b and b.model and b.model.Parent and b.part and b.part.Parent
@@ -6787,7 +7017,7 @@ local BossEngine = {
                 end
             end
             local cand = foundInList or BossEngine.lockedAutoObj
-            if cand and cand.model == lockedModel and isBossEntryMatchesSelection(cand, wantCategory, keys, wantTier, wantXmasId) then
+            if cand and cand.model == lockedModel and isBossEntryMatchesSelection(cand, wantCategory, keys, wantTier, wantXmasId, multiXmasList) then
                 local _, curHP, curMax, curPending = readBossHealth(lockedModel, cand.bodyStats)
                 if curPending or (curMax > 0 and curHP > 0) then
                     cand.hp = curHP
@@ -6806,8 +7036,30 @@ local BossEngine = {
 
         local picked = nil
 
+        -- Multi-Select Christmas Bosses (picks highest-tier selected alive boss, then locks on it until dead):
+        if isMultiXmas then
+            local bestBoss, bestReq, bestDist = nil, -1, 1e9
+            for _, b in ipairs(Combat.bossTargets) do
+                if b and b.model and b.model.Parent and b.part and b.part.Parent
+                    and not BossEngine.countedDead[b.model]
+                    and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" and b.isWanderer ~= true then
+                    for _, opt in ipairs(multiXmasList) do
+                        if matchesChristmasOption(b, opt) then
+                            local req = tonumber(opt.reqPower) or 0
+                            local bd = tonumber(b.dist) or 1e9
+                            if req > bestReq or (req == bestReq and bd < bestDist) then
+                                bestReq = req
+                                bestDist = bd
+                                bestBoss = b
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+            picked = bestBoss
         -- Auto All (Beach OR Power-Gated Christmas):
-        if keys[1] == "*" then
+        elseif keys[1] == "*" then
             if wantCategory == "christmas" then
                 local myPower = BossEngine.readChristmasPower()
                 local bestBoss, bestReq, bestDist = nil, -1, 1e9
@@ -7484,12 +7736,12 @@ local BossEngine = {
         local spanXZ = isWandHb
             and M.clamp(M.max(bodySpan * 2.2, 34), 30, 56)
             or (isXmasHb
-                and M.clamp(M.max(bodySpan * 4.2, 165), 165, 240)
+                and M.clamp(M.max(bodySpan * 4.5, 180), 180, 260)
                 or  M.clamp(M.max(bodySpan * 3.0, 125), 125, 195))
         local spanY = isWandHb
             and M.clamp(M.max(bodyHeight + 14, 24), 22, 44)
             or (isXmasHb
-                and M.clamp(M.max(bodyHeight + 125, 155), 155, 240)
+                and M.clamp(M.max(bodyHeight + 180, 220), 220, 320)
                 or  M.clamp(M.max(bodyHeight + 75, 110), 110, 180))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
@@ -8336,7 +8588,10 @@ local BossEngine = {
                     if okH and hasT then isTagged = true; break end
                 end
             end
-            local wantKeyDrop = BossEngine.collectingKeyDrop or BossEngine.lastTrackedWasWanderer or (Config.SelectedBoss == "Gingerbread Wanderer")
+            local wantKeyDrop = BossEngine.collectingKeyDrop or BossEngine.lastTrackedWasWanderer
+                or (Config.SelectedBoss == "Gingerbread Wanderer")
+                or (Config.SelectedBoss == "All Christmas Bosses (Auto)")
+                or (Config.SelectedBoss == "Christmas Multi" and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
             local isKeyDrop = wantKeyDrop and isWandererKeyDropObj(ch, nl)
             local isBossNamed = isKeyDrop or (nl:find("boss", 1, true) ~= nil) or (ancL:find("boss", 1, true) ~= nil)
                 or isChristmasRewardKeyword(nl) or isChristmasRewardKeyword(ancL)
@@ -8952,10 +9207,10 @@ local BossEngine = {
                 BossEngine.statusText = "Action: Skipped Beach Boss (Killed on Another Server — Waiting Next Cycle)"
             elseif alt then
                 local altKind = (alt.category == "christmas") and ("Xmas · " .. (alt.tierWord or "Boss")) or ("Beach · " .. (alt.tierWord or "Boss"))
-                BossEngine.statusText = M.fmtStr("Action: Waiting %s (Spawned: [%s] %s)", tostring(Config.SelectedBoss), altKind, alt.name)
+                BossEngine.statusText = M.fmtStr("Action: Waiting %s (Spawned: [%s] %s)", BossEngine.getSelectedBossDisplayText(), altKind, alt.name)
             else
                 local catTag = (selCatNow == "christmas") and "Christmas" or "Beach"
-                BossEngine.statusText = M.fmtStr("Action: Waiting for %s (%s)...", tostring(Config.SelectedBoss), catTag)
+                BossEngine.statusText = M.fmtStr("Action: Waiting for %s (%s)...", BossEngine.getSelectedBossDisplayText(), catTag)
             end
             return
         end
@@ -9116,12 +9371,22 @@ local BossEngine = {
         end
 
         local isWandererTgt = (target.isWanderer == true)
+        local isXmasNoDodge = (target.category == "christmas")
         local aoeDetected, aoeRadius, hazardMeta = false, 36, nil
-        if not isWandererTgt then
+        if isXmasNoDodge then
+            -- Dodge disabled on ALL Christmas bosses (hover high above head instead!)
+            BossEngine.evadingAOE = false
+            BossEngine.evadeHoldCF = nil
+            BossEngine.evadeUntil = 0
+            BossEngine.postAttackHoldUntil = 0
+            BossEngine.evadeMinUntil = 0
+            BossEngine.isCharging = false
+        elseif not isWandererTgt then
             aoeDetected, aoeRadius, hazardMeta = detectBossAOEOrUlt(target, now, arenaFloorY)
         end
 
-        if aoeDetected or now < BossEngine.evadeUntil or now < BossEngine.postAttackHoldUntil or now < (BossEngine.evadeMinUntil or 0) then
+        if (not isWandererTgt and not isXmasNoDodge)
+            and (aoeDetected or now < BossEngine.evadeUntil or now < BossEngine.postAttackHoldUntil or now < (BossEngine.evadeMinUntil or 0)) then
             local bossCenter = target.part.Position
             local rangeMult, sizeBonus = getBossScaleProfile(target)
             local bossBodyRad = M.clamp(((target.bodyStats and target.bodyStats.maxSpan or 22) * 0.5 + 24) * rangeMult, 38, 110)
@@ -9415,9 +9680,9 @@ local BossEngine = {
                 headPos.Y + headHalfH,
                 (target.bodyStats and target.bodyStats.valid and target.bodyStats.maxY) or (headPos.Y + headHalfH)
             )
-            -- High above the Christmas boss's head (safe from melee/swings, well inside the expanded hitbox)
-            local xmasLift = M.clamp(headHalfH + 11.5 + (bodySpan * 0.16), 13.5, 24.0)
-            local rawHoverY = M.max(headTopY + xmasLift, minLegalY + 8.0)
+            -- Extra-high hover directly on top of the Christmas boss's head (clear of all attacks, no dodge needed, well inside expanded hitbox)
+            local xmasLift = M.clamp(headHalfH + 26.0 + (bodySpan * 0.28), 28.0, 44.0)
+            local rawHoverY = M.max(headTopY + xmasLift, minLegalY + 22.0)
             if not BossEngine.smoothHoverY or M.abs(rawHoverY - BossEngine.smoothHoverY) > 26 then
                 BossEngine.smoothHoverY = rawHoverY
             else
@@ -9568,7 +9833,8 @@ end)()
 -- Misc Character Physics (Fly, Walk on Water, Walk Speed, Size)
 ----------------------------------------------------------------
 local CharPhysics = {
-    bodyVel = nil, bodyGyro = nil, waterPlatform = nil, waterPartsBackup = {},
+    bodyVel = nil, bodyGyro = nil, flyNoClipBackup = setmetatable({}, {__mode = "k"}), flyNoClipChar = nil, flyNoClipConn = nil,
+    waterPlatform = nil, waterPartsBackup = {},
     waterPartConn = nil, scaleBackup = {}, scaleConns = {}, origModelScale = 1,
     walkSpeedConn = nil, trackedHum = nil, trackedSizeChar = nil, lastVoxelCheck = 0,
     freezeEnabled = false, freezeCF = nil, freezeAnchoredBackup = nil,
@@ -9578,9 +9844,68 @@ local CharPhysics = {
 }
 
 ;(function()
+    local function applyFlyNoClip(char, on)
+        if on then
+            if not char then return end
+            if CharPhysics.flyNoClipChar ~= char then
+                if CharPhysics.flyNoClipConn then
+                    pcall(function() CharPhysics.flyNoClipConn:Disconnect() end)
+                    CharPhysics.flyNoClipConn = nil
+                end
+                CharPhysics.flyNoClipChar = char
+                CharPhysics.flyNoClipBackup = setmetatable({}, {__mode = "k"})
+                for _, d in ipairs(char:GetDescendants()) do
+                    if d:IsA("BasePart") then
+                        CharPhysics.flyNoClipBackup[d] = d.CanCollide
+                        if d.CanCollide then d.CanCollide = false end
+                    end
+                end
+                CharPhysics.flyNoClipConn = char.DescendantAdded:Connect(function(d)
+                    if Config.Active and Config.FlyEnabled and CharPhysics.flyNoClipChar == char and d:IsA("BasePart") then
+                        if CharPhysics.flyNoClipBackup[d] == nil then CharPhysics.flyNoClipBackup[d] = d.CanCollide end
+                        if d.CanCollide then d.CanCollide = false end
+                    end
+                end)
+            end
+        else
+            if CharPhysics.flyNoClipConn then
+                pcall(function() CharPhysics.flyNoClipConn:Disconnect() end)
+                CharPhysics.flyNoClipConn = nil
+            end
+            if not (Config.Active and Config.AutoKillBoss) then
+                for part, origCollide in pairs(CharPhysics.flyNoClipBackup) do
+                    pcall(function() if part and part.Parent then part.CanCollide = origCollide end end)
+                    CharPhysics.flyNoClipBackup[part] = nil
+                end
+            else
+                CharPhysics.flyNoClipBackup = setmetatable({}, {__mode = "k"})
+            end
+            CharPhysics.flyNoClipChar = nil
+        end
+    end
+
+    function CharPhysics.stepFlyNoClip()
+        if not (Config.Active and Config.FlyEnabled) then
+            if CharPhysics.flyNoClipChar then applyFlyNoClip(nil, false) end
+            return
+        end
+        local char = Player.Character
+        if not char then return end
+        if CharPhysics.flyNoClipChar ~= char then
+            applyFlyNoClip(char, true)
+        end
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("BasePart") and d.CanCollide then
+                if CharPhysics.flyNoClipBackup[d] == nil then CharPhysics.flyNoClipBackup[d] = true end
+                d.CanCollide = false
+            end
+        end
+    end
+
     function CharPhysics.destroyFly()
         if CharPhysics.bodyVel then pcall(function() CharPhysics.bodyVel:Destroy() end); CharPhysics.bodyVel = nil end
         if CharPhysics.bodyGyro then pcall(function() CharPhysics.bodyGyro:Destroy() end); CharPhysics.bodyGyro = nil end
+        applyFlyNoClip(nil, false)
         local hum = Player.Character and Player.Character:FindFirstChildOfClass("Humanoid")
         if hum then pcall(function() hum.PlatformStand = false end) end
     end
@@ -9590,9 +9915,10 @@ local CharPhysics = {
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not (Config.Active and Config.FlyEnabled and root and hum and hum.Health > 0) then
-            if CharPhysics.bodyVel or CharPhysics.bodyGyro then CharPhysics.destroyFly() end
+            if CharPhysics.bodyVel or CharPhysics.bodyGyro or CharPhysics.flyNoClipChar then CharPhysics.destroyFly() end
             return
         end
+        applyFlyNoClip(char, true)
         hum.PlatformStand = true
         local bv = CharPhysics.bodyVel
         if not (bv and bv.Parent == root) then
@@ -13908,15 +14234,18 @@ local UIBuilders = {}
 
         local bossChoiceBtns = {}
         local function refreshBossChoiceHighlights()
-            local isXmasSel = false
-            for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
-                if xo.label == Config.SelectedBoss then isXmasSel = true; break end
-            end
+            local isXmasSel = BossEngine.isChristmasSelectionActive()
+            local isMultiMode = (Config.SelectedBoss == "Christmas Multi")
+            local xmasMap = type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses or {}
             local catIcon = isXmasSel and "🎄" or "🏖️"
-            SelectorToggleBtn.Text = M.fmtStr("%s Select Boss: %s  %s", catIcon, Config.SelectedBoss, selectorOpen and "^" or "v")
+            SelectorToggleBtn.Text = M.fmtStr("%s Select Boss: %s  %s", catIcon, BossEngine.getSelectedBossDisplayText(), selectorOpen and "^" or "v")
             for label, info in pairs(bossChoiceBtns) do
-                local isSel = (label == Config.SelectedBoss)
+                local isMultiItem = (info.category == "christmas" and info.isAutoAll ~= true)
+                local isSel = (isMultiMode and isMultiItem)
+                    and (xmasMap[label] == true)
+                    or (label == Config.SelectedBoss)
                 local b = info.btn
+                b.Text = (isMultiMode and isMultiItem and isSel) and ("✓ " .. label) or label
                 if isSel then
                     b.BackgroundColor3 = (info.category == "christmas") and Color3.fromRGB(36, 132, 92) or Theme.TabPill
                     b.TextColor3 = Theme.Text
@@ -13944,16 +14273,39 @@ local UIBuilders = {}
                 SortOrder = Enum.SortOrder.LayoutOrder,
             }, grid)
             for idx, opt in ipairs(optsList) do
+                local isAutoAllOpt = (opt.keys and opt.keys[1] == "*")
                 local btn = UILib.new("TextButton", {
                     BackgroundColor3 = (catName == "christmas") and Color3.fromRGB(22, 42, 46) or Color3.fromRGB(36, 24, 54),
                     Text = opt.label, TextColor3 = Theme.Muted,
                     Font = Enum.Font.GothamBold, TextSize = 9, LayoutOrder = idx, ZIndex = 6,
                 }, grid)
                 UILib.corner(btn, UDim.new(0, 5)); UILib.attachPressSpring(btn)
-                bossChoiceBtns[opt.label] = {btn = btn, category = catName}
+                bossChoiceBtns[opt.label] = {btn = btn, category = catName, isAutoAll = isAutoAllOpt}
                 btn.MouseButton1Click:Connect(function()
                     Core.playMeowSFX()
-                    Config.SelectedBoss = opt.label
+                    if catName == "christmas" and not isAutoAllOpt then
+                        if type(Config.SelectedChristmasBosses) ~= "table" then
+                            Config.SelectedChristmasBosses = {}
+                        end
+                        if Config.SelectedBoss ~= "Christmas Multi" then
+                            local prev = Config.SelectedBoss
+                            Config.SelectedChristmasBosses = {}
+                            for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+                                if xo.keys[1] ~= "*" and xo.label == prev then
+                                    Config.SelectedChristmasBosses[prev] = true
+                                    break
+                                end
+                            end
+                        end
+                        Config.SelectedChristmasBosses[opt.label] = not Config.SelectedChristmasBosses[opt.label]
+                        if not Config.SelectedChristmasBosses[opt.label] then
+                            Config.SelectedChristmasBosses[opt.label] = nil
+                        end
+                        Config.SelectedBoss = "Christmas Multi"
+                    else
+                        Config.SelectedChristmasBosses = {}
+                        Config.SelectedBoss = opt.label
+                    end
                     BossEngine.lastTrackedBossModel = nil
                     BossEngine.lockedAutoModel = nil
                     BossEngine.lockedAutoObj = nil
@@ -13973,7 +14325,7 @@ local UIBuilders = {}
         end
 
         buildBossCategorySection(1, "🏖️ Beach Bosses (Common → Rainbow · Auto All = Beach Only)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
-        buildBossCategorySection(3, "🎄 Christmas Event (5 Bosses + Gingerbread Wanderer + Power Auto All)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
+        buildBossCategorySection(3, "🎄 Christmas Event (Multi-Select Bosses · High Hover · No Dodge)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
         refreshBossChoiceHighlights()
 
         SelectorToggleBtn.MouseButton1Click:Connect(function()
@@ -14124,7 +14476,7 @@ local UIBuilders = {}
         createToggle(P, "Misc", "🛡️ Anti-Fling (Collision + Velocity Shield)", "AntiFling", nil, function(on)
             CharPhysics.setAntiFling(on)
         end)
-        createToggle(P, "Misc", "Fly", "FlyEnabled", nil, function(on) if not on then CharPhysics.destroyFly() end end)
+        createToggle(P, "Misc", "✈️ Fly (With NoClip)", "FlyEnabled", nil, function(on) if not on then CharPhysics.destroyFly() end end)
         createNumberInput(P, "Fly Speed", "FlySpeed", 0, nil, true)
         createToggle(P, "Misc", "Walk on Water", "WalkOnWater", nil, CharPhysics.setWalkOnWater)
         createToggle(P, "Misc", "Walk Speed", "WalkSpeedEnabled", nil, CharPhysics.applyWalkSpeed)
@@ -14608,6 +14960,8 @@ local function startLoops()
         Combat.rockTargets = {}; Combat.bossTargets = {}; Combat.playerTargets = {}
         Combat.lastTargetScan = -100; Combat.lastDeepScan = -100
         CharPhysics.bodyVel = nil; CharPhysics.bodyGyro = nil
+        if CharPhysics.flyNoClipConn then pcall(function() CharPhysics.flyNoClipConn:Disconnect() end); CharPhysics.flyNoClipConn = nil end
+        CharPhysics.flyNoClipChar = nil; CharPhysics.flyNoClipBackup = setmetatable({}, {__mode = "k"})
         CharPhysics.trackedHum = nil; CharPhysics.trackedSizeChar = nil; CharPhysics.scaleBackup = {}
         CharPhysics.ragdollHum = nil; CharPhysics.lastSafeRootCF = nil
         if CharPhysics.ragdollConn then pcall(function() CharPhysics.ragdollConn:Disconnect() end); CharPhysics.ragdollConn = nil end
@@ -14671,35 +15025,136 @@ local function startLoops()
             ["Overlord Max"] = 8000,
         }
 
+        local function getUniversalTrainStatSum()
+            local base = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
+            if base > 0 then return base end
+            local sum = 0
+            for _, boxName in ipairs({"leaderstats", "Leaderstats", "Data", "Stats", "PlayerData", "Values", "HiddenStats", "StatsFolder"}) do
+                local box = Player:FindFirstChild(boxName)
+                if box then
+                    for _, c in ipairs(box:GetChildren()) do
+                        if c:IsA("ValueBase") then
+                            local nl = c.Name:lower()
+                            if not (nl:find("rebirth") or nl:find("prestige") or nl:find("kill") or nl:find("gem")
+                                or nl:find("coin") or nl:find("spin") or nl:find("time") or nl:find("brawl")) then
+                                local v = (type(c.Value) == "number") and c.Value
+                                    or ((type(c.Value) == "string") and Core.parseSmartInput(c.Value).num or 0)
+                                if v and v == v and v > 0 then sum += v end
+                            end
+                        end
+                    end
+                end
+            end
+            return sum
+        end
+
+        local function ensureCopyTrainToolEquipped(nowT)
+            if Config.AutoKillBoss or Config.AutoPunch then return nil end
+            local char = Player.Character
+            if not char then return nil end
+            local t = Remotes.findTrainingTool()
+            if not t then return nil end
+            if t.Parent ~= char and (nowT - (Remotes.lastToolEquipAttempt or -100)) >= 1.5 then
+                Remotes.lastToolEquipAttempt = nowT
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
+                    pcall(function() hum:EquipTool(t) end)
+                end
+            end
+            return t
+        end
+
+        local function pulseEquippedTrainTool(tool, nowT, minCd)
+            if not (tool and tool.Parent and tool.Parent == Player.Character) then return false end
+            if (nowT - (Remotes.lastToolActivateT or -100)) < (minCd or 0.08) then return false end
+            Remotes.lastToolActivateT = nowT
+            pcall(tool.Activate, tool)
+            return true
+        end
+
+        local function resolveRepVariantArgs(variant, activeTool)
+            if not variant or #variant == 0 then return 0, nil, nil end
+            local function sub(v)
+                if v == "_TOOL" then return activeTool end
+                if v == "_TOOLNAME" then return (activeTool and activeTool.Name) or "Weight" end
+                return v
+            end
+            if #variant == 1 then
+                local a1 = sub(variant[1])
+                if a1 == nil then return 0, nil, nil end
+                return 1, a1, nil
+            end
+            local a1, a2 = sub(variant[1]), sub(variant[2])
+            if a2 == nil then return 1, a1, nil end
+            return 2, a1, a2
+        end
+
         local function runRepCalibration(remote, nowT)
             if (nowT - calibCheckT) < 0.25 then return remote end
             local directMuscle = Player:FindFirstChild("muscleEvent")
-            local isCoreMuscle = (directMuscle ~= nil) and (remote == directMuscle or (remote.Name == "muscleEvent" and remote.Parent == Player))
-            local curSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
+            local isCoreMuscle = (directMuscle ~= nil) and (remote == directMuscle or (remote and remote.Name == "muscleEvent" and remote.Parent == Player))
+            local curSum = getUniversalTrainStatSum()
             if curSum > calibPrevSum then
-                Remotes.calibratedRemote = remote
-                Remotes.gainScores[remote] = (Remotes.gainScores[remote] or 0) + 1
-                Remotes.zeroGainCounts[remote] = 0
-                if isCoreMuscle then Remotes.variantByRemote[remote] = 1 end
+                if remote then
+                    Remotes.calibratedRemote = remote
+                    Remotes.gainScores[remote] = (Remotes.gainScores[remote] or 0) + 1
+                    Remotes.zeroGainCounts[remote] = 0
+                    if isCoreMuscle then Remotes.variantByRemote[remote] = 1 end
+                end
+                Remotes.useToolActivateFallback = false
             elseif curSum < calibPrevSum then
                 calibPrevSum = curSum
                 calibCheckT = nowT
                 return remote
-            elseif curSum >= 9e15 and (Remotes.gainScores[remote] or 0) > 0 then
+            elseif curSum >= 9e15 and remote and (Remotes.gainScores[remote] or 0) > 0 then
                 Remotes.calibratedRemote = remote
                 Remotes.zeroGainCounts[remote] = 0
             elseif isCoreMuscle then
                 Remotes.variantByRemote[remote] = 1
             else
-                local zc = (Remotes.zeroGainCounts[remote] or 0) + 1
-                Remotes.zeroGainCounts[remote] = zc
-                if Remotes.calibratedRemote == remote and zc >= 3 then
-                    Remotes.calibratedRemote = nil
+                -- Universal ML Copy self-healing: equip training tool, extract hidden tool/Activated remotes, rotate payloads & fallback pool!
+                local copyTool = ensureCopyTrainToolEquipped(nowT)
+                if copyTool then
+                    local injected = Remotes.injectTrainingToolRemotes(copyTool)
+                    if injected > 0 then
+                        Remotes.usingFallbackPool = false
+                        Remotes.activeMuscleIdx = 1
+                        Remotes.calibratedRemote = nil
+                        remote = Remotes.getPrimaryMuscle() or remote
+                    end
                 end
-                local wrapped = Remotes.rotateRepVariant(remote)
-                if wrapped and #Remotes.muscleList > 1 then
-                    Remotes.activeMuscleIdx = (Remotes.activeMuscleIdx % #Remotes.muscleList) + 1
-                    remote = Remotes.getPrimaryMuscle() or remote
+                if remote then
+                    local zc = (Remotes.zeroGainCounts[remote] or 0) + 1
+                    Remotes.zeroGainCounts[remote] = zc
+                    if zc >= 2 and copyTool then
+                        Remotes.useToolActivateFallback = true
+                    end
+                    if Remotes.calibratedRemote == remote and zc >= 3 then
+                        Remotes.calibratedRemote = nil
+                    end
+                    local wrapped = Remotes.rotateRepVariant(remote)
+                    if wrapped then
+                        local activePool = Remotes.usingFallbackPool and Remotes.fallbackMuscleList or Remotes.muscleList
+                        if #activePool > 1 then
+                            Remotes.activeMuscleIdx = (Remotes.activeMuscleIdx % #activePool) + 1
+                            if Remotes.activeMuscleIdx == 1 and not Remotes.usingFallbackPool then
+                                local fb = Remotes.buildUniversalFallbackPool()
+                                if #fb > 0 then Remotes.usingFallbackPool = true end
+                            elseif Remotes.activeMuscleIdx == 1 and Remotes.usingFallbackPool then
+                                Remotes.usingFallbackPool = false
+                            end
+                            remote = Remotes.getPrimaryMuscle() or remote
+                        elseif not Remotes.usingFallbackPool then
+                            local fb = Remotes.buildUniversalFallbackPool()
+                            if #fb > 0 then
+                                Remotes.usingFallbackPool = true
+                                Remotes.activeMuscleIdx = 1
+                                remote = Remotes.getPrimaryMuscle() or remote
+                            end
+                        end
+                    end
+                elseif copyTool then
+                    Remotes.useToolActivateFallback = true
                 end
             end
             calibPrevSum = curSum
@@ -14790,7 +15245,9 @@ local function startLoops()
                 Telemetry.fastRepEffRate = initGoal
                 Telemetry.fastRepState = "EXACT"
                 calibCheckT = nowInit
-                calibPrevSum = Telemetry.getStatNum("Strength") + Telemetry.getStatNum("Durability") + Telemetry.getStatNum("Agility")
+                calibPrevSum = getUniversalTrainStatSum()
+                Remotes.usingFallbackPool = false
+                Remotes.useToolActivateFallback = false
                 if Config.AIFastRep then
                     aiLastClock = nowInit - 0.0055
                     aiEvalT = nowInit
@@ -14809,11 +15266,20 @@ local function startLoops()
             end
             Runtime.RepGateOpen = true
 
-            local remote = Remotes.getPrimaryMuscle()
-            if not (remote and remote.Parent) then return end
-
             local nowT = M.clock()
+            local remote = Remotes.getPrimaryMuscle()
             remote = runRepCalibration(remote, nowT)
+
+            local activeTrainTool = nil
+            if Remotes.useToolActivateFallback or not (remote and remote.Parent) then
+                activeTrainTool = ensureCopyTrainToolEquipped(nowT)
+                if activeTrainTool then
+                    local minActCd = Config.AutoRep and 0.14 or 0.06
+                    if pulseEquippedTrainTool(activeTrainTool, nowT, minActCd) and not (remote and remote.Parent) then
+                        Telemetry.recordEvent(Telemetry.repTracker, 1)
+                    end
+                end
+            end
             if not (remote and remote.Parent) then return end
 
             local safeDt = (dt == dt and dt > 0) and M.min(dt, 0.05) or 0.01667
@@ -14822,8 +15288,10 @@ local function startLoops()
             local isFunc = remote:IsA("RemoteFunction")
             local fireFn = isFunc and remote.InvokeServer or remote.FireServer
             local variant = Remotes.argVariants[Remotes.variantByRemote[remote] or 1]
-            local argCount = variant and #variant or 0
-            local arg1, arg2 = variant and variant[1] or nil, variant and variant[2] or nil
+            if not activeTrainTool and variant and (variant[1] == "_TOOL" or variant[2] == "_TOOL" or variant[1] == "_TOOLNAME" or variant[2] == "_TOOLNAME") then
+                activeTrainTool = Remotes.findTrainingTool()
+            end
+            local argCount, arg1, arg2 = resolveRepVariantArgs(variant, activeTrainTool)
             local jumpMult = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 100)
             local budgetSec = Perf.frameBudgetSec
 
@@ -15245,15 +15713,21 @@ local function startLoops()
             if UI.bossSpawnedLine then
                 local newSpTxt, newSpCol
                 if #Combat.bossTargets > 0 then
-                    local selCat = "beach"
-                    local selXmasId = nil
-                    for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
-                        if xo.label == Config.SelectedBoss then selCat = "christmas"; selXmasId = xo.xmasId; break end
+                    local selCat = BossEngine.isChristmasSelectionActive() and "christmas" or "beach"
+                    local selXmasIds = {}
+                    if Config.SelectedBoss == "Christmas Multi" then
+                        for _, xo in ipairs(BossEngine.getSelectedChristmasList()) do
+                            if xo.xmasId then selXmasIds[xo.xmasId] = true end
+                        end
+                    else
+                        for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+                            if xo.label == Config.SelectedBoss and xo.xmasId then selXmasIds[xo.xmasId] = true; break end
+                        end
                     end
                     local ordered = {}
                     for _, b in ipairs(Combat.bossTargets) do
                         local isExact = (BossEngine.currentBossModel ~= nil and b.model == BossEngine.currentBossModel)
-                            or (selXmasId ~= nil and b.xmasId == selXmasId)
+                            or (b.xmasId ~= nil and selXmasIds[b.xmasId] == true)
                         local sameCat = ((b.category or "beach") == selCat)
                         ordered[#ordered + 1] = {b = b, pri = (isExact and 3 or (sameCat and 2 or 1))}
                     end
@@ -15284,7 +15758,7 @@ local function startLoops()
             if UI.bossDamageLine then
                 HudSmooth.bossDmg = smoothNum(HudSmooth.bossDmg, BossEngine.damageDealt, hudDt, 16, true)
                 HudSmooth.bossDps = smoothNum(HudSmooth.bossDps, BossEngine.liveDps, hudDt, 10, false)
-                local tgtName = BossEngine.currentBossModel and BossEngine.currentBossModel.Name or tostring(Config.SelectedBoss)
+                local tgtName = BossEngine.currentBossModel and BossEngine.currentBossModel.Name or BossEngine.getSelectedBossDisplayText()
                 local pwrTag = ""
                 if Config.SelectedBoss == "All Christmas Bosses (Auto)" and BossEngine.readChristmasPower then
                     pwrTag = M.fmtStr(" (Pwr: %s)", Core.fmtCompact(BossEngine.readChristmasPower()))
@@ -15377,6 +15851,7 @@ local function startLoops()
             if (Config.FastRep or Config.AIFastRep) and Runtime.RepGateOpen then
                 stepRepEngine(stepDt)
             end
+            if Config.FlyEnabled or CharPhysics.flyNoClipChar then CharPhysics.stepFlyNoClip() end
             if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
             if Config.AntiFling then CharPhysics.stepAntiFling() end
             if Config.AutoKillBoss then BossEngine.maintainHold() end
@@ -15782,7 +16257,9 @@ end
 local function resetAllFeaturesToNormal()
     for k in pairs(Runtime.SessionTokens) do Runtime.SessionTokens[k] += 1 end
     Core.forceKillAllRepWorkers()
-    for k, v in pairs(DefaultConfig) do Config[k] = v end
+    for k, v in pairs(DefaultConfig) do
+        Config[k] = (type(v) == "table") and {} or v
+    end
     RewardEngine.isWheelSpinning = false
     RewardEngine.questPassBusy = false
     RewardEngine.giftPassBusy = false
