@@ -4725,6 +4725,11 @@ local BossEngine = {
     expandedHitboxModel = nil,
     xmasLockedYaw = 0,
     xmasYawModel = nil,
+    xmasLiftCache = {},
+    xmasCurLift = nil,
+    xmasLiftModel = nil,
+    lastHitConfirmedAt = 0,
+    lastLiftAdjustAt = 0,
     arenaRadius = 108,
     BEACH_OPTIONS = {
         {label = "Common Boss",             keys = {"common"},                               tier = "common",    category = "beach"},
@@ -6552,7 +6557,8 @@ local BossEngine = {
 
         local handArg = isRightHand and "rightHand" or "leftHand"
         if Remotes.lastScan < 0 then Remotes.refresh(false) end
-        local m = Remotes.getPrimaryMuscle()
+        local directMe = Player:FindFirstChild("muscleEvent")
+        local m = (directMe and (directMe:IsA("RemoteEvent") or directMe:IsA("RemoteFunction"))) and cloneref(directMe) or Remotes.getPrimaryMuscle()
 
         local tool = getCachedPunchTool()
         if tool then
@@ -6660,26 +6666,23 @@ local BossEngine = {
                         local hitParts = bObj.hitParts
                         local pCount = #hitParts
                         if pCount > 0 then
-                            local maxHits = focusBoss and M.min(pCount, 10) or 1
+                            local maxHits = focusBoss and M.min(pCount, 4) or 1
                             for b = 1, maxHits do
                                 local tgt = hitParts[((b - 1) % pCount) + 1]
                                 if tgt and tgt.Parent then
+                                    local isRealHb = (tgt.Name == "BossDamageHitbox") or (tgt:FindFirstChildOfClass("TouchTransmitter") ~= nil)
                                     pcall(firetouchinterest, tgt, hitter, 0)
                                     pcall(firetouchinterest, tgt, hitter, 1)
                                     pcall(firetouchinterest, hitter, tgt, 0)
                                     pcall(firetouchinterest, hitter, tgt, 1)
-                                    if focusBoss then
+                                    if focusBoss and isRealHb then
                                         if otherLimb and otherLimb:IsA("BasePart") then
                                             pcall(firetouchinterest, tgt, otherLimb, 0)
                                             pcall(firetouchinterest, tgt, otherLimb, 1)
-                                            pcall(firetouchinterest, otherLimb, tgt, 0)
-                                            pcall(firetouchinterest, otherLimb, tgt, 1)
                                         end
                                         if root ~= hitter then
                                             pcall(firetouchinterest, tgt, root, 0)
                                             pcall(firetouchinterest, tgt, root, 1)
-                                            pcall(firetouchinterest, root, tgt, 0)
-                                            pcall(firetouchinterest, root, tgt, 1)
                                         end
                                     end
                                 end
@@ -7730,41 +7733,43 @@ local BossEngine = {
         local bodySpan = (bStats and bStats.valid and bStats.maxSpan > 0) and bStats.maxSpan or 22
         local bodyHeight = (bStats and bStats.valid and bStats.height > 0) and bStats.height or 22
 
-        -- MEGA expanded hitbox so every punch registers cleanly from high above head & during movement!
+        -- Clean reliable hitbox expansion on invisible hitbox/root parts ONLY (never hides/warps visible boss body!)
         local isWandHb = (target.isWanderer == true)
         local isXmasHb = (target.category == "christmas") and not isWandHb
         local spanXZ = isWandHb
-            and M.clamp(M.max(bodySpan * 3.5, 90), 80, 140)
+            and M.clamp(M.max(bodySpan * 2.5, 42), 36, 64)
             or (isXmasHb
-                and M.clamp(M.max(bodySpan * 6.0, 420), 420, 620)
-                or  M.clamp(M.max(bodySpan * 4.5, 320), 320, 480))
+                and M.clamp(M.max(bodySpan * 4.0, 180), 180, 250)
+                or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210))
         local spanY = isWandHb
-            and M.clamp(M.max(bodyHeight + 50, 80), 70, 120)
+            and M.clamp(M.max(bodyHeight + 18, 30), 26, 48)
             or (isXmasHb
-                and M.clamp(M.max(bodyHeight + 360, 480), 480, 680)
-                or  M.clamp(M.max(bodyHeight + 260, 360), 360, 520))
+                and M.clamp(M.max(bodyHeight + 140, 200), 200, 260)
+                or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
         local hbTargets, seenHb = {}, {}
-        local function addHb(p)
+        local function addHb(p, requireInvisible)
             if not (p and p:IsA("BasePart") and p.Parent) or seenHb[p] then return end
             if isInteractiveGuiOrButton(p) then return end
+            local origRec = BossEngine.hitboxBackup[p]
+            local effTrans = (origRec and origRec.Transparency) or p.Transparency
+            if requireInvisible and effTrans < 0.85 then return end
             seenHb[p] = true
             hbTargets[#hbTargets + 1] = p
         end
 
-        -- Always expand ALL dedicated hitbox parts, core rig parts, AND any TouchTransmitter parts (no transparency skip!)
-        for _, pn in ipairs({"BossDamageHitbox", "Hitbox", "DamageHitbox", "Hurtbox", "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"}) do
-            addHb(model:FindFirstChild(pn, true))
+        for _, pn in ipairs({"BossDamageHitbox", "Hitbox", "DamageHitbox", "Hurtbox"}) do
+            addHb(model:FindFirstChild(pn, true), false)
         end
-        addHb(target.part)
-        addHb(target.head)
+        addHb(model:FindFirstChild("HumanoidRootPart", true), true)
         for _, d in ipairs(model:GetDescendants()) do
             if d:IsA("BasePart") then
                 local nl = d.Name:lower()
-                if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) or nl:find("hurtbox", 1, true)
-                    or nl:find("damage", 1, true) or d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
-                    addHb(d)
+                if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) or nl:find("hurtbox", 1, true) then
+                    addHb(d, false)
+                elseif d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
+                    addHb(d, true)
                 end
             end
         end
@@ -7777,20 +7782,24 @@ local BossEngine = {
                     local sl = sib.Name:lower()
                     if (sl == "bossdamagehitbox" or sl:find("hitbox", 1, true) or sl:find("hurtbox", 1, true))
                         and (sib.Position - refPos).Magnitude <= 90 then
-                        addHb(sib)
+                        addHb(sib, false)
                     end
                 end
             end
         end
+        if #hbTargets == 0 and target.part then
+            addHb(target.part, true)
+        end
 
-        -- Sync every expanded hitbox part into target.hitParts so firetouchinterest hits ALL of them!
-        if target.hitParts then
+        -- Put dedicated hitbox parts at the FRONT of target.hitParts so firetouchinterest hits them first!
+        if target.hitParts and #hbTargets > 0 then
             local inHit = {}
             for _, hp in ipairs(target.hitParts) do inHit[hp] = true end
-            for _, hb in ipairs(hbTargets) do
+            for i = #hbTargets, 1, -1 do
+                local hb = hbTargets[i]
                 if not inHit[hb] then
                     inHit[hb] = true
-                    target.hitParts[#target.hitParts + 1] = hb
+                    table.insert(target.hitParts, 1, hb)
                 end
             end
         end
@@ -9369,8 +9378,13 @@ local BossEngine = {
             local delta = BossEngine.prevEngagedHP - curHP
             if delta > 0 and delta <= (curMax * 1.1) then
                 BossEngine.damageDealt += delta
+                BossEngine.lastHitConfirmedAt = now
                 local instDps = delta / M.max(dt, 0.016)
                 BossEngine.liveDps += (instDps - BossEngine.liveDps) * M.clamp(dt * 4, 0.05, 0.35)
+                if target.category == "christmas" and not target.isWanderer and BossEngine.xmasCurLift ~= nil then
+                    local bKey = target.xmasId or target.name
+                    BossEngine.xmasLiftCache[bKey] = BossEngine.xmasCurLift
+                end
             end
         elseif curPending or target.hpPending then
             BossEngine.liveDps = 0
@@ -9695,24 +9709,53 @@ local BossEngine = {
 
         local hoverPos, hoverCF
         if isXmasBoss then
+            local bKey = target.xmasId or target.name
             if BossEngine.xmasYawModel ~= target.model then
                 BossEngine.xmasYawModel = target.model
                 local _, curYaw = root.CFrame:ToEulerAnglesYXZ()
                 BossEngine.xmasLockedYaw = (curYaw == curYaw) and curYaw or 0
             end
+            if BossEngine.xmasLiftModel ~= target.model then
+                BossEngine.xmasLiftModel = target.model
+                -- Start at previously proven highest hittable height for this boss, or high sweet-spot (~15..22 studs above head)
+                local defaultHigh = M.clamp(headHalfH + 14.0 + (bodySpan * 0.14), 15.0, 22.0)
+                BossEngine.xmasCurLift = BossEngine.xmasLiftCache[bKey] or defaultHigh
+                BossEngine.lastHitConfirmedAt = now
+                BossEngine.lastLiftAdjustAt = now
+            end
+
+            -- LIVE SERVER-REACH AUTO-CALIBRATION:
+            -- Roblox server rejects punches if you hover higher than the server's real hitbox/reach limit.
+            -- If 0.65s passes with zero boss HP drop while landed, smoothly step down 3.5 studs until punches connect, then LOCK that exact highest hittable height!
+            if BossEngine.hasLandedOnHead and not curPending and curMax > 0 and curHP > 0 then
+                local sinceHit = now - (BossEngine.lastHitConfirmedAt or now)
+                local sinceAdj = now - (BossEngine.lastLiftAdjustAt or 0)
+                if sinceHit >= 0.65 and sinceAdj >= 0.50 then
+                    BossEngine.lastLiftAdjustAt = now
+                    BossEngine.xmasCurLift = M.max(-4.0, (BossEngine.xmasCurLift or 16.0) - 3.5)
+                    -- Clear stale cache if server reach is tighter than cached value
+                    if BossEngine.xmasLiftCache[bKey] and BossEngine.xmasCurLift < BossEngine.xmasLiftCache[bKey] then
+                        BossEngine.xmasLiftCache[bKey] = nil
+                    end
+                end
+            end
+
             local headTopY = M.max(
                 headPos.Y + headHalfH,
                 (target.bodyStats and target.bodyStats.valid and target.bodyStats.maxY) or (headPos.Y + headHalfH)
             )
-            -- Extra-high hover directly on top of the Christmas boss's head (clear of all attacks, no dodge needed, well inside expanded hitbox)
-            local xmasLift = M.clamp(headHalfH + 26.0 + (bodySpan * 0.28), 28.0, 44.0)
-            local rawHoverY = M.max(headTopY + xmasLift, minLegalY + 22.0)
+            local xmasLift = BossEngine.xmasCurLift or 15.0
+            local rawHoverY = M.max(headTopY + xmasLift, minLegalY + 2.0)
             if not BossEngine.smoothHoverY or M.abs(rawHoverY - BossEngine.smoothHoverY) > 26 then
                 BossEngine.smoothHoverY = rawHoverY
             else
-                BossEngine.smoothHoverY += (rawHoverY - BossEngine.smoothHoverY) * M.clamp((tonumber(dt) or 0.016) * 8, 0.10, 0.25)
+                BossEngine.smoothHoverY += (rawHoverY - BossEngine.smoothHoverY) * M.clamp((tonumber(dt) or 0.016) * 10, 0.14, 0.35)
             end
-            hoverPos = Vector3.new(headPos.X, BossEngine.smoothHoverY, headPos.Z)
+            -- Center X/Z directly over the real BossDamageHitbox / root (stays centered even when boss head sways during attacks!)
+            local dmgCenterPart = target.model:FindFirstChild("BossDamageHitbox", true)
+            local anchorXZ = (dmgCenterPart and dmgCenterPart:IsA("BasePart") and dmgCenterPart.Parent)
+                and dmgCenterPart.Position or (target.part and target.part.Position or headPos)
+            hoverPos = Vector3.new(anchorXZ.X, BossEngine.smoothHoverY, anchorXZ.Z)
             hoverCF = CFrame.new(hoverPos) * CFrame.Angles(0, BossEngine.xmasLockedYaw or 0, 0)
         else
             local behindHeadOff = isMythicTgt
