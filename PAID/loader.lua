@@ -6973,17 +6973,30 @@ local BossEngine = {
                         local hitParts = bObj.hitParts
                         local pCount = #hitParts
                         if pCount > 0 then
-                            -- Touch top 2 priority hit parts against BOTH hand (hitter) AND HumanoidRootPart (root)
-                            -- so Event Bosses register 100% of hits even when character Size is tiny/shrunk!
-                            local maxTouches = M.min(pCount, 2)
+                            -- Touch top 3 priority hit parts (starting with expanded BossDamageHitbox / HumanoidRootPart)
+                            -- against RightHand, LeftHand AND HumanoidRootPart in BOTH argument orders so EVERY executor & boss rig registers 100% of damage!
+                            local maxTouches = focusBoss and M.min(pCount, 3) or 1
                             for ti = 1, maxTouches do
                                 local tgt = hitParts[ti]
                                 if tgt and tgt.Parent then
                                     pcall(firetouchinterest, tgt, hitter, 0)
                                     pcall(firetouchinterest, tgt, hitter, 1)
-                                    if focusBoss and root ~= hitter then
-                                        pcall(firetouchinterest, tgt, root, 0)
-                                        pcall(firetouchinterest, tgt, root, 1)
+                                    pcall(firetouchinterest, hitter, tgt, 0)
+                                    pcall(firetouchinterest, hitter, tgt, 1)
+                                    if focusBoss then
+                                        local otherHand = isRightHand and leftLimb or rightLimb
+                                        if otherHand and otherHand ~= hitter then
+                                            pcall(firetouchinterest, tgt, otherHand, 0)
+                                            pcall(firetouchinterest, tgt, otherHand, 1)
+                                            pcall(firetouchinterest, otherHand, tgt, 0)
+                                            pcall(firetouchinterest, otherHand, tgt, 1)
+                                        end
+                                        if root and root ~= hitter then
+                                            pcall(firetouchinterest, tgt, root, 0)
+                                            pcall(firetouchinterest, tgt, root, 1)
+                                            pcall(firetouchinterest, root, tgt, 0)
+                                            pcall(firetouchinterest, root, tgt, 1)
+                                        end
                                     end
                                 end
                             end
@@ -8199,22 +8212,21 @@ local BossEngine = {
         if not (model and model.Parent) then return end
         local curT = now or M.clock()
 
-        -- ZERO-LAG FAST PATH: discover hitbox parts ONLY ONCE per boss model, then re-enforce size only every 1.25s!
+        -- O(1) EVERY-FRAME HITBOX ENFORCEMENT: discover parts ONCE per boss model, then instantly re-enforce
+        -- Size/CanCollide/CanTouch/CanQuery if the game ever shrinks or resets the hitbox!
         if BossEngine.expandedHitboxModel == model and #BossEngine.cachedHbParts > 0 then
-            if (curT - (BossEngine.lastHbEnforceT or -100)) < 1.25 then
-                return
-            end
-            BossEngine.lastHbEnforceT = curT
             local tSz = BossEngine.cachedHbSize
             if tSz then
                 for i = #BossEngine.cachedHbParts, 1, -1 do
                     local hb = BossEngine.cachedHbParts[i]
                     if not (hb and hb.Parent) then
                         table.remove(BossEngine.cachedHbParts, i)
-                    elseif hb.Size ~= tSz or hb.CanCollide then
+                    elseif hb.Size ~= tSz or hb.CanCollide or not hb.CanTouch or not hb.CanQuery then
                         pcall(function()
                             hb.CanCollide = false
+                            hb.Massless = true
                             hb.CanTouch = true
+                            hb.CanQuery = true
                             hb.Transparency = 1
                             hb.Size = tSz
                         end)
@@ -8235,20 +8247,21 @@ local BossEngine = {
         local bodySpan = (bStats and bStats.valid and bStats.maxSpan > 0) and bStats.maxSpan or 22
         local bodyHeight = (bStats and bStats.valid and bStats.height > 0) and bStats.height or 22
 
-        -- Balanced Event & Beach hitbox expansion: wide enough to overlap hovering hands (26..44 XZ, 34..52 Y)
-        -- with CanQuery=true so server punch overlap & Touched checks register 100% of Event Boss hits at low physics cost!
+        -- FULL MEGA HITBOX EXPANSION FOR EVENT BOSSES, WANDERER & BEACH BOSSES:
+        -- Expands BossDamageHitbox / Hitbox / Hurtbox / HumanoidRootPart / TouchTransmitter parts HUGE (220..320 XZ x 240..340 Y)
+        -- with CanCollide=false, Massless=true, CanTouch=true, CanQuery=true so EVERY punch lands at 100% DPS even when shrunk!
         local isWandHb = (target.isWanderer == true)
         local isXmasHb = (target.category == "christmas") and not isWandHb
         local spanXZ = isWandHb
-            and M.clamp(M.max(bodySpan * 2.0, 28), 26, 42)
+            and M.clamp(M.max(bodySpan * 3.2, 72), 68, 120)
             or (isXmasHb
-                and M.clamp(M.max(bodySpan * 1.8, 36), 34, 54)
-                or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210))
+                and M.clamp(M.max(bodySpan * 4.5, 220), 220, 320)
+                or  M.clamp(M.max(bodySpan * 3.5, 160), 160, 240))
         local spanY = isWandHb
-            and M.clamp(M.max(bodyHeight + 16, 28), 26, 42)
+            and M.clamp(M.max(bodyHeight + 45, 72), 68, 120)
             or (isXmasHb
-                and M.clamp(M.max(bodyHeight + 28, 44), 42, 64)
-                or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200))
+                and M.clamp(M.max(bodyHeight + 160, 240), 240, 340)
+                or  M.clamp(M.max(bodyHeight + 110, 160), 160, 240))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
         local hbTargets, seenHb = {}, {}
@@ -8265,10 +8278,10 @@ local BossEngine = {
         for _, d in ipairs(model:GetDescendants()) do
             if d:IsA("BasePart") then
                 local nl = d.Name:lower()
-                if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) or nl:find("hurtbox", 1, true) then
+                if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) or nl:find("hurtbox", 1, true)
+                    or nl:find("damage", 1, true) or nl == "humanoidrootpart"
+                    or d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
                     addHb(d, false)
-                elseif nl == "humanoidrootpart" or d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
-                    addHb(d, true)
                 end
             end
         end
@@ -8278,15 +8291,22 @@ local BossEngine = {
             for _, sib in ipairs(par:GetChildren()) do
                 if sib:IsA("BasePart") and not seenHb[sib] then
                     local sl = sib.Name:lower()
-                    if (sl == "bossdamagehitbox" or sl:find("hitbox", 1, true) or sl:find("hurtbox", 1, true))
-                        and (sib.Position - refPos).Magnitude <= 90 then
+                    if (sl == "bossdamagehitbox" or sl:find("hitbox", 1, true) or sl:find("hurtbox", 1, true) or sl:find("damage", 1, true))
+                        and (sib.Position - refPos).Magnitude <= 120 then
                         addHb(sib, false)
                     end
                 end
             end
         end
+        -- Fallback for custom Event Boss rigs without HumanoidRootPart/BossDamageHitbox: expand core torso/root part unconditionally!
+        if #hbTargets == 0 then
+            for _, pn in ipairs({"UpperTorso", "Torso", "LowerTorso", "Head"}) do
+                addHb(model:FindFirstChild(pn, true), false)
+                if #hbTargets > 0 then break end
+            end
+        end
         if #hbTargets == 0 and target.part then
-            addHb(target.part, true)
+            addHb(target.part, false)
         end
 
         if target.hitParts and #hbTargets > 0 then
@@ -10689,26 +10709,27 @@ local BossEngine = {
                 BossEngine.lastLiftAdjustAt = now
             end
 
+            local headTopY = M.max(
+                headPos.Y + headHalfH,
+                (target.bodyStats and target.bodyStats.valid and target.bodyStats.maxY) or (headPos.Y + headHalfH)
+            )
             -- LIVE SERVER-REACH AUTO-CALIBRATION:
-            -- If 0.30s passes with zero boss HP drop while landed, step down inside torso/hitbox until punches connect!
+            -- If 0.30s passes with zero boss HP drop while landed, step down all the way into the boss's core/BossDamageHitbox Y (clamped by minLegalY)!
             if BossEngine.hasLandedOnHead and not curPending and curMax > 0 and curHP > 0 then
                 local sinceHit = now - (BossEngine.lastHitConfirmedAt or now)
                 local sinceAdj = now - (BossEngine.lastLiftAdjustAt or 0)
                 if sinceHit >= 0.30 and sinceAdj >= 0.25 then
                     BossEngine.lastLiftAdjustAt = now
-                    BossEngine.xmasCurLift = M.max(-8.0, (BossEngine.xmasCurLift or 3.0) - 3.0)
+                    local minLiftFloor = -M.max(12.0, headTopY - (target.part and target.part.Position.Y or (headTopY - 12.0)) + 2.0)
+                    BossEngine.xmasCurLift = M.max(minLiftFloor, (BossEngine.xmasCurLift or 3.0) - 4.0)
                     if BossEngine.xmasLiftCache[bKey] and BossEngine.xmasCurLift < BossEngine.xmasLiftCache[bKey] then
                         BossEngine.xmasLiftCache[bKey] = nil
                     end
                 end
             end
 
-            local headTopY = M.max(
-                headPos.Y + headHalfH,
-                (target.bodyStats and target.bodyStats.valid and target.bodyStats.maxY) or (headPos.Y + headHalfH)
-            )
-            local xmasLift = BossEngine.xmasCurLift or 15.0
-            local rawHoverY = M.max(headTopY + xmasLift, minLegalY + 2.0)
+            local xmasLift = BossEngine.xmasCurLift or 3.0
+            local rawHoverY = M.max(headTopY + xmasLift, minLegalY + 1.0)
             if not BossEngine.smoothHoverY or M.abs(rawHoverY - BossEngine.smoothHoverY) > 26 then
                 BossEngine.smoothHoverY = rawHoverY
             else
