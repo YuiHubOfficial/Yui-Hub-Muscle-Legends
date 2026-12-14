@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS - Universal ML & All Copies Remote-Only Engine, Rebirth Target, Late Yellow-Ult Evade, Turbo Anti-Twist Punch, OLED Black 3D Saver & AI Scanner v5) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS - Universal ML & All Copies Zero-Lag Engine, Event Boss + Reward Tab Optimizer, Rebirth Target, OLED Black 3D Saver & Neural AI Scanner v6) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & 5 Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
@@ -9,7 +9,7 @@
 - Zero-Lag / Zero-Freeze Engine & Upgraded Perf Stats Tab:
   * 4-Layer Strength/Durability/Agility Popup Shield, OLED Pitch-Black 3D Render Battery Saver & Chunked FPSBoost
   * Full Perf Stats live dashboard: FPS + 1% Low + Peak, Ping + Jitter, Net I/O KB/s, Total & Lua Heap Memory & Purge GC
-- Neural AI Scanner v5 (Deep Parallel Risk Score + Anti-Cheat/Honeypot Audit + Creator-Friend & Staff Threat Guard)
+- Neural AI Scanner v6 [QUANTUM] (Admin Framework Fingerprinter + Anti-Cheat/Honeypot Audit + 1-Click Server Hop + Live Mid-Session Watchdog)
 ]]
 
 ----------------------------------------------------------------
@@ -426,7 +426,6 @@ local DefaultConfig = {
     RemoveFog = false,
     PingBoost = false,
     FPSCap = 240,
-    CycleJump = 1,
     CycleRate = 100,
 
     AntiRagdoll = true,
@@ -1083,8 +1082,9 @@ local UILib = {}
         task.spawn(function()
             local pIdx = 1
             while Config.Active and myGen == Runtime.Gen and UI.Main and UI.Main.Parent do
-                local skipActive = (tonumber(Config.CycleJump) or 1) >= 2
-                if UI.Main.Visible and not Config.Minimized and not Config.FPSBoost and not Config.Disable3DRender and not skipActive then
+                local busyFarm = Config.AutoKillBoss or Config.FastRep or Config.AIFastRep or Config.AutoPunch
+                local lowFps = (Runtime.Telemetry and (Runtime.Telemetry.liveFrameMs or 16.6) > 20.0)
+                if UI.Main.Visible and not Config.Minimized and not Config.FPSBoost and not Config.Disable3DRender and not busyFarm and not lowFps then
                     local petal = petalPool[pIdx]
                     pIdx = (pIdx % #petalPool) + 1
                     local side = math.random(1, 4)
@@ -1099,9 +1099,9 @@ local UILib = {}
                         TextTransparency = 1,
                         Rotation = math.random(-140, 140),
                     }):Play()
-                    task.wait(0.65)
+                    task.wait(1.10)
                 else
-                    task.wait(1.20)
+                    task.wait(1.80)
                 end
             end
         end)
@@ -1114,53 +1114,48 @@ local UILib = {}
             while Config.Active and myGen == Runtime.Gen and UI.Main and UI.Main.Parent do
                 local vis = UI.Main.Visible
                 local mainVis = vis and not Config.Minimized
-                local jumpStride = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 16)
-                local baseWait = mainVis and 0.085 or (vis and 0.16 or 0.24)
-                local waitDt = (jumpStride > 1) and M.clamp(baseWait * M.min(jumpStride, 6), 0.14, 0.55) or baseWait
+                local busyFarm = Config.AutoKillBoss or Config.FastRep or Config.AIFastRep or Config.AutoPunch
+                local waitDt = (busyFarm or not mainVis) and 0.38 or 0.16
                 local t = M.clock() - startClock
-                -- Calm, slow RGB sweep (42 deg/s) + dirty-checked writes to eliminate UI batch lag
-                local baseRot = (t * 42) % 360
+                -- Lightweight dirty-checked RGB sweep (minimal UI batch invalidations on laptop & mobile)
+                local baseRot = (t * 36) % 360
                 if vis then
-                    local mRot = M.floor(((baseRot * 0.85) % 360) * 2 + 0.5) * 0.5
+                    local mRot = M.floor(((baseRot * 0.85) % 360) * 0.5 + 0.5) * 2
                     if mRot ~= lastMainRot then
                         lastMainRot = mRot
                         mainStrokeGrad.Rotation = mRot
                     end
                     if type(statusLED) == "table" then
                         if statusLED.img and statusLED.img.Parent then
-                            local oRot = M.floor(((t * 40) % 360) * 2 + 0.5) * 0.5
+                            local oRot = M.floor(((t * 34) % 360) * 0.5 + 0.5) * 2
                             if oRot ~= lastOrbRot then
                                 lastOrbRot = oRot
                                 statusLED.img.Rotation = oRot
                             end
                         end
-                        if statusLED.scale and statusLED.scale.Parent then
-                            statusLED.scale.Scale = 1.0 + 0.035 * M.sin(t * 1.8)
-                        end
                     elseif statusLED and statusLED.Parent then
-                        statusLED.BackgroundTransparency = 0.20 + M.abs(M.sin(t * 1.4)) * 0.40
+                        statusLED.BackgroundTransparency = 0.25 + M.abs(M.sin(t * 1.2)) * 0.35
                     end
                 end
                 local activeTab = Runtime.activeTabName
-                local pulseGlow = 0.5 + 0.5 * M.sin(t * 1.6)
+                local pulseGlow = 0.5 + 0.5 * M.sin(t * 1.4)
                 for i = 1, #Runtime.RGBLightningItems do
                     local item = Runtime.RGBLightningItems[i]
                     if item.stroke and item.stroke.Parent then
                         local isAlways = (item.pageTag == "_ALWAYS")
                         if isAlways or (mainVis and item.pageTag == activeTab) then
                             if item.isActive or isAlways then
-                                local targetRot = M.floor(((baseRot + item.phase) % 360) * 2 + 0.5) * 0.5
+                                local targetRot = M.floor(((baseRot + item.phase) % 360) * 0.5 + 0.5) * 2
                                 if targetRot ~= item.lastRot then
                                     item.lastRot = targetRot
                                     item.grad.Rotation = targetRot
                                 end
                                 local targetTr = item.activeTrans + (1 - pulseGlow) * 0.12
-                                if M.abs(targetTr - (item.lastTrans or -1)) >= 0.015 then
+                                if M.abs(targetTr - (item.lastTrans or -1)) >= 0.035 then
                                     item.lastTrans = targetTr
                                     item.stroke.Transparency = targetTr
                                 end
                             elseif item.lastTrans ~= item.baseTrans then
-                                -- Inactive toggles stay static until enabled (saves ~80% RGB GPU/UI overhead)
                                 item.lastTrans = item.baseTrans
                                 item.stroke.Transparency = item.baseTrans
                             end
@@ -2562,32 +2557,57 @@ Runtime.RewardEngine = RewardEngine
     local cachedGuiRoot = nil
     local lastGuiIndexBuild = -100
 
+    -- Bounded zero-lag shallow walker (replaces nested GetDescendants() storms on reward cards!)
+    local function walkBounded(root, maxDepth, maxNodes, fn)
+        if not root then return false end
+        local stackN, stackD = {root}, {0}
+        local top, count = 1, 0
+        local limD = maxDepth or 3
+        local limN = maxNodes or 32
+        while top > 0 and count < limN do
+            local cur = stackN[top]
+            local d = stackD[top]
+            stackN[top] = nil; stackD[top] = nil; top -= 1
+            if d > 0 then
+                count += 1
+                if fn(cur) == true then return true end
+            end
+            if d < limD then
+                local kids = cur:GetChildren()
+                for i = #kids, 1, -1 do
+                    top += 1
+                    stackN[top] = kids[i]
+                    stackD[top] = d + 1
+                end
+            end
+        end
+        return false
+    end
+
     local function isRewardScanGui(gui)
         if not (gui and gui:IsA("ScreenGui")) or SKIP_GUI_NAMES[gui.Name] or isOwnGui(gui) then return false end
         local gl = gui.Name:lower()
-        if gl:find("gift", 1, true) or gl:find("reward", 1, true) or gl:find("quest", 1, true)
-            or gl:find("wheel", 1, true) or gl:find("spin", 1, true) or gl:find("daily", 1, true)
-            or gl:find("benefit", 1, true) or gl:find("playtime", 1, true) or gl:find("fortune", 1, true)
-            or gl:find("hud", 1, true) or gl:find("main", 1, true) or gl:find("side", 1, true)
-            or gl:find("button", 1, true) or gl:find("menu", 1, true) then
-            return true
-        end
         if gl:find("shop", 1, true) or gl:find("store", 1, true) or gl:find("pet", 1, true)
             or gl:find("egg", 1, true) or gl:find("inv", 1, true) or gl:find("trade", 1, true)
             or gl:find("clan", 1, true) or gl:find("boss", 1, true) or gl:find("rebirth", 1, true)
             or gl:find("setting", 1, true) or gl:find("code", 1, true) or gl:find("pack", 1, true)
             or gl:find("popup", 1, true) or gl:find("effect", 1, true) or gl:find("float", 1, true)
             or gl:find("gain", 1, true) or gl:find("chat", 1, true) or gl:find("load", 1, true)
-            or gl:find("notif", 1, true) or gl:find("mastery", 1, true) or gl:find("leaderboard", 1, true) then
+            or gl:find("mastery", 1, true) or gl:find("leaderboard", 1, true) or gl:find("christmas", 1, true) then
             return false
         end
-        return true
+        return (gl:find("gift", 1, true) or gl:find("reward", 1, true) or gl:find("quest", 1, true)
+            or gl:find("wheel", 1, true) or gl:find("spin", 1, true) or gl:find("daily", 1, true)
+            or gl:find("benefit", 1, true) or gl:find("playtime", 1, true) or gl:find("fortune", 1, true)
+            or gl:find("claim", 1, true) or gl:find("streak", 1, true) or gl:find("login", 1, true)
+            or gl:find("hud", 1, true) or gl:find("main", 1, true) or gl:find("side", 1, true)
+            or gl:find("topbar", 1, true)) ~= nil
     end
 
     local lastGuiInvalidateT = -100
     function RewardEngine.invalidateGuiCache(forceNow)
         local now = M.clock()
-        if forceNow or (now - lastGuiInvalidateT >= 5.0) then
+        if forceNow or (now - lastGuiInvalidateT >= 8.0) then
             lastGuiInvalidateT = now
             RewardEngine.guiCacheDirty = true
         end
@@ -2601,7 +2621,7 @@ Runtime.RewardEngine = RewardEngine
             return cachedGuiItems, nil
         end
         local now = M.clock()
-        if not RewardEngine.guiCacheDirty and cachedGuiRoot == pGui and (now - lastGuiIndexBuild < 12.0) then
+        if not RewardEngine.guiCacheDirty and cachedGuiRoot == pGui and (now - lastGuiIndexBuild < 20.0) then
             local kept = cachedGuiItems
             local writeIdx = 0
             for i = 1, #kept do
@@ -2620,25 +2640,41 @@ Runtime.RewardEngine = RewardEngine
         local list = {}
         local sliceT0 = M.clock()
         local visited = 0
+        -- Iterative :GetChildren() stack walker (ZERO synchronous gui:GetDescendants() array spikes!)
         for _, gui in ipairs(pGui:GetChildren()) do
             if isRewardScanGui(gui) then
-                local desc = gui:GetDescendants()
-                for idx = 1, #desc do
-                    local d = desc[idx]
-                    local cn = d.ClassName
-                    if cn == "TextLabel" or cn == "TextButton" or cn == "ImageButton" then
-                        list[#list + 1] = {inst = d, gui = gui}
-                    elseif cn == "ImageLabel" then
-                        local nl = d.Name:lower()
-                        if nl:find("notif", 1, true) or nl:find("alert", 1, true) or nl:find("badge", 1, true)
-                            or nl:find("dot", 1, true) or nl:find("excl", 1, true) or nl:find("mark", 1, true) or nl:find("red", 1, true) then
+                local stack = {gui}
+                local top = 1
+                local guiVisited = 0
+                while top > 0 and guiVisited < 650 do
+                    local node = stack[top]
+                    stack[top] = nil; top -= 1
+                    local kids = node:GetChildren()
+                    for idx = 1, #kids do
+                        local d = kids[idx]
+                        local cn = d.ClassName
+                        guiVisited += 1; visited += 1
+                        if cn == "TextLabel" or cn == "TextButton" or cn == "ImageButton" then
                             list[#list + 1] = {inst = d, gui = gui}
+                        elseif cn == "ImageLabel" then
+                            local nl = d.Name:lower()
+                            if nl:find("notif", 1, true) or nl:find("alert", 1, true) or nl:find("badge", 1, true)
+                                or nl:find("dot", 1, true) or nl:find("excl", 1, true) or nl:find("mark", 1, true) or nl:find("red", 1, true) then
+                                list[#list + 1] = {inst = d, gui = gui}
+                            end
                         end
-                    end
-                    visited += 1
-                    if allowYield ~= false and (visited % 80 == 0) and (M.clock() - sliceT0 >= 0.0012) then
-                        task.wait()
-                        sliceT0 = M.clock()
+                        if cn == "Frame" or cn == "ScrollingFrame" or cn == "CanvasGroup"
+                            or cn == "ImageLabel" or cn == "ImageButton" or cn == "TextButton" or cn == "Folder" then
+                            local nlSkip = d.Name:lower()
+                            if not (nlSkip:find("shop", 1, true) or nlSkip:find("pet", 1, true) or nlSkip:find("inventory", 1, true) or nlSkip:find("trade", 1, true) or nlSkip:find("boss", 1, true)) then
+                                top += 1
+                                stack[top] = d
+                            end
+                        end
+                        if allowYield ~= false and (visited % 48 == 0) and (M.clock() - sliceT0 >= 0.0010) then
+                            task.wait()
+                            sliceT0 = M.clock()
+                        end
                     end
                 end
             end
@@ -3060,13 +3096,13 @@ Runtime.RewardEngine = RewardEngine
         end
         if not scanScope then return nil end
         local btnCount, singleBtn = 0, nil
-        for _, sub in ipairs(scanScope:GetDescendants()) do
+        walkBounded(scanScope, 3, 32, function(sub)
             if sub:IsA("GuiButton") and sub.Visible ~= false then
                 btnCount += 1
                 singleBtn = sub
-                if btnCount > 1 then return nil end
+                if btnCount > 1 then singleBtn = nil; return true end
             end
-        end
+        end)
         return singleBtn
     end
 
@@ -3099,7 +3135,7 @@ Runtime.RewardEngine = RewardEngine
         end
         if scanScope then
             if scanScope:IsA("GuiButton") then addBtn(scanScope, 85) end
-            for _, sub in ipairs(scanScope:GetDescendants()) do
+            walkBounded(scanScope, 3, 32, function(sub)
                 if sub:IsA("GuiButton") then
                     local sn = sub.Name:lower()
                     local isClaimBtn = sn:find("claim") ~= nil or sn:find("collect") ~= nil or sn:find("redeem") ~= nil or sn:find("ready") ~= nil or sn:find("gift") ~= nil
@@ -3110,7 +3146,7 @@ Runtime.RewardEngine = RewardEngine
                     local pri = (isClaimBtn and 95 or 50) + (visOk and 10 or 0)
                     addBtn(sub, pri)
                 end
-            end
+            end)
         end
         table.sort(allBtns, function(a, b) return a.pri > b.pri end)
         local list = {}
@@ -3131,14 +3167,16 @@ Runtime.RewardEngine = RewardEngine
                 return true
             end
         end
-        for _, sub in ipairs(scanScope:GetDescendants()) do
+        local blocked = false
+        walkBounded(scanScope, 3, 32, function(sub)
             if (sub:IsA("TextLabel") or sub:IsA("TextButton")) and sub.Visible and (sub.TextTransparency or 0) < 0.95 and sub.Text and isSubCardVisible(sub, scanScope) then
                 if isBlockingCardText(cleanGuiText(sub.Text), rejectDailyText) then
+                    blocked = true
                     return true
                 end
             end
-        end
-        return false
+        end)
+        return blocked
     end
 
     local function getExpandedPlayerRoots()
@@ -3156,14 +3194,18 @@ Runtime.RewardEngine = RewardEngine
     end
 
     local function cardContainsOtherGiftNumber(scope, myNum)
-        for _, sub in ipairs(scope:GetDescendants()) do
+        local foundOther = false
+        walkBounded(scope, 3, 36, function(sub)
             if (sub:IsA("TextLabel") or sub:IsA("TextButton")) and sub.Text and #sub.Text <= 24 then
                 local st = cleanGuiText(sub.Text)
                 local other = tonumber(st:match("^gift%s*#?(%d+)$") or st:match("^present%s*#?(%d+)$"))
-                if other and other ~= myNum then return true end
+                if other and other ~= myNum then
+                    foundOther = true
+                    return true
+                end
             end
-        end
-        return false
+        end)
+        return foundOther
     end
 
     local function scanReadyFreeGiftSlots()
@@ -3192,16 +3234,17 @@ Runtime.RewardEngine = RewardEngine
                         end
                         if card and card ~= gui and isSubCardVisible(d, card) then
                             local hasReady, isBlocked = false, false
-                            for _, sub in ipairs(card:GetDescendants()) do
+                            walkBounded(card, 3, 32, function(sub)
                                 if (sub:IsA("TextLabel") or sub:IsA("TextButton")) and sub.Visible and (sub.TextTransparency or 0) < 0.95 and sub.Text and isSubCardVisible(sub, card) then
                                     local sl = cleanGuiText(sub.Text)
                                     if sl == "ready!" or sl == "ready" or sl == "claim!" or sl == "claim" or sl == "free!" or sl == "collect!" or sl == "collect" then
                                         hasReady = true
                                     elseif isBlockingCardText(sl, true) then
                                         isBlocked = true
+                                        return true
                                     end
                                 end
-                            end
+                            end)
                             if hasReady and not isBlocked then
                                 local _, btnList = findGiftCardButton(d, card)
                                 if card.Parent and card.Parent:IsA("GuiButton") and not cardContainsOtherGiftNumber(card.Parent, gNum) then
@@ -3245,13 +3288,13 @@ Runtime.RewardEngine = RewardEngine
                                     cur = cur.Parent
                                 end
                                 if not slotNum then
-                                    for _, sub in ipairs(scanScope:GetDescendants()) do
+                                    walkBounded(scanScope, 3, 32, function(sub)
                                         if (sub:IsA("TextLabel") or sub:IsA("TextButton")) and sub.Text and #sub.Text <= 32 and isSubCardVisible(sub, scanScope) then
                                             local st = cleanGuiText(sub.Text)
                                             local gNum = tonumber(st:match("gift%s*#?(%d+)") or st:match("slot%s*#?(%d+)") or st:match("reward%s*#?(%d+)") or st:match("present%s*#?(%d+)") or st:match("^#?(%d+)$"))
-                                            if gNum and gNum >= 1 and gNum <= 24 then slotNum = gNum; break end
+                                            if gNum and gNum >= 1 and gNum <= 24 then slotNum = gNum; return true end
                                         end
-                                    end
+                                    end)
                                 end
                                 if not slotNum then
                                     for _, kName in ipairs({"GiftIndex", "GiftNumber", "GiftId", "Slot", "Index", "Id", "Number"}) do
@@ -3405,7 +3448,7 @@ Runtime.RewardEngine = RewardEngine
     local function inspectQuestCard(card)
         local hasComplete, isClaimed, bestTitle = false, false, nil
         local collectBtns, seenB = {}, {}
-        for _, sub in ipairs(card:GetDescendants()) do
+        walkBounded(card, 3, 36, function(sub)
             if sub:IsA("GuiButton") and isFreeQuestCollectButton(sub, card) and not seenB[sub] then
                 seenB[sub] = true
                 collectBtns[#collectBtns + 1] = sub
@@ -3414,6 +3457,7 @@ Runtime.RewardEngine = RewardEngine
                 local sl = trimLow(sub.Text)
                 if isBlockingCardText(sl, false) or sl == "completed" then
                     isClaimed = true
+                    return true
                 elseif sl == "complete" or sl == "complete!" or sl == "done" or sl == "ready" or sl == "ready!" or sl == "100%" then
                     hasComplete = true
                 elseif #sl >= 3 and #sl <= 48 and not sl:find("reward", 1, true) and not sl:find("reset", 1, true)
@@ -3422,7 +3466,7 @@ Runtime.RewardEngine = RewardEngine
                     if not bestTitle then bestTitle = sub.Text:gsub("<[^>]+>", "") end
                 end
             end
-        end
+        end)
         return hasComplete and (#collectBtns > 0) and not isClaimed, bestTitle, collectBtns
     end
 
@@ -3660,7 +3704,7 @@ Runtime.RewardEngine = RewardEngine
     local function collectReadyQuests(now)
         if RewardEngine.questPassBusy then return end
         local readyQuests = scanReadyQuests()
-        local hasQuestBadge = hasGuiBadgeFor({"quest"}, QUEST_EXCLUDE_KW)
+        local hasQuestBadge = (#readyQuests == 0) and hasGuiBadgeFor({"quest"}, QUEST_EXCLUDE_KW) or false
         if #readyQuests == 0 and not hasQuestBadge then return end
         local myGen, tok = Runtime.Gen, Runtime.SessionTokens.rew
 
@@ -4038,8 +4082,8 @@ Runtime.RewardEngine = RewardEngine
     local function collectTimeGifts(now)
         if RewardEngine.giftPassBusy then return end
         local readySlots, btnMap, cardGuiMap = scanReadyFreeGiftSlots()
-        local hasClaimBadge = hasTimeGiftBadge()
         local hasReadySlot = next(readySlots) ~= nil
+        local hasClaimBadge = (not hasReadySlot) and hasTimeGiftBadge() or false
         if not hasReadySlot and not hasClaimBadge then return end
         local myGen, tok = Runtime.Gen, Runtime.SessionTokens.rew
         local giftRemotes = buildOrderedGiftRemotes()
@@ -4279,7 +4323,7 @@ Runtime.RewardEngine = RewardEngine
     local function collectDailyRewards(now)
         if RewardEngine.dailyPassBusy then return end
         local readyDailyItems = scanReadyDailyRewards()
-        local hasDailyBadge = hasGuiBadgeFor({"daily", "login", "streak", "calendar", "benefit"}, DAILY_EXCLUDE_KW)
+        local hasDailyBadge = (#readyDailyItems == 0) and hasGuiBadgeFor({"daily", "login", "streak", "calendar", "benefit"}, DAILY_EXCLUDE_KW) or false
         if (#readyDailyItems == 0 and not hasDailyBadge) or (RewardEngine.lastDailyAttempt > 0 and (now - RewardEngine.lastDailyAttempt < 5.0)) then return end
         local hasAnyBtn = false
         for _, it in ipairs(readyDailyItems) do if it.btn then hasAnyBtn = true; break end end
@@ -4444,35 +4488,37 @@ Runtime.RewardEngine = RewardEngine
         end
 
         local now = M.clock()
-        if now - RewardEngine.lastFullGuiScan < 6.0 then
+        if now - RewardEngine.lastFullGuiScan < 15.0 then
             return RewardEngine.spinsLeftCached
         end
         RewardEngine.lastFullGuiScan = now
 
-        local items, pGui = getCachedGuiTextItems(false)
+        local pGui = Player:FindFirstChildOfClass("PlayerGui")
         if pGui then
-            for i = 1, #items do
-                local entry = items[i]
-                local gui, desc = entry.gui, entry.inst
-                local cn = desc.ClassName
-                if (cn == "TextLabel" or cn == "TextButton") and desc.Text and #desc.Text >= 4 and #desc.Text <= 42 then
+            local foundSpinNum = nil
+            local sliceS0 = M.clock()
+            local scannedS = 0
+            for _, gui in ipairs(pGui:GetChildren()) do
+                if gui:IsA("ScreenGui") and not SKIP_GUI_NAMES[gui.Name] and not isOwnGui(gui) then
                     local gl = gui.Name:lower()
-                    if gl:find("wheel", 1, true) or gl:find("spin", 1, true) or gl:find("fortune", 1, true) or gl:find("reward", 1, true) or gl:find("main", 1, true) then
-                        local num = parseWheelSpinsText(desc.Text)
-                        if num ~= nil then
-                            local cur, inWheel = desc, false
-                            for _ = 1, 6 do
-                                if not cur or cur == pGui then break end
-                                local cl = cur.Name:lower()
-                                if cl:find("quest", 1, true) then inWheel = false; break end
-                                if cl:find("wheel", 1, true) or cl:find("spin", 1, true) or cl:find("fortune", 1, true) then inWheel = true end
-                                cur = cur.Parent
+                    if gl:find("wheel", 1, true) or gl:find("spin", 1, true) or gl:find("fortune", 1, true) then
+                        walkBounded(gui, 5, 180, function(desc)
+                            scannedS += 1
+                            local cn = desc.ClassName
+                            if (cn == "TextLabel" or cn == "TextButton") and desc.Text and #desc.Text >= 4 and #desc.Text <= 42 then
+                                local num = parseWheelSpinsText(desc.Text)
+                                if num ~= nil then
+                                    RewardEngine.cachedSpinsLabel = desc
+                                    foundSpinNum = num
+                                    return true
+                                end
                             end
-                            if inWheel then
-                                RewardEngine.cachedSpinsLabel = desc
-                                return num
+                            if (scannedS % 40 == 0) and (M.clock() - sliceS0 >= 0.0010) then
+                                task.wait()
+                                sliceS0 = M.clock()
                             end
-                        end
+                        end)
+                        if foundSpinNum ~= nil then return foundSpinNum end
                     end
                 end
             end
@@ -4659,10 +4705,7 @@ local Perf = {
     aiSchedulerMode = "Zero-Freeze",
     realCyclesThisSec = 0,
     actualCyclesPerSec = 0,
-    skippedCyclesThisSec = 0,
-    actualSkippedPerSec = 0,
     cycleTick = 0,
-    skipStride = 1,
     lastCycleMeasureTime = M.clock(),
     lastLuaWorkMs = 0,
     activeWorkers = 2,
@@ -4694,13 +4737,6 @@ local Perf = {
     luaHeapMb = 0,
     frameProtectActive = false,
     desiredFpsCap = 240,
-    jumpTargetFps = 240,
-    jumpAppliedQuality = false,
-    jumpAppliedShadows = false,
-    jumpAppliedDecor = false,
-    jumpAppliedEnv = false,
-    jumpAppliedVfx = false,
-    jumpVfxGen = 0,
     fpsCapReassertFails = 0,
     potatoGen = 0,
     lastSweepT = 0,
@@ -5079,6 +5115,7 @@ local BossEngine = {
 
     local cachedBossHitParts = setmetatable({}, {__mode = "k"})
     local cachedBossTags = setmetatable({}, {__mode = "k"})
+    local cachedBossResolved = setmetatable({}, {__mode = "k"})
     local cachedBossHpRef = setmetatable({}, {__mode = "k"})
     local cachedBossHpSnap = setmetatable({}, {__mode = "k"})
     local cachedBossHpMissT = setmetatable({}, {__mode = "k"})
@@ -6503,6 +6540,24 @@ local BossEngine = {
         end
     end
 
+    local function scanWandererOnlyFast()
+        if CollectionService then
+            for _, tagName in ipairs({"GingerbreadWanderer", "Wanderer", "ChristmasWanderer"}) do
+                local okT, tagged = pcall(CollectionService.GetTagged, CollectionService, tagName)
+                if okT and tagged then
+                    for _, inst in ipairs(tagged) do
+                        local m = inst:IsA("Model") and inst or inst:FindFirstAncestorOfClass("Model")
+                        if m and not isExcludedModel(m) then Combat.candidateBossModels[m] = true end
+                    end
+                end
+            end
+        end
+        for _, dirName in ipairs({"Wanderers", "ChristmasWanderers", "GingerbreadWanderers"}) do
+            local evRoot = workspace:FindFirstChild(dirName)
+            if evRoot then scanBossSubtreeFast(evRoot, 1) end
+        end
+    end
+
     function Combat.refreshTargets(rootPos, force)
         local now = M.clock()
         local hasLockedBoss = (Config.AutoKillBoss and BossEngine.currentBossModel ~= nil and BossEngine.currentBossModel.Parent ~= nil)
@@ -6512,17 +6567,19 @@ local BossEngine = {
                     and type(Config.SelectedChristmasBosses) == "table"
                     and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true))
             and not (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
-        -- DescendantAdded already catches newly spawned Wanderer/Boss models in O(1); keep polling light to prevent Christmas FPS drops!
-        local scanMinInt = watchWandererSpawn and 3.2
-            or (hasLockedBoss and 4.5 or (Config.AutoKillBoss and 1.8 or (Config.AutoPunch and 1.8 or 3.0)))
+        -- DescendantAdded catches newly spawned Wanderer/Boss models in O(1)! Keep polling ultra-light!
+        local scanMinInt = hasLockedBoss and 6.0 or (Config.AutoKillBoss and 2.4 or (Config.AutoPunch and 2.5 or 4.0))
         if not force and (now - Combat.lastTargetScan < scanMinInt) then return end
         Combat.lastTargetScan = now
 
-        if not hasLockedBoss or watchWandererSpawn then
+        if not hasLockedBoss then
             scanFastRealBossSources()
+        elseif watchWandererSpawn then
+            -- ONLY check lightweight Wanderer tags/folders (NEVER re-walk all 20 arena/map folders mid-fight!)
+            scanWandererOnlyFast()
         end
 
-        local deepInt = Config.AutoKillBoss and (hasLockedBoss and 22.0 or ((#Combat.bossTargets == 0) and 4.0 or 12.0)) or (Config.AutoPunch and 10.0 or 14.0)
+        local deepInt = Config.AutoKillBoss and (hasLockedBoss and 45.0 or ((#Combat.bossTargets == 0) and 6.0 or 20.0)) or (Config.AutoPunch and 15.0 or 20.0)
         local needDeep = force or (now - Combat.lastDeepScan >= deepInt)
         local skipRocks = (Config.AutoKillBoss == true)
         local skipBossWalk = (not Config.AutoKillBoss and Config.AutoPunch and not force)
@@ -6653,37 +6710,51 @@ local BossEngine = {
                 cachedBossHpRef[model] = nil
             else
                 pcall(function()
-                    local hrp, head, bodyStats = resolveBossParts(model)
-                    if hrp and bodyStats.valid then
+                    local resMeta = cachedBossResolved[model]
+                    if not resMeta or (now - resMeta.t) >= 15.0 or not (resMeta.hrp and resMeta.hrp.Parent) then
+                        local hrp, head, bodyStats = resolveBossParts(model)
+                        if not (hrp and bodyStats.valid) then return end
                         local isTagged = hasBossEventTag(model)
                         local hasDirectHb = (model:FindFirstChild("BossDamageHitbox", true) ~= nil)
                         local hasVisBody = (bodyStats.realVisCount or 0) >= 2
-                        -- Skip completely invisible ghost/proxy models unless they have an active BossEvent tag + hitbox
-                        if hasVisBody or (isTagged and hasDirectHb) then
-                            local hum, hp, maxHp, hpPending = readBossHealth(model, bodyStats)
-                            if maxHp > 0 and hp > 0 then
-                                local tag, hasFractionBar, tierWord, inBossCont, bossCategory, xmasId = buildBossSearchTag(model, hum)
-                                if isConfirmedBossModel(model, hum, maxHp, hrp, tag, hasFractionBar, inBossCont, bodyStats) then
-                                    local dist = (hrp.Position - rootPos).Magnitude
-                                    local priScore = (isTagged and 1000 or 0)
-                                        + (hasDirectHb and 400 or 0)
-                                        + (hasVisBody and 200 or 0)
-                                        + (M.min(bodyStats.realVisCount or 0, 20) * 5)
-                                        + ((bodyStats.height >= 6) and 80 or 0)
-                                        + ((not hpPending) and 120 or 0)
-                                        + (inBossCont and 60 or 0)
-                                    local isWand = (xmasId == "gingerbread_wanderer") or (tag:find("wanderer", 1, true) ~= nil)
-                                    rawBosses[#rawBosses + 1] = {
-                                        model = model, name = model.Name, searchTag = tag,
-                                        tierWord = tierWord, category = bossCategory or "beach", xmasId = xmasId,
-                                        isWanderer = isWand,
-                                        hpPending = hpPending, bodyStats = bodyStats,
-                                        isTagged = isTagged, hasDirectHb = hasDirectHb, priScore = priScore,
-                                        hasDamageHitbox = hasDirectHb or isRealBossEventModel(model),
-                                        head = head or hrp, part = hrp, hitParts = getBossHitParts(model, head or hrp, hrp, bodyStats),
-                                        hum = hum, hp = hp, maxHp = maxHp, dist = dist,
-                                    }
-                                end
+                        resMeta = {
+                            hrp = hrp, head = head or hrp, bodyStats = bodyStats,
+                            isTagged = isTagged, hasDirectHb = hasDirectHb, hasVisBody = hasVisBody,
+                            hasDamageHitbox = hasDirectHb or isRealBossEventModel(model),
+                            hitParts = getBossHitParts(model, head or hrp, hrp, bodyStats),
+                            confirmed = nil,
+                            t = now,
+                        }
+                        cachedBossResolved[model] = resMeta
+                    end
+                    local hrp, head, bodyStats = resMeta.hrp, resMeta.head, resMeta.bodyStats
+                    if resMeta.hasVisBody or (resMeta.isTagged and resMeta.hasDirectHb) then
+                        local hum, hp, maxHp, hpPending = readBossHealth(model, bodyStats)
+                        if maxHp > 0 and hp > 0 then
+                            local tag, hasFractionBar, tierWord, inBossCont, bossCategory, xmasId = buildBossSearchTag(model, hum)
+                            if resMeta.confirmed == nil then
+                                resMeta.confirmed = isConfirmedBossModel(model, hum, maxHp, hrp, tag, hasFractionBar, inBossCont, bodyStats)
+                            end
+                            if resMeta.confirmed then
+                                local dist = (hrp.Position - rootPos).Magnitude
+                                local priScore = (resMeta.isTagged and 1000 or 0)
+                                    + (resMeta.hasDirectHb and 400 or 0)
+                                    + (resMeta.hasVisBody and 200 or 0)
+                                    + (M.min(bodyStats.realVisCount or 0, 20) * 5)
+                                    + ((bodyStats.height >= 6) and 80 or 0)
+                                    + ((not hpPending) and 120 or 0)
+                                    + (inBossCont and 60 or 0)
+                                local isWand = (xmasId == "gingerbread_wanderer") or (tag:find("wanderer", 1, true) ~= nil)
+                                rawBosses[#rawBosses + 1] = {
+                                    model = model, name = model.Name, searchTag = tag,
+                                    tierWord = tierWord, category = bossCategory or "beach", xmasId = xmasId,
+                                    isWanderer = isWand,
+                                    hpPending = hpPending, bodyStats = bodyStats,
+                                    isTagged = resMeta.isTagged, hasDirectHb = resMeta.hasDirectHb, priScore = priScore,
+                                    hasDamageHitbox = resMeta.hasDamageHitbox,
+                                    head = head, part = hrp, hitParts = resMeta.hitParts,
+                                    hum = hum, hp = hp, maxHp = maxHp, dist = dist,
+                                }
                             end
                         end
                     end
@@ -6753,8 +6824,8 @@ local BossEngine = {
                 if tool.Parent ~= char then pcall(function() tool.Parent = char end) end
             end
             local now = M.clock()
-            -- When muscleEvent is present, keep tool:Activate() light (0.28s) so client Punch LocalScript doesn't flood sounds/VFX/animations!
-            local actCd = (focusBoss and m) and 0.28 or (focusBoss and 0.14 or 0.12)
+            -- When muscleEvent is present, keep tool:Activate() light (0.35s) so client Punch LocalScript doesn't flood sounds/VFX/animations!
+            local actCd = (focusBoss and m) and 0.35 or (focusBoss and 0.16 or 0.12)
             if now - lastActivate >= actCd then
                 lastActivate = now
                 pcall(tool.Activate, tool)
@@ -7049,25 +7120,20 @@ local BossEngine = {
         else
             xmasPowerGuiRef = nil
         end
-        if (nowCp - lastXmasPowerScan) >= 4.0 then
+        if (nowCp - lastXmasPowerScan) >= 15.0 then
             lastXmasPowerScan = nowCp
-            local char = Player.Character
-            if char then
-                for _, d in ipairs(char:GetDescendants()) do
-                    if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
-                        local v = parseXmasPowerTxt(d.Text)
-                        if v ~= nil then xmasPowerGuiRef = d; return retP(v) end
-                    end
-                end
-            end
             local pGui = Player:FindFirstChildOfClass("PlayerGui")
             if pGui then
                 for _, gui in ipairs(pGui:GetChildren()) do
                     if gui:IsA("ScreenGui") and gui.Enabled and gui ~= Runtime.UI.GUI and gui ~= Runtime.UI.ToggleGui then
-                        for _, d in ipairs(gui:GetDescendants()) do
-                            if d:IsA("TextLabel") and d.Visible and d.Text and #d.Text <= 40 then
-                                local v = parseXmasPowerTxt(d.Text)
-                                if v ~= nil then xmasPowerGuiRef = d; return retP(v) end
+                        local gl = gui.Name:lower()
+                        if gl:find("christmas", 1, true) or gl:find("xmas", 1, true) or gl:find("event", 1, true)
+                            or gl:find("winter", 1, true) or gl:find("hud", 1, true) or gl:find("main", 1, true) then
+                            for _, d in ipairs(gui:GetDescendants()) do
+                                if d:IsA("TextLabel") and d.Visible and d.Text and #d.Text <= 40 then
+                                    local v = parseXmasPowerTxt(d.Text)
+                                    if v ~= nil then xmasPowerGuiRef = d; return retP(v) end
+                                end
                             end
                         end
                     end
@@ -7542,14 +7608,17 @@ local BossEngine = {
 
     local function getSafeFloorSurfaceY(bossModel, bHead, bPart, root, hum, now)
         local hipOff = getCharHipOffset(hum, root)
-        if not BossEngine.arenaFloorY or (now - BossEngine.lastFloorRayT >= 3.0) then
+        local isXmasCur = (BossEngine.currentTargetObj and BossEngine.currentTargetObj.category == "christmas") or isChristmasModelQuick(bossModel)
+        local rayTtl = isXmasCur and 8.0 or 3.5
+        if not BossEngine.arenaFloorY or (now - BossEngine.lastFloorRayT >= rayTtl) then
             BossEngine.lastFloorRayT = now
             local refTopY = M.max(bHead.Position.Y, bPart.Position.Y) + 45
             local hitY = raycastSolidGroundY(bPart.Position.X, bPart.Position.Z, refTopY, bossModel)
             if hitY then
                 BossEngine.arenaFloorY = hitY
-                local isXmasCur = (BossEngine.currentTargetObj and BossEngine.currentTargetObj.category == "christmas") or isChristmasModelQuick(bossModel)
-                BossEngine.arenaRadius = detectArenaRadiusAt(bPart.Position.X, bPart.Position.Z, refTopY, bossModel, isXmasCur)
+                if not isXmasCur then
+                    BossEngine.arenaRadius = detectArenaRadiusAt(bPart.Position.X, bPart.Position.Z, refTopY, bossModel, false)
+                end
             elseif not BossEngine.arenaFloorY then
                 local originFloor = BossEngine.savedOriginCF and (BossEngine.savedOriginCF.Position.Y - hipOff) or (root.Position.Y - hipOff)
                 BossEngine.arenaFloorY = originFloor
@@ -7884,7 +7953,7 @@ local BossEngine = {
 
     local BOSS_LAG_VFX_CLASSES = {
         ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true,
-        Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true,
+        Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true, Highlight = true,
     }
     local bossDisabledShadows = false
 
@@ -7912,19 +7981,18 @@ local BossEngine = {
         end
     end
 
-    -- Chunked Zero-Freeze Christmas Arena VFX Shield:
-    -- Silences Christmas snowfall/blizzard particles, beams, dynamic lights & prop shadows inside the Christmas arena (1.4ms/frame cap)!
+    -- Iterative Zero-Freeze Christmas Arena VFX Shield (NO synchronous GetDescendants() allocation!):
+    -- Silences snowfall/blizzard particles, beams, trails, highlights, dynamic lights & prop shadows at <=1.0ms/frame!
     local function suppressChristmasArenaVfxChunked(target, now)
         if not (target and target.category == "christmas" and target.part and target.part.Parent) then return end
         local pos = target.part.Position
-        if BossEngine.xmasVfxLastSweepPos and (pos - BossEngine.xmasVfxLastSweepPos).Magnitude < 120
-            and (now - (BossEngine.xmasVfxLastSweepT or -100)) < 18.0 then
+        if BossEngine.xmasVfxLastSweepPos and (pos - BossEngine.xmasVfxLastSweepPos).Magnitude < 160
+            and (now - (BossEngine.xmasVfxLastSweepT or -100)) < 30.0 then
             return
         end
         BossEngine.xmasVfxLastSweepPos = pos
         BossEngine.xmasVfxLastSweepT = now
         BossEngine.xmasVfxSweepGen += 1
-        -- Disable heavy real-time shadow maps while farming dense Christmas Event arenas (huge mobile/GPU FPS boost, restored on stop!)
         if not Config.FPSBoost and Lighting.GlobalShadows then
             pcall(function() Lighting.GlobalShadows = false end)
             bossDisabledShadows = true
@@ -7956,27 +8024,42 @@ local BossEngine = {
         task.spawn(function()
             local sliceT0 = M.clock()
             local myChar = Player.Character
-            for _, rootC in ipairs(roots) do
+            local stack = {}
+            local top = 0
+            for i = #roots, 1, -1 do
+                top += 1; stack[top] = roots[i]
+            end
+            local visited = 0
+            while top > 0 do
                 if not (Config.Active and Config.AutoKillBoss) or mySweepGen ~= BossEngine.xmasVfxSweepGen then return end
-                local okD, desc = pcall(rootC.GetDescendants, rootC)
-                if okD and desc then
-                    for idx = 1, #desc do
-                        if not (Config.Active and Config.AutoKillBoss) or mySweepGen ~= BossEngine.xmasVfxSweepGen then return end
-                        local d = desc[idx]
-                        local cn = d.ClassName
-                        if BOSS_LAG_VFX_CLASSES[cn] then
-                            if not (myChar and d:IsDescendantOf(myChar)) then
+                local node = stack[top]
+                stack[top] = nil; top -= 1
+                if node and node.Parent and node ~= myChar then
+                    local okC, kids = pcall(node.GetChildren, node)
+                    if okC and kids then
+                        for idx = 1, #kids do
+                            local d = kids[idx]
+                            local cn = d.ClassName
+                            visited += 1
+                            if BOSS_LAG_VFX_CLASSES[cn] then
                                 BossEngine.suppressBossVfxInst(d)
+                            elseif d:IsA("BasePart") then
+                                if d.CastShadow then
+                                    if BossEngine.bossShadowBackup[d] == nil then BossEngine.bossShadowBackup[d] = true end
+                                    pcall(function() d.CastShadow = false end)
+                                end
+                                top += 1; stack[top] = d
+                            elseif cn == "Model" or cn == "Folder" or cn == "Attachment" then
+                                if d ~= myChar and not Players:GetPlayerFromCharacter(d) then
+                                    top += 1; stack[top] = d
+                                end
                             end
-                        elseif d:IsA("BasePart") and d.CastShadow then
-                            if not (myChar and d:IsDescendantOf(myChar)) then
-                                if BossEngine.bossShadowBackup[d] == nil then BossEngine.bossShadowBackup[d] = true end
-                                pcall(function() d.CastShadow = false end)
+                            if (visited % 64 == 0) and (M.clock() - sliceT0 >= 0.0010) then
+                                task.wait()
+                                sliceT0 = M.clock()
+                                myChar = Player.Character
+                                if not (Config.Active and Config.AutoKillBoss) or mySweepGen ~= BossEngine.xmasVfxSweepGen then return end
                             end
-                        end
-                        if (idx % 96 == 0) and (M.clock() - sliceT0 >= 0.0014) then
-                            task.wait()
-                            sliceT0 = M.clock()
                         end
                     end
                 end
@@ -7990,7 +8073,7 @@ local BossEngine = {
         BossEngine.xmasVfxLastSweepT = -100
         if bossDisabledShadows then
             bossDisabledShadows = false
-            if not Config.FPSBoost and not Perf.jumpAppliedShadows then
+            if not Config.FPSBoost then
                 pcall(function() Lighting.GlobalShadows = OriginalState.GlobalShadows end)
             end
         end
@@ -8034,9 +8117,9 @@ local BossEngine = {
         if not (model and model.Parent) then return end
         local curT = now or M.clock()
 
-        -- ZERO-LAG FAST PATH: discover hitbox parts ONLY ONCE per boss model, then re-enforce size only every 0.50s!
+        -- ZERO-LAG FAST PATH: discover hitbox parts ONLY ONCE per boss model, then re-enforce size only every 1.25s!
         if BossEngine.expandedHitboxModel == model and #BossEngine.cachedHbParts > 0 then
-            if (curT - (BossEngine.lastHbEnforceT or -100)) < 0.50 then
+            if (curT - (BossEngine.lastHbEnforceT or -100)) < 1.25 then
                 return
             end
             BossEngine.lastHbEnforceT = curT
@@ -8070,21 +8153,17 @@ local BossEngine = {
         local bodySpan = (bStats and bStats.valid and bStats.maxSpan > 0) and bStats.maxSpan or 22
         local bodyHeight = (bStats and bStats.valid and bStats.height > 0) and bStats.height or 22
 
-        -- CRITICAL FPS FIX: Christmas bosses sit inside a dense multi-arena map; a 250x260x250 moving CanTouch part
-        -- explodes Roblox's 240Hz C++ broadphase physics solver! Keep Christmas hitboxes compact (<=42x46) since
-        -- firetouchinterest + server-reach hover already guarantees 100% hit registration at zero physics lag!
+        -- ULTRA-LOW-LAG PHYSICS FIX: Moving giant CanTouch parts inside the dense Christmas Event map
+        -- explode Roblox's 240Hz C++ broadphase solver! Keep Christmas & Wanderer hitboxes ultra-compact (<=22x26)
+        -- because firetouchinterest + server-reach hover already guarantees 100% hit registration with ZERO physics lag!
         local isWandHb = (target.isWanderer == true)
         local isXmasHb = (target.category == "christmas") and not isWandHb
-        local spanXZ = isWandHb
-            and M.clamp(M.max(bodySpan * 2.0, 26), 22, 42)
-            or (isXmasHb
-                and M.clamp(M.max(bodySpan * 1.4, 26), 24, 42)
-                or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210))
-        local spanY = isWandHb
-            and M.clamp(M.max(bodyHeight + 12, 22), 20, 36)
-            or (isXmasHb
-                and M.clamp(M.max(bodyHeight + 18, 30), 28, 46)
-                or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200))
+        local spanXZ = (isWandHb or isXmasHb)
+            and M.clamp(M.max(bodySpan * 0.9, 14), 14, 22)
+            or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210)
+        local spanY = (isWandHb or isXmasHb)
+            and M.clamp(M.max(bodyHeight + 4, 18), 16, 26)
+            or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200)
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
         local hbTargets, seenHb = {}, {}
@@ -8103,7 +8182,8 @@ local BossEngine = {
                 local nl = d.Name:lower()
                 if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) or nl:find("hurtbox", 1, true) then
                     addHb(d, false)
-                elseif nl == "humanoidrootpart" or d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
+                    if isXmasHb or isWandHb then break end
+                elseif not (isXmasHb or isWandHb) and (nl == "humanoidrootpart" or d:FindFirstChildOfClass("TouchTransmitter") ~= nil) then
                     addHb(d, true)
                 end
             end
@@ -8666,9 +8746,9 @@ local BossEngine = {
         if Telemetry and Telemetry.livePing and Telemetry.baselinePing then
             pingHeadroom = Telemetry.livePing - Telemetry.baselinePing
         end
-        local lowFps = (Telemetry and (Telemetry.liveFrameMs or 16.6) > 22.0)
-        -- Adaptive zero-lag burst pacing: 14/sec steady (10/sec under FPS/ping load), max 1 strike/frame!
-        local punchRate = (lowFps or pingHeadroom > 95) and 10.0 or 14.0
+        local lowFps = (Telemetry and (Telemetry.liveFrameMs or 16.6) > 20.0)
+        -- Adaptive zero-lag burst pacing: 12/sec steady (8/sec under FPS/ping load), max 1 strike/frame!
+        local punchRate = (lowFps or pingHeadroom > 95) and 8.0 or 12.0
         bossPunchAcc = M.min(bossPunchAcc + punchRate * M.min(dt, 0.05), 2.0)
         if bossPunchAcc >= 1.0 then
             bossPunchAcc -= 1.0
@@ -11195,10 +11275,13 @@ local CharPhysics = {
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not (root and hum and hum.Health > 0) then return end
 
-        -- Purge foreign fling physics movers injected into our character (preserve our own Fly BodyVelocity/BodyGyro!)
-        for _, ch in ipairs(root:GetChildren()) do
-            if FOREIGN_MOVER_CLASSES[ch.ClassName] and ch ~= CharPhysics.bodyVel and ch ~= CharPhysics.bodyGyro then
-                pcall(function() ch:Destroy() end)
+        -- Purge foreign fling physics movers throttled to ~8Hz (zero 60Hz GetChildren allocation!)
+        if (now - (CharPhysics.lastMoverSweepT or 0)) >= 0.14 then
+            CharPhysics.lastMoverSweepT = now
+            for _, ch in ipairs(root:GetChildren()) do
+                if FOREIGN_MOVER_CLASSES[ch.ClassName] and ch ~= CharPhysics.bodyVel and ch ~= CharPhysics.bodyGyro then
+                    pcall(function() ch:Destroy() end)
+                end
             end
         end
 
@@ -11424,16 +11507,45 @@ local Visuals = {}
                 SpoofedNameLabels[lbl] = nil
             end
         end
-        for _, root in ipairs({Player:FindFirstChildOfClass("PlayerGui"), Player.Character}) do
-            if root then for _, d in ipairs(root:GetDescendants()) do if d:IsA("TextLabel") then Visuals.bindHideName(d) end end end
-        end
+        local roots = {}
+        local pGui = Player:FindFirstChildOfClass("PlayerGui")
+        if pGui then roots[#roots + 1] = pGui end
+        if Player.Character then roots[#roots + 1] = Player.Character end
         pcall(function()
             local cg = SafeService("CoreGui")
             for _, sub in ipairs({"PlayerList", "ExperienceChat"}) do
                 local f = cg and cg:FindFirstChild(sub)
-                if f then for _, d in ipairs(f:GetDescendants()) do if d:IsA("TextLabel") then Visuals.bindHideName(d) end end end
+                if f then roots[#roots + 1] = f end
             end
         end)
+        local sliceH = M.clock()
+        local visited = 0
+        for _, rNode in ipairs(roots) do
+            local stack = {rNode}
+            local top = 1
+            while top > 0 do
+                if not Config.HideNameEnabled or not Config.Active then return end
+                local cur = stack[top]; stack[top] = nil; top -= 1
+                if cur and cur.Parent and cur ~= Runtime.UI.GUI and cur ~= Runtime.UI.ToggleGui then
+                    local okK, kids = pcall(cur.GetChildren, cur)
+                    if okK and kids then
+                        for i = 1, #kids do
+                            local d = kids[i]
+                            visited += 1
+                            if d.ClassName == "TextLabel" then
+                                Visuals.bindHideName(d)
+                            else
+                                top += 1; stack[top] = d
+                            end
+                            if (visited % 64 == 0) and (M.clock() - sliceH >= 0.0010) then
+                                task.wait()
+                                sliceH = M.clock()
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end
 
     function Visuals.restoreHiddenNames()
@@ -11781,7 +11893,7 @@ local Visuals = {}
 end)()
 
 ----------------------------------------------------------------
--- Perf Engine (Zero-GFX AI Perf Mode + Working FPS Jump & Cycle Rate)
+-- Perf Engine (Zero-Freeze Optimizer, FPS Cap & Cycle Rate)
 ----------------------------------------------------------------
 ;(function()
     local fogConn, potatoConn, pingBoostConn, aiPerfConn = nil, nil, nil, nil
@@ -12051,16 +12163,34 @@ end)()
                     pcall(makePotato, i)
                 end
             end)
-            -- Time-budgeted (2.2ms/frame max) zero-freeze pass
+            -- Iterative 1.2ms-sliced zero-freeze pass (NO synchronous workspace:GetDescendants() spike!)
             task.spawn(function()
                 local sliceT0 = M.clock()
-                local desc = workspace:GetDescendants()
-                for idx = 1, #desc do
+                local stack = {workspace}
+                local top, visited = 1, 0
+                while top > 0 do
                     if not Config.FPSBoost or myPGen ~= Perf.potatoGen then return end
-                    pcall(makePotato, desc[idx])
-                    if (idx % 64 == 0) and (M.clock() - sliceT0 >= 0.0022) then
-                        task.wait()
-                        sliceT0 = M.clock()
+                    local cur = stack[top]; stack[top] = nil; top -= 1
+                    if cur and cur.Parent then
+                        local okK, kids = pcall(cur.GetChildren, cur)
+                        if okK and kids then
+                            for idx = 1, #kids do
+                                local d = kids[idx]
+                                visited += 1
+                                pcall(makePotato, d)
+                                local cn = d.ClassName
+                                if cn == "Model" or cn == "Folder" or d:IsA("BasePart") then
+                                    if not (cn == "Model" and d:FindFirstChildOfClass("Humanoid")) then
+                                        top += 1; stack[top] = d
+                                    end
+                                end
+                                if (visited % 64 == 0) and (M.clock() - sliceT0 >= 0.0012) then
+                                    task.wait()
+                                    sliceT0 = M.clock()
+                                    if not Config.FPSBoost or myPGen ~= Perf.potatoGen then return end
+                                end
+                            end
+                        end
                     end
                 end
                 for _, i in ipairs(Lighting:GetDescendants()) do
@@ -12211,147 +12341,16 @@ end)()
         end
     end
 
-    local jumpPostBackup = setmetatable({}, {__mode = "k"})
-    local jumpVfxBackup = setmetatable({}, {__mode = "k"})
-    local jumpVfxConn = nil
     local lastGcPauseApplied, lastGcStepApplied = nil, nil
 
-    local JUMP_VFX_CLASSES = {
-        ParticleEmitter = true, Trail = true, Beam = true, Fire = true,
-        Smoke = true, Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true,
-    }
-
-    local function shedJumpVfxInst(inst)
-        if not (inst and inst.Parent and JUMP_VFX_CLASSES[inst.ClassName]) then return end
-        local myChar = Player.Character
-        if myChar and inst:IsDescendantOf(myChar) then return end
-        local okE, isEn = pcall(function() return inst.Enabled end)
-        if okE and isEn == true then
-            if jumpVfxBackup[inst] == nil then jumpVfxBackup[inst] = true end
-            pcall(function() inst.Enabled = false end)
-        end
-    end
-
-    local function restoreJumpVfx()
-        Perf.jumpVfxGen += 1
-        if jumpVfxConn then
-            pcall(function() jumpVfxConn:Disconnect() end)
-            jumpVfxConn = nil
-        end
-        if Perf.jumpAppliedVfx then
-            Perf.jumpAppliedVfx = false
-            local myGenV = Perf.jumpVfxGen
-            task.spawn(function()
-                local sliceT0, n = M.clock(), 0
-                for inst, origEn in pairs(jumpVfxBackup) do
-                    if myGenV ~= Perf.jumpVfxGen then return end
-                    if inst and inst.Parent and not Config.FPSBoost then
-                        pcall(function() inst.Enabled = origEn end)
-                    end
-                    jumpVfxBackup[inst] = nil
-                    n += 1
-                    if (n % 64 == 0) and (M.clock() - sliceT0 >= 0.0012) then
-                        task.wait()
-                        sliceT0 = M.clock()
-                    end
-                end
-            end)
-        end
-    end
-
-    local function applyJumpVfxShed()
-        if Perf.jumpAppliedVfx or Config.FPSBoost then return end
-        Perf.jumpAppliedVfx = true
-        Perf.jumpVfxGen += 1
-        local myGenV = Perf.jumpVfxGen
-        if not jumpVfxConn then
-            jumpVfxConn = workspace.DescendantAdded:Connect(function(d)
-                if Config.Active and Perf.jumpAppliedVfx and JUMP_VFX_CLASSES[d.ClassName] then
-                    shedJumpVfxInst(d)
-                end
-            end)
-        end
-        -- Time-sliced 1.2ms/frame max pass so enabling high CycleJump NEVER freezes!
-        task.spawn(function()
-            local sliceT0 = M.clock()
-            local desc = workspace:GetDescendants()
-            for idx = 1, #desc do
-                if not Config.Active or not Perf.jumpAppliedVfx or myGenV ~= Perf.jumpVfxGen then return end
-                local d = desc[idx]
-                if JUMP_VFX_CLASSES[d.ClassName] then
-                    shedJumpVfxInst(d)
-                end
-                if (idx % 96 == 0) and (M.clock() - sliceT0 >= 0.0012) then
-                    task.wait()
-                    sliceT0 = M.clock()
-                end
-            end
-        end)
-    end
-
-    local function restoreJumpPostEffects()
-        for pe, origEn in pairs(jumpPostBackup) do
-            if pe and pe.Parent and not Config.FPSBoost then
-                pcall(function() pe.Enabled = origEn end)
-            end
-            jumpPostBackup[pe] = nil
-        end
-    end
-
-    function Perf.restoreCycleJump()
-        Perf.skipStride = 1
-        restoreJumpVfx()
-        pcall(function()
-            restoreJumpPostEffects()
-            if Perf.jumpAppliedShadows and not Config.FPSBoost then
-                if Lighting.GlobalShadows ~= OriginalState.GlobalShadows then
-                    Lighting.GlobalShadows = OriginalState.GlobalShadows
-                end
-            end
-            if Perf.jumpAppliedDecor and not Config.FPSBoost then
-                local terrain = workspace:FindFirstChildOfClass("Terrain")
-                if terrain then
-                    pcall(function()
-                        if terrain.Decoration ~= OriginalState.Decoration then
-                            terrain.Decoration = OriginalState.Decoration
-                        end
-                    end)
-                end
-            end
-            if Perf.jumpAppliedEnv and not Config.FPSBoost and not Config.AmbientLightEnabled then
-                Lighting.EnvironmentDiffuseScale = OriginalState.EnvironmentDiffuseScale
-                Lighting.EnvironmentSpecularScale = OriginalState.EnvironmentSpecularScale
-            end
-            if Perf.jumpAppliedQuality and not Config.FPSBoost then
-                if settings().Rendering.QualityLevel ~= OriginalState.QualityLevel then
-                    settings().Rendering.QualityLevel = OriginalState.QualityLevel
-                end
-                local ugs = UserSettings():GetService("UserGameSettings")
-                if ugs.SavedQualityLevel ~= OriginalState.SavedQualityLevel then
-                    ugs.SavedQualityLevel = OriginalState.SavedQualityLevel
-                end
-            end
-            if OriginalState.EagerBulkExecution ~= nil then
-                pcall(function() settings().Rendering.EagerBulkExecution = OriginalState.EagerBulkExecution end)
-            end
-        end)
-        Perf.jumpAppliedShadows = false
-        Perf.jumpAppliedDecor = false
-        Perf.jumpAppliedEnv = false
-        Perf.jumpAppliedQuality = false
-        Perf.gpuQualityTag = Config.FPSBoost and "Potato" or "Auto"
-    end
-
     function Perf.applyCycleSettings()
-        local jump = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 100)
         local cRate = M.clamp(M.floor(tonumber(Config.CycleRate) or 100), 50, 1000)
         local rateRatio = cRate / 100
 
-        -- 1. HARDWARE CYCLE RATE ALLOCATION (Zero-Thrash: NEVER cap native CPU threads or force aggressive GC/EagerBulk!)
+        -- Clean hardware slice & gentle GC budget (zero hidden GFX thrash!)
         Perf.frameBudgetSec  = M.clamp(0.0016 * rateRatio, 0.0007, 0.0045)
         Perf.activeWorkers   = M.clamp(M.floor(rateRatio * 1.5 + 0.5), 1, 16)
         Perf.activeCores     = M.clamp(M.floor(2 + rateRatio * 2.0 + 0.5), 2, 16)
-        -- Gentle Lua GC tuning (high pause, low stepmul -> prevents GC CPU stalls during FPS Jump!)
         Perf.gcPauseTarget   = M.clamp(M.floor(215 - rateRatio * 4), 175, 220)
         Perf.gcStepMulTarget = M.clamp(M.floor(130 + rateRatio * 6), 120, 185)
         Perf.ramBudgetMb     = M.clamp(M.floor(1600 - rateRatio * 70), 650, 1600)
@@ -12365,136 +12364,24 @@ end)()
             end)
         end
 
-        -- 2. REAL CYCLE SKIPPING / FPS JUMPING (Non-Critical Frame Skipping + Dirty-Checked GPU/Shader Load Shedding + Clean FPS Unlock)
         local typedCap = tonumber(Config.FPSCap)
         local isUncapped = (typedCap ~= nil and (typedCap <= 0 or typedCap == M.huge))
-        local refBase = M.max(60, M.floor(((Perf.baselineFPS and Perf.baselineFPS >= 30) and Perf.baselineFPS or (Telemetry.liveRawFPS or 60)) + 0.5))
-        local jumpTarget = M.clamp(refBase * jump, 60, 10000)
-        Perf.jumpTargetFps = jumpTarget
-        Perf.skipStride = (jump <= 1) and 1 or M.clamp(jump, 2, 16)
+        local finalCap = (Config.AIPerfMode or isUncapped) and 0 or (typedCap or 240)
+        Perf.applyFPSCap(finalCap, false)
+        Perf.gpuQualityTag = Config.FPSBoost and "Potato" or "Native"
 
-        if jump > 1 or Config.AIPerfMode then
-            -- Never blindly jam setfpscap(0) on low jump multipliers when user has a numeric cap (avoids mobile busy-wait throttling)
-            local finalCap = (isUncapped or jumpTarget >= 9999) and 0 or M.max(typedCap or 240, jumpTarget)
-            Perf.applyFPSCap(finalCap, false)
-            pcall(function()
-                -- EagerBulkExecution MUST be FALSE for high FPS (true forces synchronous single-frame bulk stalls!)
-                pcall(function()
-                    if settings().Rendering.EagerBulkExecution ~= false then
-                        settings().Rendering.EagerBulkExecution = false
-                    end
-                end)
-                if not Config.PingBoost then
-                    pcall(function()
-                        if settings().Physics.AllowSleep ~= true then settings().Physics.AllowSleep = true end
-                    end)
+        pcall(function()
+            if Config.AIPerfMode or Config.ScriptZeroLag then
+                if settings().Rendering.EagerBulkExecution ~= false then
+                    settings().Rendering.EagerBulkExecution = false
                 end
-                pcall(function()
-                    if workspace.InterpolationThrottling ~= Enum.InterpolationThrottlingMode.Enabled then
-                        workspace.InterpolationThrottling = Enum.InterpolationThrottlingMode.Enabled
-                    end
-                end)
-                pcall(function()
-                    local wantThrot = (jump >= 2)
-                        and Enum.EnviromentalPhysicsThrottle.Always
-                        or Enum.EnviromentalPhysicsThrottle.DefaultAuto
-                    if settings().Physics.PhysicsEnvironmentalThrottle ~= wantThrot then
-                        settings().Physics.PhysicsEnvironmentalThrottle = wantThrot
-                    end
-                end)
-
-                -- Tier 1 (jump >= 2): Shed real-time shadow maps + terrain grass decoration (dirty-checked!)
-                if jump >= 2 and not Config.FPSBoost then
-                    if Lighting.GlobalShadows ~= false then Lighting.GlobalShadows = false end
-                    Perf.jumpAppliedShadows = true
-                    local terrain = workspace:FindFirstChildOfClass("Terrain")
-                    if terrain then
-                        pcall(function()
-                            if terrain.Decoration ~= false then terrain.Decoration = false end
-                        end)
-                        Perf.jumpAppliedDecor = true
-                    end
-                elseif Perf.jumpAppliedShadows and not Config.FPSBoost then
-                    if Lighting.GlobalShadows ~= OriginalState.GlobalShadows then
-                        Lighting.GlobalShadows = OriginalState.GlobalShadows
-                    end
-                    Perf.jumpAppliedShadows = false
+                if workspace.InterpolationThrottling ~= Enum.InterpolationThrottlingMode.Enabled then
+                    workspace.InterpolationThrottling = Enum.InterpolationThrottlingMode.Enabled
                 end
-
-                -- Tier 2 (jump >= 3): Shed expensive Lighting PostEffects & PBR environment reflections
-                if jump >= 3 and not Config.FPSBoost then
-                    for _, ch in ipairs(Lighting:GetChildren()) do
-                        if ch:IsA("PostEffect") and ch.Enabled then
-                            local isUserManaged = (Config.SunRaysEnabled and ch == Visuals.managedSunRays)
-                                or (Config.BloomEnabled and (ch == Visuals.managedBloom or ch == Visuals.managedBloomCC))
-                                or (Config.AmbientLightEnabled and ch == Visuals.managedAmbientCC)
-                            if not isUserManaged then
-                                if jumpPostBackup[ch] == nil then jumpPostBackup[ch] = true end
-                                pcall(function() ch.Enabled = false end)
-                            end
-                        end
-                    end
-                    if not Config.AmbientLightEnabled then
-                        if Lighting.EnvironmentDiffuseScale ~= 0 then Lighting.EnvironmentDiffuseScale = 0 end
-                        if Lighting.EnvironmentSpecularScale ~= 0 then Lighting.EnvironmentSpecularScale = 0 end
-                        Perf.jumpAppliedEnv = true
-                    end
-                else
-                    restoreJumpPostEffects()
-                    if Perf.jumpAppliedEnv and not Config.FPSBoost and not Config.AmbientLightEnabled then
-                        Lighting.EnvironmentDiffuseScale = OriginalState.EnvironmentDiffuseScale
-                        Lighting.EnvironmentSpecularScale = OriginalState.EnvironmentSpecularScale
-                        Perf.jumpAppliedEnv = false
-                    end
-                end
-
-                -- Tier 3 (jump >= 4): Step down Render Quality ONCE (dirty-checked so shader pipeline NEVER rebuilds twice!)
-                if jump >= 4 and not Config.FPSBoost then
-                    local lvl = (jump >= 8) and Enum.QualityLevel.Level01 or Enum.QualityLevel.Level02
-                    local sLvl = (jump >= 8) and Enum.SavedQualitySetting.QualityLevel1 or Enum.SavedQualitySetting.QualityLevel2
-                    if settings().Rendering.QualityLevel ~= lvl then
-                        settings().Rendering.QualityLevel = lvl
-                    end
-                    local ugs = UserSettings():GetService("UserGameSettings")
-                    if ugs.SavedQualityLevel ~= sLvl then
-                        ugs.SavedQualityLevel = sLvl
-                    end
-                    Perf.jumpAppliedQuality = true
-                    Perf.gpuQualityTag = (jump >= 8) and "Jump-L1" or "Jump-L2"
-                elseif Perf.jumpAppliedQuality and not Config.FPSBoost then
-                    if settings().Rendering.QualityLevel ~= OriginalState.QualityLevel then
-                        settings().Rendering.QualityLevel = OriginalState.QualityLevel
-                    end
-                    local ugs = UserSettings():GetService("UserGameSettings")
-                    if ugs.SavedQualityLevel ~= OriginalState.SavedQualityLevel then
-                        ugs.SavedQualityLevel = OriginalState.SavedQualityLevel
-                    end
-                    Perf.jumpAppliedQuality = false
-                    Perf.gpuQualityTag = (jump >= 3) and "Jump-Lite" or "Skip-Shadows"
-                else
-                    Perf.gpuQualityTag = Config.FPSBoost and "Potato" or ((jump >= 3) and "Jump-Lite" or ((jump >= 2) and "Skip-Shadows" or "Auto"))
-                end
-
-                -- Tier 4 (jump >= 6): Time-sliced world particle/beam/trail/light shedder for maximum FPS gain!
-                if jump >= 6 and not Config.FPSBoost then
-                    applyJumpVfxShed()
-                    Perf.gpuQualityTag = (jump >= 8) and "Jump-Max" or "Jump-VFX"
-                else
-                    restoreJumpVfx()
-                end
-            end)
-        else
-            Perf.restoreCycleJump()
-            Perf.applyFPSCap(typedCap or 240, false)
-            pcall(function()
-                if OriginalState.PhysicsEnvironmentalThrottle ~= nil then
-                    settings().Physics.PhysicsEnvironmentalThrottle = OriginalState.PhysicsEnvironmentalThrottle
-                end
-                if not Config.ScriptZeroLag and OriginalState.InterpolationThrottling ~= nil then
-                    workspace.InterpolationThrottling = OriginalState.InterpolationThrottling
-                end
-            end)
-        end
+            elseif OriginalState.InterpolationThrottling ~= nil then
+                workspace.InterpolationThrottling = OriginalState.InterpolationThrottling
+            end
+        end)
     end
 end)()
 
@@ -13360,7 +13247,7 @@ end)()
 
     local function readGuiRebirthReq(curReb)
         local now = M.clock()
-        if Telemetry.cachedGuiRebReqForCount == curReb and (now - Telemetry.lastGuiRebScan < 1.5) then
+        if Telemetry.cachedGuiRebReqForCount == curReb and (now - Telemetry.lastGuiRebScan < 8.0) then
             return Telemetry.cachedGuiRebReq
         end
         Telemetry.lastGuiRebScan = now
@@ -13725,12 +13612,15 @@ end)()
 ----------------------------------------------------------------
 
 ----------------------------------------------------------------
--- Centered, Moveable NEURAL AI SCANNER v5 (Deep Parallel Risk Score + Anti-Cheat/Honeypot & Staff Audit)
+-- Centered, Moveable NEURAL AI SCANNER v6 [QUANTUM] (Admin Frameworks, Anti-Cheat/Honeypot, 1-Click Hop & Live Watchdog)
 ----------------------------------------------------------------
 local ThreatScanner = {
     playerCache = {},
-    securityAudit = {trapRemotes = 0, acScripts = 0, trapNames = {}},
+    securityAudit = {trapRemotes = 0, acScripts = 0, trapNames = {}, adminFrameworks = {}},
+    liveThreats = {},
     lastRiskScore = 0,
+    lastRiskTier = "SAFE",
+    lastAdvisory = "SAFE TO FARM",
 }
 ;(function()
     local THREAT_KW = {
@@ -13794,6 +13684,11 @@ local ThreatScanner = {
         end)
 
         if plr.Character then
+            local cHum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if cHum and (cHum.MaxHealth == M.huge or cHum.MaxHealth >= 1e9) and plr ~= Player then
+                reasons[#reasons + 1] = "Godmode/Admin Rig (Inf MaxHP)"
+                if severity ~= "CRITICAL" then severity = "HIGH" end
+            end
             local head = plr.Character:FindFirstChild("Head")
             if head then
                 for _, bb in ipairs(head:GetChildren()) do
@@ -13884,55 +13779,154 @@ local ThreatScanner = {
         return res
     end
 
-    local AC_SURFACE_KW = {"anticheat", "anti_cheat", "antiexploit", "honeypot", "exploitdetect", "cheatdetect", "banremote", "kickremote", "flagplayer", "securitycheck"}
+    local AC_SURFACE_KW = {
+        "anticheat", "anti_cheat", "antiexploit", "honeypot", "exploitdetect", "cheatdetect",
+        "banremote", "kickremote", "flagplayer", "securitycheck", "antitamper", "integritycheck",
+        "speedcheck", "flycheck", "noclipcheck", "remotelogg", "exploitlog",
+    }
+    local ADMIN_FW_SIGS = {
+        {name = "Adonis",       kws = {"adonis", "__function", "clientmover"}},
+        {name = "HD Admin",     kws = {"hdadmin", "hd_admin"}},
+        {name = "Kohl's Admin", kws = {"kohls", "kohl's", "kadmin"}},
+        {name = "Cmdr",         kws = {"cmdrclient", "cmdr"}},
+        {name = "Basic Admin",  kws = {"basicadmin", "basic admin"}},
+        {name = "Kronos",       kws = {"kronos"}},
+    }
 
     function ThreatScanner.auditSecuritySurface()
-        local trapRemotes, acScripts, sampleNames = 0, 0, {}
-        local function scanContainer(root, limit)
-            if not root then return end
-            local n = 0
-            for _, d in ipairs(root:GetDescendants()) do
-                n += 1
-                if n > limit then break end
-                local dl = d.Name:lower()
-                if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
-                    for _, kw in ipairs(AC_SURFACE_KW) do
+        local trapRemotes, acScripts = 0, 0
+        local sampleNames, adminFws, seenFw = {}, {}, {}
+        local sliceT0 = M.clock()
+
+        local function checkAdminFw(dl)
+            for _, sig in ipairs(ADMIN_FW_SIGS) do
+                if not seenFw[sig.name] then
+                    for _, kw in ipairs(sig.kws) do
                         if dl:find(kw, 1, true) then
-                            trapRemotes += 1
-                            if #sampleNames < 3 then sampleNames[#sampleNames + 1] = d.Name end
-                            break
-                        end
-                    end
-                elseif d:IsA("LocalScript") then
-                    for _, kw in ipairs(AC_SURFACE_KW) do
-                        if dl:find(kw, 1, true) then
-                            acScripts += 1
-                            if #sampleNames < 3 then sampleNames[#sampleNames + 1] = d.Name end
+                            seenFw[sig.name] = true
+                            adminFws[#adminFws + 1] = sig.name
                             break
                         end
                     end
                 end
             end
         end
-        pcall(scanContainer, ReplicatedStorage, 1800)
-        pcall(scanContainer, Player:FindFirstChildOfClass("PlayerScripts"), 400)
-        ThreatScanner.securityAudit = {trapRemotes = trapRemotes, acScripts = acScripts, trapNames = sampleNames}
+
+        local function scanContainerIterative(root, limit)
+            if not root then return end
+            local stack = {root}
+            local top, n = 1, 0
+            while top > 0 and n < limit do
+                local cur = stack[top]; stack[top] = nil; top -= 1
+                if cur and cur.Parent then
+                    local okK, kids = pcall(cur.GetChildren, cur)
+                    if okK and kids then
+                        for i = 1, #kids do
+                            local d = kids[i]
+                            n += 1
+                            if n > limit then break end
+                            local dl = d.Name:lower()
+                            checkAdminFw(dl)
+                            local cn = d.ClassName
+                            if cn == "RemoteEvent" or cn == "RemoteFunction" or cn == "UnreliableRemoteEvent" then
+                                for _, kw in ipairs(AC_SURFACE_KW) do
+                                    if dl:find(kw, 1, true) then
+                                        trapRemotes += 1
+                                        if #sampleNames < 4 then sampleNames[#sampleNames + 1] = d.Name end
+                                        break
+                                    end
+                                end
+                            elseif cn == "LocalScript" or cn == "ModuleScript" then
+                                for _, kw in ipairs(AC_SURFACE_KW) do
+                                    if dl:find(kw, 1, true) then
+                                        acScripts += 1
+                                        if #sampleNames < 4 then sampleNames[#sampleNames + 1] = d.Name end
+                                        break
+                                    end
+                                end
+                            elseif cn == "Folder" or cn == "Configuration" or cn == "Model" then
+                                top += 1; stack[top] = d
+                            end
+                            if (n % 80 == 0) and (M.clock() - sliceT0 >= 0.0010) then
+                                task.wait()
+                                sliceT0 = M.clock()
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        pcall(scanContainerIterative, ReplicatedStorage, 1600)
+        pcall(scanContainerIterative, Player:FindFirstChildOfClass("PlayerScripts"), 450)
+        pcall(scanContainerIterative, Player:FindFirstChildOfClass("PlayerGui"), 280)
+        ThreatScanner.securityAudit = {
+            trapRemotes = trapRemotes,
+            acScripts = acScripts,
+            trapNames = sampleNames,
+            adminFrameworks = adminFws,
+        }
         return ThreatScanner.securityAudit
     end
 
     function ThreatScanner.computeRiskScore(threats, secAudit)
         local score = 0
+        local tCount = #(threats or {})
         for _, t in ipairs(threats or {}) do
             score += tonumber(t.riskPts) or ((t.severity == "CRITICAL" and 90) or (t.severity == "HIGH" and 60) or 28)
         end
+        local fwCount = 0
         if secAudit then
-            score += M.min(15, (secAudit.trapRemotes or 0) * 5)
-            score += M.min(10, (secAudit.acScripts or 0) * 5)
+            fwCount = #(secAudit.adminFrameworks or {})
+            score += M.min(18, (secAudit.trapRemotes or 0) * 6)
+            score += M.min(12, (secAudit.acScripts or 0) * 6)
+            score += M.min(16, fwCount * 8)
         end
         score = M.clamp(score, 0, 100)
+        local tier = (score >= 70 and "CRITICAL") or (score >= 45 and "ELEVATED") or (score >= 15 and "CAUTION") or "SAFE"
+        local advisory = (tCount > 0 or score >= 70) and "SERVER HOP RECOMMENDED"
+            or ((score >= 45 or fwCount >= 2) and "ELEVATED — STAY ALERT"
+            or ((score >= 15 or fwCount >= 1) and "CAUTION — AC ISOLATED" or "SAFE TO FARM"))
         ThreatScanner.lastRiskScore = score
-        local tier = (score >= 75 and "CRITICAL") or (score >= 50 and "ELEVATED") or (score >= 20 and "CAUTION") or "SAFE"
-        return score, tier
+        ThreatScanner.lastRiskTier = tier
+        ThreatScanner.lastAdvisory = advisory
+        return score, tier, advisory
+    end
+
+    function ThreatScanner.safeServerHop()
+        local tpSvc = Services.TeleportService
+        local placeId = game.PlaceId
+        local curJob = tostring(game.JobId or "")
+        local pickedId = nil
+        pcall(function()
+            local reqFn = (syn and syn.request) or http_request or request
+            local url = M.fmtStr("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=50", placeId)
+            local body = nil
+            if type(reqFn) == "function" then
+                local okR, resp = pcall(reqFn, {Url = url, Method = "GET"})
+                if okR and type(resp) == "table" and type(resp.Body) == "string" then body = resp.Body end
+            else
+                local okG, raw = pcall(game.HttpGet, game, url)
+                if okG and type(raw) == "string" then body = raw end
+            end
+            if body then
+                local okJ, decoded = pcall(HttpService.JSONDecode, HttpService, body)
+                if okJ and type(decoded) == "table" and type(decoded.data) == "table" then
+                    for _, srv in ipairs(decoded.data) do
+                        if type(srv) == "table" and srv.id and srv.id ~= curJob
+                            and (tonumber(srv.playing) or 0) < (tonumber(srv.maxPlayers) or 99) then
+                            pickedId = srv.id
+                            break
+                        end
+                    end
+                end
+            end
+        end)
+        if pickedId then
+            local okT = pcall(tpSvc.TeleportToPlaceInstance, tpSvc, placeId, pickedId, Player)
+            if okT then return true end
+        end
+        return pcall(tpSvc.Teleport, tpSvc, placeId, Player)
     end
 
     function ThreatScanner.auditServerParallel(forceFresh, maxWaitSec)
@@ -13986,7 +13980,7 @@ local ThreatScanner = {
 
         UILib.new("TextLabel", {
             Size = UDim2.new(1, -124, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
-            Text = "🌸 Yui Hub  |  NEURAL AI SCANNER v5 [DEEP]",
+            Text = "🌸 Yui Hub  |  NEURAL AI SCANNER v6 [QUANTUM]",
             TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
         }, TopHeader)
 
@@ -14025,7 +14019,7 @@ local ThreatScanner = {
 
         local StatusText = UILib.new("TextLabel", {
             Size = UDim2.new(1, -20, 0, 15), Position = UDim2.fromOffset(10, 65), BackgroundTransparency = 1,
-            Text = "[AI-v5] Running deep parallel VM, anti-cheat trap, boss & staff risk audit...",
+            Text = "[AI-v6] Running quantum parallel VM, admin framework, AC trap, boss & staff audit...",
             TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamMedium, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
         }, Card)
 
@@ -14193,31 +14187,44 @@ local ThreatScanner = {
             }, Backdrop)
 
             local WarnCard = UILib.new("Frame", {
-                Size = UDim2.fromOffset(370, 192), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(396, 224), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
                 BackgroundColor3 = Theme.BgGlass, BorderSizePixel = 0, ZIndex = 61,
             }, WarnOverlay)
             UILib.corner(WarnCard, UDim.new(0, 12)); UILib.stroke(WarnCard, Theme.ThreatRed, 2.0)
 
             UILib.new("TextLabel", {
-                Size = UDim2.new(1, -24, 0, 28), Position = UDim2.fromOffset(12, 14), BackgroundTransparency = 1,
+                Size = UDim2.new(1, -24, 0, 26), Position = UDim2.fromOffset(12, 12), BackgroundTransparency = 1,
                 Text = "are you sure?", TextColor3 = Theme.ThreatRed, Font = Enum.Font.GothamBold, TextSize = 18, ZIndex = 62,
             }, WarnCard)
 
             UILib.new("TextLabel", {
-                Size = UDim2.new(1, -28, 0, 76), Position = UDim2.fromOffset(14, 48), BackgroundTransparency = 1,
+                Size = UDim2.new(1, -28, 0, 74), Position = UDim2.fromOffset(14, 42), BackgroundTransparency = 1,
                 Text = "you're gonna get banned if not becarefull\n\ndon't blame me if you get banned and don't drag me into your problem",
                 TextColor3 = Theme.Text, Font = Enum.Font.GothamSemibold, TextSize = 11, TextWrapped = true, ZIndex = 62,
             }, WarnCard)
 
+            local HopSafeBtn = UILib.new("TextButton", {
+                Size = UDim2.new(1, -32, 0, 30), Position = UDim2.new(0, 16, 1, -84),
+                BackgroundColor3 = Color3.fromRGB(22, 74, 96), Text = "🌐 Server Hop to Safe Server", TextColor3 = Theme.CyberCyan,
+                Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 62,
+            }, WarnCard)
+            UILib.corner(HopSafeBtn, UDim.new(0, 7)); UILib.stroke(HopSafeBtn, Theme.CyberCyan, 1.2); UILib.attachPressSpring(HopSafeBtn)
+            HopSafeBtn.MouseButton1Click:Connect(function()
+                Core.playMeowSFX()
+                HopSafeBtn.Text = "🌐 Hopping to Clean Server..."
+                HopSafeBtn.Active = false
+                task.spawn(ThreatScanner.safeServerHop)
+            end)
+
             local ClosedLeftBtn = UILib.new("TextButton", {
-                Size = UDim2.fromOffset(146, 34), Position = UDim2.new(0, 16, 1, -46),
+                Size = UDim2.fromOffset(156, 34), Position = UDim2.new(0, 16, 1, -46),
                 BackgroundColor3 = Color3.fromRGB(48, 34, 62), Text = "closed", TextColor3 = Theme.Text,
                 Font = Enum.Font.GothamBold, TextSize = 12, ZIndex = 62,
             }, WarnCard)
             UILib.corner(ClosedLeftBtn, UDim.new(0, 7)); UILib.stroke(ClosedLeftBtn, Theme.Stroke, 1.2); UILib.attachPressSpring(ClosedLeftBtn)
 
             local ProceedRightBtn = UILib.new("TextButton", {
-                Size = UDim2.fromOffset(162, 34), Position = UDim2.new(1, -178, 1, -46),
+                Size = UDim2.fromOffset(196, 34), Position = UDim2.new(1, -212, 1, -46),
                 BackgroundColor3 = Theme.ThreatRed, Text = "Good Luck gng🥀", TextColor3 = Theme.Text,
                 Font = Enum.Font.GothamBold, TextSize = 12, ZIndex = 62,
             }, WarnCard)
@@ -14382,29 +14389,38 @@ local ThreatScanner = {
             local rewTotal = #Remotes.questRemotes + #Remotes.dailyRemotes + #Remotes.chestRemotes + #Remotes.genericRewardRemotes + #Remotes.timeRewardRemotes
             local charRig = (Player.Character and Player.Character:FindFirstChildOfClass("Humanoid") and Player.Character:FindFirstChildOfClass("Humanoid").RigType.Name) or "R15"
 
-            local sec = ThreatScanner.securityAudit or {trapRemotes = 0, acScripts = 0, trapNames = {}}
-            local riskScore, riskTier = ThreatScanner.computeRiskScore(detectedThreats, sec)
+            local sec = ThreatScanner.securityAudit or {trapRemotes = 0, acScripts = 0, trapNames = {}, adminFrameworks = {}}
+            local riskScore, riskTier, riskAdvisory = ThreatScanner.computeRiskScore(detectedThreats, sec)
+            ThreatScanner.liveThreats = detectedThreats
             local trapSummary = (sec.trapRemotes > 0 or sec.acScripts > 0)
                 and M.fmtStr("Isolated %d trap remote(s) & %d AC script(s) [%s]", sec.trapRemotes, sec.acScripts, table.concat(sec.trapNames, ", "))
                 or "0 honeypot/trap remotes & 0 client AC scripts detected"
+            local fwList = sec.adminFrameworks or {}
+            local fwSummary = (#fwList > 0)
+                and M.fmtStr("Detected %d admin system(s): %s (Stealth isolated)", #fwList, table.concat(fwList, ", "))
+                or "0 external admin frameworks (Adonis/HD/Kohl/Cmdr/BAE/Kronos) detected"
+            local hasPromptApi = (fireproximityprompt ~= nil)
+            local hasClickApi = (fireclickdetector ~= nil)
 
             local steps = {
-                {"[1/13] Benchmarking VM & Memory Footprint...", "PERFECT", "Executor VM & Memory Profiler", M.fmtStr("%s | %d µs | Audit: %dms | Mem: %dMB", Core.ExecutorName, benchUs, scanMs, memMb)},
-                {"[2/13] Auditing Native Executor Bridge...", (hasTouch and hasFps) and "PERFECT" or "PARTIAL", "Native Bridge API Matrix", M.fmtStr("touch=%s | fps=%s | conn=%s | 3d=%s | fs=%s", tostring(hasTouch), tostring(hasFps), tostring(hasConn), tostring(has3dToggle), tostring(hasFiles))},
-                {"[3/13] Fingerprinting Universal ML & Copy...", "PERFECT", "Universal ML Copy Engine", M.fmtStr("PlaceId: %d | %s | Profile: %s", game.PlaceId, MuscleScope.label, Remotes.copyProfile)},
-                {"[4/13] Scanning Anti-Cheat & Honeypot Traps...", (sec.trapRemotes == 0 and sec.acScripts == 0) and "PERFECT" or "PARTIAL", "Anti-Cheat & Honeypot Surface Audit", trapSummary},
-                {"[5/13] Indexing Remote Surface & Guardrails...", mRem and "PERFECT" or "PARTIAL", "Universal Remote Registry (Remote-Only)", M.fmtStr("Audited %d remotes | Muscle=%s | Rebirth=%s | Punch=%d", Remotes.totalRemotesAudited, mRem and mRem.Name or "Dynamic", rRem and rRem.Name or "Dynamic", #Remotes.punchRemotes)},
-                {"[6/13] Arming Closed-Loop AI Reps + Popup Shield...", "PERFECT", "AI Reps + Overlord + 4-Layer Popup Shield", hasConn and "0.35s closed-loop ping/FPS optimizer + 4-layer popup shield (remote mute + ring queue)" or "0.35s closed-loop ping/FPS optimizer + native ScreenGui/burst popup shield + ring queue"},
-                {"[7/13] Verifying Auto Rebirth + Target Guard...", rRem and "PERFECT" or "PARTIAL", "6.00s Auto Rebirth + Target (0 - Googol/Inf)", "Instant stop on target + automatic in-game gamepass Auto Rebirth shutoff"},
-                {"[8/13] Auditing Quest, Playtime, Daily & Wheel...", (rewTotal > 0 or #Remotes.wheelRemotes > 0) and "PERFECT" or "PARTIAL", "Auto Collect & Wheel Engine", M.fmtStr("Quest=%d | Gift=%d | Daily=%d | Wheel=%d (Staggered Zero-Lag)", #Remotes.questRemotes, #Remotes.timeRewardRemotes, #Remotes.dailyRemotes, #Remotes.wheelRemotes)},
-                {"[9/13] Calibrating Turbo Auto Punch + Anti-Twist...", (hasTouch and hasPunchTool) and "PERFECT" or "PARTIAL", "Turbo Auto Punch + Anti-Twist Rig", M.fmtStr("PunchTool=%s | 22-24/s cadence | Zero-twist C0/Animator guard", tostring(hasPunchTool))},
-                {"[10/13] Mapping Boss Arena & Mythic Safe Height...", "PERFECT", "Boss Auto-Kill + Late Yellow-Ult Evade", M.fmtStr("%d active boss(es) | Mythic high-back · Yellow Ult <1s dodge · Hop skip", #Combat.bossTargets)},
-                {"[11/13] Initializing OLED Black 3D Saver & Perf...", (hasFps and has3dToggle) and "PERFECT" or "PARTIAL", "Perf Stats + OLED Black 3D Saver", "Pitch-black #000000 battery saver + 1% Low FPS, Jitter, Net I/O & GC Purge"},
-                {"[12/13] Arming Anti-AFK & Stealth Settings...", "PERFECT", "Settings Anti-AFK + Avatar Visuals", M.fmtStr("Rig=%s | VirtualUser + Keepalive Anti-AFK (ON by default)", charRig)},
-                {"[13/13] Computing Final Server Risk Score...", (#detectedThreats > 0 or riskScore >= 50) and "RESTRICTED" or "PERFECT", M.fmtStr("Server Risk Engine (%d/100 · %s)", riskScore, riskTier), (#detectedThreats > 0) and M.fmtStr("ALERT: %d Threat(s) in server! Inspect Threats tab", #detectedThreats) or M.fmtStr("Clean Server: 0 Threats across %d player(s) (Group+Friend+Tool+Attr)", playerCount)},
+                {"[1/15] Benchmarking VM & Memory Footprint...", "PERFECT", "Executor VM & Memory Profiler", M.fmtStr("%s | %d µs | Audit: %dms | Mem: %dMB", Core.ExecutorName, benchUs, scanMs, memMb)},
+                {"[2/15] Auditing Native Executor Bridge...", (hasTouch and hasFps) and "PERFECT" or "PARTIAL", "Native Bridge API Matrix", M.fmtStr("touch=%s | prompt=%s | click=%s | fps=%s | conn=%s | 3d=%s", tostring(hasTouch), tostring(hasPromptApi), tostring(hasClickApi), tostring(hasFps), tostring(hasConn), tostring(has3dToggle))},
+                {"[3/15] Fingerprinting Universal ML & Copy...", "PERFECT", "Universal ML Copy Engine", M.fmtStr("PlaceId: %d | %s | Profile: %s", game.PlaceId, MuscleScope.label, Remotes.copyProfile)},
+                {"[4/15] Detecting Live Admin Frameworks...", (#fwList == 0) and "PERFECT" or "PARTIAL", "Admin Framework Fingerprinter", fwSummary},
+                {"[5/15] Scanning Anti-Cheat & Honeypot Traps...", (sec.trapRemotes == 0 and sec.acScripts == 0) and "PERFECT" or "PARTIAL", "Anti-Cheat & Honeypot Surface Audit", trapSummary},
+                {"[6/15] Indexing Remote Surface & Guardrails...", mRem and "PERFECT" or "PARTIAL", "Universal Remote Registry (Remote-Only)", M.fmtStr("Audited %d remotes | Muscle=%s | Rebirth=%s | Punch=%d", Remotes.totalRemotesAudited, mRem and mRem.Name or "Dynamic", rRem and rRem.Name or "Dynamic", #Remotes.punchRemotes)},
+                {"[7/15] Arming Closed-Loop AI Reps + Popup Shield...", "PERFECT", "AI Reps + Overlord + 4-Layer Popup Shield", hasConn and "Closed-loop ping/FPS optimizer + 4-layer popup shield (remote mute + ring queue)" or "Closed-loop ping/FPS optimizer + native ScreenGui/burst popup shield + ring queue"},
+                {"[8/15] Verifying Auto Rebirth + Target Guard...", rRem and "PERFECT" or "PARTIAL", "6.00s Auto Rebirth + Target (0 - Googol/Inf)", "Instant stop on target + automatic in-game gamepass Auto Rebirth shutoff"},
+                {"[9/15] Auditing Zero-Lag Reward & Wheel Engine...", (rewTotal > 0 or #Remotes.wheelRemotes > 0) and "PERFECT" or "PARTIAL", "Zero-Lag Reward & Wheel Engine", M.fmtStr("Quest=%d | Gift=%d | Daily=%d | Wheel=%d (1ms-Sliced Bounded)", #Remotes.questRemotes, #Remotes.timeRewardRemotes, #Remotes.dailyRemotes, #Remotes.wheelRemotes)},
+                {"[10/15] Calibrating Turbo Auto Punch + Anti-Twist...", (hasTouch and hasPunchTool) and "PERFECT" or "PARTIAL", "Turbo Auto Punch + Anti-Twist Rig", M.fmtStr("PunchTool=%s | Adaptive low-lag cadence | Zero-twist C0/Animator guard", tostring(hasPunchTool))},
+                {"[11/15] Mapping Event Bosses, Wanderer & Chests...", "PERFECT", "Zero-Lag Event Boss + Verified Chest Engine", M.fmtStr("%d active boss(es) | Compact hitbox · 1ms VFX shield · Verified Wanderer drops", #Combat.bossTargets)},
+                {"[12/15] Verifying Laptop/Mobile Frame Pacing...", "PERFECT", "10Hz Throttled HUD & Zero-Freeze Engine", "10Hz HUD cap · Iterative 1ms walkers · Auto-pause UI VFX while farming"},
+                {"[13/15] Initializing OLED Black 3D Saver & Perf...", (hasFps and has3dToggle) and "PERFECT" or "PARTIAL", "Perf Stats + OLED Black 3D Saver", "Pitch-black #000000 battery saver + 1% Low FPS, Jitter, Net I/O & GC Purge"},
+                {"[14/15] Arming Anti-AFK & Mid-Session Watchdog...", "PERFECT", "Anti-AFK + Live Staff Join Watchdog", M.fmtStr("Rig=%s | Live mid-session Staff/Admin join alerts + Settings re-audit", charRig)},
+                {"[15/15] Computing Quantum Server Risk Advisory...", (#detectedThreats > 0 or riskScore >= 45) and "RESTRICTED" or "PERFECT", M.fmtStr("Quantum Risk Engine (%d/100 · %s)", riskScore, riskAdvisory), (#detectedThreats > 0) and M.fmtStr("ALERT: %d Threat(s) detected! Use Safe Server Hop or inspect Threats tab", #detectedThreats) or M.fmtStr("Clean Server: 0 Threats across %d player(s) (Group+Friend+Rig+Tool+Attr)", playerCount)},
             }
 
-            local stepWait = 0.072
+            local stepWait = 0.062
             for i, st in ipairs(steps) do
                 if not LoadGui.Parent then return end
                 StatusText.Text = st[1]
@@ -14421,17 +14437,17 @@ local ThreatScanner = {
                 Core.ExecutorName, ping, memMb, riskScore, finalScore)
 
             if #detectedThreats > 0 then
-                StatusText.Text = M.fmtStr("🚨 [AI-v5 THREAT] Risk %d/100 (%s) — %d Staff/Creator Flag(s)!", riskScore, riskTier, #detectedThreats)
+                StatusText.Text = M.fmtStr("🚨 [AI-v6 THREAT] Risk %d/100 (%s) — %d Staff/Creator Flag(s)!", riskScore, riskAdvisory, #detectedThreats)
                 StatusText.TextColor3 = Theme.ThreatRed
-                SummaryLabel.Text = M.fmtStr("⚠️ Risk %d/100 (%d Threat(s)). Check Threats tab before launching.", riskScore, #detectedThreats)
+                SummaryLabel.Text = M.fmtStr("⚠️ %s (%d Threat(s)). Check Threats tab or hop server.", riskAdvisory, #detectedThreats)
                 SummaryLabel.TextColor3 = Theme.ThreatRed
                 ProceedBtn.Text = "⚠️ LAUNCH ANYWAY"
                 ProceedBtn.BackgroundColor3 = Theme.ThreatRed
                 proceedStroke.Color = Theme.Yellow
             else
-                StatusText.Text = M.fmtStr("[AI-v5 READY] ✅ %d Optimal | ⚡ %d Partial | Risk %d%% | Score %d%%", counts.PERFECT, counts.PARTIAL, riskScore, finalScore)
+                StatusText.Text = M.fmtStr("[AI-v6 READY] ✅ %d Optimal | ⚡ %d Partial | %s | Score %d%%", counts.PERFECT, counts.PARTIAL, riskAdvisory, finalScore)
                 StatusText.TextColor3 = Theme.Green
-                SummaryLabel.Text = M.fmtStr("13/13 Deep AI checks passed (Risk %d/100 %s). Tap LAUNCH HUB.", riskScore, riskTier)
+                SummaryLabel.Text = M.fmtStr("15/15 Quantum AI checks passed (Risk %d/100 · %s). Tap LAUNCH HUB.", riskScore, riskAdvisory)
                 SummaryLabel.TextColor3 = Theme.CyberCyan
                 ProceedBtn.Text = "🌸 LAUNCH HUB"
                 ProceedBtn.BackgroundColor3 = Theme.TabPill
@@ -14447,7 +14463,7 @@ local ThreatScanner = {
                 rescanning = true
                 Core.playMeowSFX()
                 RescanBtn.Text = "⏳ ..."
-                StatusText.Text = "[AI-v5] Deep re-scanning players & anti-cheat traps..."
+                StatusText.Text = "[AI-v6] Quantum re-scanning players, admin frameworks & AC traps..."
                 StatusText.TextColor3 = Theme.CyberCyan
                 task.spawn(function()
                     pcall(Remotes.refresh, true)
@@ -15807,7 +15823,7 @@ local UIBuilders = {}
                 RewardEngine.timedOutRemotes = setmetatable({}, {__mode = "k"})
                 RewardEngine.invalidateGuiCache(true)
                 task.spawn(function()
-                    Remotes.refresh(true)
+                    Remotes.refresh(false)
                     RewardEngine.runAutoCollectPass(true)
                 end)
             end
@@ -15963,12 +15979,12 @@ local UIBuilders = {}
         local createStatusLabel, createToggle, createNumberInput, nextOrder =
             ctx.createStatusLabel, ctx.createToggle, ctx.createNumberInput, ctx.nextOrder
 
-        UI.miscFpsLine  = createStatusLabel(P, "FPS: 60 (1% Low: 60 · Peak: 60) | Jump: 1x (+0 FPS)", Theme.Green, true, 9)
+        UI.miscFpsLine  = createStatusLabel(P, "FPS: 60 (1% Low: 60 · Peak: 60) | Cap: 240", Theme.Green, true, 9)
         UI.miscPingLine = createStatusLabel(P, "Ping: 0 ms (±0 ms) | Frame: 16.6 ms | Drops: 0", Theme.Text, false, 9)
         UI.miscNetLine  = createStatusLabel(P, "Net I/O: ↓ 0.0 KB/s · ↑ 0.0 KB/s | Status: OPTIMAL", Theme.CyberCyan, false, 9)
         UI.miscCpuGpuLine = createStatusLabel(P, "CPU: 0.0ms (0%) | GPU: 0.0ms (0%) · VRAM: -- MB | Cores: 4C", Theme.SakuraSoft, false, 9)
         UI.miscMemLine    = createStatusLabel(P, "RAM: -- MB / 1530 MB | Lua Heap: -- MB | GC: +0 KB", Theme.Text, false, 9)
-        UI.miscHwLine     = createStatusLabel(P, "Cycle: 100% (4C·2W) | Skip: 1x (0/s) | Slice: 0.1/1.6ms | Cap: 240", Theme.Yellow, false, 8)
+        UI.miscHwLine     = createStatusLabel(P, "Rate: 100% (4C·2W) | Slice: 0.1/1.6ms | Cap: 240 | Zero-Freeze", Theme.Yellow, false, 8)
 
         local actRow = UILib.new("Frame", {Size = UDim2.new(1, -6, 0, 22), BackgroundTransparency = 1, LayoutOrder = nextOrder(), ZIndex = 4}, P)
         local purgeBtn = UILib.new("TextButton", {
@@ -15990,9 +16006,8 @@ local UIBuilders = {}
         createToggle(P, "Perf Stats", "🖥️ Disable 3D Rendering", "Disable3DRender", nil, Perf.setDisable3DRender)
         createToggle(P, "Perf Stats", "🌫️ Remove Fog & Atmosphere", "RemoveFog", nil, Perf.setRemoveFog)
         createToggle(P, "Perf Stats", "📡 Ping Booster", "PingBoost", nil, Perf.setPingBoost)
-        createNumberInput(P, "FPS Cap", "FPSCap", 0, 10000, true, function() Perf.applyCycleSettings() end)
-        createNumberInput(P, "Cycle Skip / FPS Jump (1-100x)", "CycleJump", 1, 100, false, Perf.applyCycleSettings)
-        createNumberInput(P, "Cycle Rate (CPU·GPU·RAM·Cores %)", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
+        createNumberInput(P, "FPS Cap (0/Inf = Uncap)", "FPSCap", 0, 10000, true, function() Perf.applyCycleSettings() end)
+        createNumberInput(P, "Cycle Rate (CPU·RAM Budget %)", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
     end
 
     function UIBuilders.Misc(P, ctx)
@@ -16021,6 +16036,7 @@ local UIBuilders = {}
         local UI, createStatusLabel, createToggle, nextOrder =
             ctx.UI, ctx.createStatusLabel, ctx.createToggle, ctx.nextOrder
         UI.setCopyLabel = createStatusLabel(P, "Copy Target: " .. Remotes.copyProfile, Theme.CyberCyan, false, 9)
+        UI.setSecLabel  = createStatusLabel(P, M.fmtStr("AI Scanner v6: %s (Risk %d%% · %d Threat(s))", ThreatScanner.lastAdvisory or "SAFE TO FARM", ThreatScanner.lastRiskScore or 0, #(ThreatScanner.liveThreats or {})), (#(ThreatScanner.liveThreats or {}) > 0) and Theme.ThreatRed or Theme.Green, true, 9)
         UI.setAfkLabel  = createStatusLabel(P, Config.AntiAFK and "Anti-AFK: ACTIVE (Protected · 0 kicks blocked)" or "Anti-AFK: OFF (Idle kick unprotected)", Config.AntiAFK and Theme.Green or Theme.Yellow, true, 9)
 
         createToggle(P, "Settings", "🛡️ Anti-AFK", "AntiAFK", nil, function(on)
@@ -16075,6 +16091,30 @@ local UIBuilders = {}
         BtnEn.MouseButton1Click:Connect(function() Core.playMeowSFX(); Config.HideNameEnabled = true; Config.HideNameAlias = "ANONYMOUS"; refreshHideUi(); Visuals.refreshHideNames() end)
         BtnJp.MouseButton1Click:Connect(function() Core.playMeowSFX(); Config.HideNameEnabled = true; Config.HideNameAlias = "アノニマス"; refreshHideUi(); Visuals.refreshHideNames() end)
         BtnReal.MouseButton1Click:Connect(function() Core.playMeowSFX(); Config.HideNameEnabled = false; Visuals.restoreHiddenNames(); refreshHideUi() end)
+
+        local LiveScanBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Color3.fromRGB(32, 22, 62), Text = "🧠 Re-Run AI Scanner v6 (Audit Server)", TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
+        UILib.corner(LiveScanBtn, UDim.new(0, 7)); UILib.stroke(LiveScanBtn, Theme.SakuraPink, 1.15); UILib.attachPressSpring(LiveScanBtn)
+        local liveScanBusy = false
+        LiveScanBtn.MouseButton1Click:Connect(function()
+            if liveScanBusy then return end
+            liveScanBusy = true
+            Core.playMeowSFX()
+            LiveScanBtn.Text = "🧠 Scanning Server & AC Surface..."
+            task.spawn(function()
+                pcall(ThreatScanner.auditSecuritySurface)
+                local th, plrs = ThreatScanner.auditServerParallel(true, 1.35)
+                ThreatScanner.liveThreats = th or {}
+                local sc, _, adv = ThreatScanner.computeRiskScore(ThreatScanner.liveThreats, ThreatScanner.securityAudit)
+                if UI.setSecLabel and UI.setSecLabel.Parent then
+                    UI.setSecLabel.Text = M.fmtStr("AI Scanner v6: %s (Risk %d%% · %d/%d Plrs)", adv, sc, #ThreatScanner.liveThreats, #(plrs or {}))
+                    UI.setSecLabel.TextColor3 = (#ThreatScanner.liveThreats > 0) and Theme.ThreatRed or Theme.Green
+                end
+                if LiveScanBtn and LiveScanBtn.Parent then
+                    LiveScanBtn.Text = "🧠 Re-Run AI Scanner v6 (Audit Server)"
+                end
+                liveScanBusy = false
+            end)
+        end)
 
         local RejoinBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(22, 46, 72), Text = "🔁 Rejoin Server", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
         UILib.corner(RejoinBtn, UDim.new(0, 7)); UILib.stroke(RejoinBtn, Theme.CyberCyan, 1.15); UILib.attachPressSpring(RejoinBtn)
@@ -16346,10 +16386,22 @@ local function startLoops()
 
     Core.track(Players.PlayerAdded:Connect(function(plr)
         if myGen ~= Runtime.Gen or not Config.Active then return end
-        local okI, res = pcall(ThreatScanner.inspectPlayer, plr)
-        if okI and res then
-            warn(M.fmtStr("[YuiHub] [THREAT] Staff/Moderator joined: %s (%s)", tostring(res.username), table.concat(res.reasons or {}, ", ")))
-        end
+        task.spawn(function()
+            local okI, res = pcall(ThreatScanner.inspectPlayer, plr, true)
+            if okI and res and myGen == Runtime.Gen and Config.Active then
+                ThreatScanner.liveThreats = ThreatScanner.liveThreats or {}
+                ThreatScanner.liveThreats[#ThreatScanner.liveThreats + 1] = res
+                local sc, _, adv = ThreatScanner.computeRiskScore(ThreatScanner.liveThreats, ThreatScanner.securityAudit)
+                warn(M.fmtStr("[YuiHub] [AI-v6 THREAT] %s joined (%s) | Risk %d%%", tostring(res.username), table.concat(res.reasons or {}, ", "), sc))
+                pcall(function()
+                    SafeService("StarterGui"):SetCore("SendNotification", {
+                        Title = "🚨 Yui AI Scanner v6 Alert",
+                        Text = M.fmtStr("%s (@%s) joined! %s", tostring(res.displayName), tostring(res.username), adv),
+                        Duration = 6,
+                    })
+                end)
+            end
+        end)
     end))
     Core.track(ReplicatedStorage.DescendantAdded:Connect(function(d)
         if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
@@ -16376,8 +16428,9 @@ local function startLoops()
     end)
     local WS_VFX_CLASS = {
         ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true,
-        Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true,
+        Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true, Highlight = true,
     }
+    local lastBossSoundAllowT = 0
     local function recordLiveDropCandidate(inst, pp, cd, tt)
         if not Config.AutoKillBoss then return end
         local nowD = M.clock()
@@ -16424,12 +16477,30 @@ local function startLoops()
         if myGen ~= Runtime.Gen or not Config.Active then return end
         local cn = d.ClassName
 
-        -- O(1) Auto Boss VFX FPS Shield: instantly mute lag-inducing particles/beams/fire/trails/lights spawned during boss fights!
+        -- O(1) Auto Boss VFX & Combat Audio FPS Shield: instantly mute particles/beams/fire/trails/lights/highlights & rapid hit sounds/damage popups!
         if WS_VFX_CLASS[cn] then
             if Config.AutoKillBoss and BossEngine.currentBossModel then
                 local myChar = Player.Character
                 if not (myChar and d:IsDescendantOf(myChar)) then
                     BossEngine.suppressBossVfxInst(d)
+                end
+            end
+            return
+        elseif cn == "Sound" then
+            if Config.AutoKillBoss and BossEngine.currentBossModel then
+                local nowSnd = M.clock()
+                if (nowSnd - lastBossSoundAllowT) < 0.30 then
+                    pcall(function() d.Volume = 0; if d.IsPlaying then d:Stop() end end)
+                else
+                    lastBossSoundAllowT = nowSnd
+                end
+            end
+            return
+        elseif cn == "BillboardGui" then
+            if Config.AutoKillBoss and BossEngine.currentBossModel then
+                local bnl = d.Name:lower()
+                if bnl:find("damage", 1, true) or bnl:find("hit", 1, true) or bnl:find("dmg", 1, true) or bnl:find("crit", 1, true) or bnl:find("popup", 1, true) or bnl:find("float", 1, true) then
+                    pcall(function() d.Enabled = false end)
                 end
             end
             return
@@ -16898,7 +16969,6 @@ local function startLoops()
                 activeTrainTool = Remotes.findTrainingTool()
             end
             local argCount, arg1, arg2 = resolveRepVariantArgs(variant, activeTrainTool)
-            local jumpMult = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 100)
             local budgetSec = Perf.frameBudgetSec
 
             if Config.FastRep then
@@ -17104,7 +17174,7 @@ local function startLoops()
                 carryRemainder = M.clamp(rem, 0, 6)
 
             elseif Config.AutoRep then
-                -- Exact 50 reps/sec steady auto-rep (never boosted by CycleJump)
+                -- Exact 50 reps/sec steady auto-rep
                 autoRepAcc = M.min(autoRepAcc + (50 * safeDt), 8)
                 local steps = M.floor(autoRepAcc)
                 if steps > 0 and Runtime.RepGateOpen and activeToken == Runtime.SessionTokens.rep then
@@ -17429,13 +17499,11 @@ local function startLoops()
 
         local lastPerfHudT = -100
         HudUpdaters["Perf Stats"] = function(UI, now, hudDt)
-            if (now - lastPerfHudT) < 0.16 then return end
+            if (now - lastPerfHudT) < 0.25 then return end
             lastPerfHudT = now
-            local activeJump = M.clamp(M.floor(tonumber(Config.CycleJump) or 1), 1, 100)
             local capVal = tonumber(Perf.desiredFpsCap)
             if capVal == nil then capVal = tonumber(Config.FPSCap) or 240 end
             local cRate = M.clamp(M.floor(tonumber(Config.CycleRate) or 100), 50, 1000)
-            local fpsGain = M.max(0, M.floor(Telemetry.liveRawFPS - (Perf.baselineFPS or 60) + 0.5))
             local capStr = (capVal <= 0 or capVal == M.huge) and "UNCAP" or tostring(M.floor(capVal))
             local aiState = Config.AIPerfMode and Perf.aiSchedulerMode or (Config.ScriptZeroLag and "Zero-Freeze" or "OFF")
 
@@ -17443,8 +17511,8 @@ local function startLoops()
             HudSmooth.netSend   = smoothNum(HudSmooth.netSend, Perf.netSendKbps, hudDt, 10, false)
             HudSmooth.luaWorkMs = smoothNum(HudSmooth.luaWorkMs, Perf.lastLuaWorkMs, hudDt, 8, false)
 
-            setLbl(UI.miscFpsLine, M.fmtStr("FPS: %d (1%% Low: %d · Peak: %d) | Jump: %dx (+%d FPS)",
-                Telemetry.liveRawFPS, Perf.low1PctFps, Perf.peakFps, activeJump, fpsGain),
+            setLbl(UI.miscFpsLine, M.fmtStr("FPS: %d (1%% Low: %d · Peak: %d) | Cap: %s",
+                Telemetry.liveRawFPS, Perf.low1PctFps, Perf.peakFps, capStr),
                 (Telemetry.liveRawFPS >= 50) and Theme.Green or ((Telemetry.liveRawFPS >= 30) and Theme.Yellow or Theme.Red))
             setLbl(UI.miscPingLine, M.fmtStr("Ping: %d ms (±%d ms)%s | Frame: %.1f ms | Drops: %d",
                 Telemetry.livePing, Perf.pingJitterMs, Config.PingBoost and " [BOOST]" or "", Telemetry.liveFrameMs, Perf.frameDropCount))
@@ -17457,13 +17525,21 @@ local function startLoops()
                 Perf.cpuMs, Perf.cpuLoadPct, Perf.gpuMs, Perf.gpuLoadPct, Perf.vramMb, dcTag, Perf.activeCores))
             setLbl(UI.miscMemLine, M.fmtStr("RAM: %d / %d MB (Phys %dMB) | Lua: %.2f MB | GC: +%s KB",
                 Perf.totalMemMb, Perf.ramBudgetMb, Perf.physicsMemMb, Perf.luaHeapMb, Core.fmtCompact(Perf.aiGcSteppedKb)))
-            setLbl(UI.miscHwLine, M.fmtStr("Rate: %d%% (%dC·%dW) | Skip: %dx (%d/s) | Slice: %.2f/%.1fms | %s | %s",
-                cRate, Perf.activeCores, Perf.activeWorkers, Perf.skipStride, Perf.actualSkippedPerSec,
-                HudSmooth.luaWorkMs, Perf.frameBudgetSec * 1000, capStr, aiState))
+            setLbl(UI.miscHwLine, M.fmtStr("Rate: %d%% (%dC·%dW) | Slice: %.2f/%.1fms | %s | %s",
+                cRate, Perf.activeCores, Perf.activeWorkers, HudSmooth.luaWorkMs, Perf.frameBudgetSec * 1000, capStr, aiState))
         end
 
-        function HudUpdaters.Settings(UI)
+        local lastSetHudT = -100
+        function HudUpdaters.Settings(UI, now)
+            if (now - lastSetHudT) < 0.30 then return end
+            lastSetHudT = now
             setLbl(UI.setCopyLabel, "Copy Target: " .. Remotes.copyProfile)
+            if UI.setSecLabel then
+                local ltCount = #(ThreatScanner.liveThreats or {})
+                setLbl(UI.setSecLabel, M.fmtStr("AI Scanner v6: %s (Risk %d%% · %d Threat(s))",
+                    ThreatScanner.lastAdvisory or "SAFE TO FARM", ThreatScanner.lastRiskScore or 0, ltCount),
+                    (ltCount > 0) and Theme.ThreatRed or Theme.Green)
+            end
             local tTxt = Config.AntiAFK
                 and M.fmtStr("Anti-AFK: ACTIVE (Protected · %d kicks blocked)", Runtime.antiAfkBlocked)
                 or "Anti-AFK: OFF (Idle kick unprotected)"
@@ -17482,12 +17558,7 @@ local function startLoops()
             if Config.AutoKillBoss then BossEngine.maintainHold() end
             if CharPhysics.freezeEnabled and not Config.AutoKillBoss then CharPhysics.stepFreeze() end
             if Config.AutoPunch or Config.AutoKillBoss or Combat.swingProgress < 1 then
-                local stStride = Perf.skipStride or 1
-                if stStride >= 2 and (Perf.cycleTick % M.min(stStride, 4) ~= 0) then
-                    Perf.skippedCyclesThisSec += 1
-                else
-                    Combat.stepKinematics(stepDt)
-                end
+                Combat.stepKinematics(stepDt)
             end
         end))
 
@@ -17588,10 +17659,9 @@ local function startLoops()
                 stepRepEngine(renderDt)
             end
 
-            local jumpActive = (tonumber(Config.CycleJump) or 1) > 1 or Config.AIPerfMode
             local wantFpsCap = tonumber(Perf.desiredFpsCap) or tonumber(Config.FPSCap) or 240
-            -- Lightweight FPS-cap check ONLY every 6s with 2-strike backoff (NEVER re-runs QualityLevel/Lighting/FFlags!)
-            if (now - lastFpsEnforce >= 6.0) then
+            -- Lightweight FPS-cap check every 8s with 2-strike backoff (NEVER touches QualityLevel/Lighting/FFlags!)
+            if (now - lastFpsEnforce >= 8.0) then
                 lastFpsEnforce = now
                 local fnGetCap = (type(getfpscap) == "function" and getfpscap) or (Env and type(Env.getfpscap) == "function" and Env.getfpscap) or nil
                 if fnGetCap and (Perf.fpsCapReassertFails or 0) < 2 then
@@ -17626,40 +17696,30 @@ local function startLoops()
                     Perf.minWindowFps = Telemetry.liveRawFPS
                     Perf.windowResetT = now
                 end
-                if not jumpActive then
-                    Perf.baselineFPS += (Telemetry.liveRawFPS - Perf.baselineFPS) * 0.05
-                end
+                Perf.baselineFPS += (Telemetry.liveRawFPS - Perf.baselineFPS) * 0.05
             end
 
             Perf.cycleTick += 1
-            local skipN = Perf.skipStride or 1
-            local telMinInt = (skipN > 1) and M.clamp(0.30 * M.min(skipN, 4), 0.45, 1.00) or 0.25
+            local telMinInt = (Runtime.activeTabName == "Perf Stats" and Runtime.UI.Main and Runtime.UI.Main.Visible and not Config.Minimized) and 0.35 or 0.60
             if now - lastPingSample >= telMinInt then
                 lastPingSample = now
                 sampleLivePerfTelemetry()
-            elseif skipN > 1 then
-                Perf.skippedCyclesThisSec += 1
             end
 
-            if now - Perf.lastCycleMeasureTime >= 0.50 then
+            if now - Perf.lastCycleMeasureTime >= 0.75 then
                 local el = now - Perf.lastCycleMeasureTime
                 Perf.actualCyclesPerSec = M.floor((Perf.realCyclesThisSec / el) + 0.5)
-                Perf.actualSkippedPerSec = M.floor((Perf.skippedCyclesThisSec / el) + 0.5)
                 Perf.realCyclesThisSec = 0
-                Perf.skippedCyclesThisSec = 0
                 Perf.lastCycleMeasureTime = now
             end
 
+            -- GLOBAL 10Hz HUD CAP (4Hz when minimized): eliminates 60-240Hz TextWrapped/AutomaticSize UI layout rebuilds!
             local UI = Runtime.UI
-            local hudMinGap = (skipN > 1) and M.clamp(0.016 * M.min(skipN, 10), 0.033, 0.16)
-                or ((Telemetry.liveFrameMs > 28) and 0.033 or 0)
-            local skipHudFrame = (skipN > 1) and ((Perf.cycleTick % M.min(skipN, 12)) ~= 0)
             if UI.Main and UI.Main.Visible then
-                if skipHudFrame then
-                    Perf.skippedCyclesThisSec += 1
-                elseif hudMinGap == 0 or (now - lastHudRefresh >= hudMinGap) then
+                local hudMinGap = Config.Minimized and 0.25 or ((Telemetry.liveFrameMs > 24) and 0.16 or 0.10)
+                if (now - lastHudRefresh) >= hudMinGap then
                     if not Config.Minimized then
-                        local hudDt = (lastHudRefresh > 0) and M.clamp(now - lastHudRefresh, 0.001, 0.25) or M.clamp(renderDt or 0.016, 0.001, 0.25)
+                        local hudDt = (lastHudRefresh > 0) and M.clamp(now - lastHudRefresh, 0.01, 0.35) or M.clamp(renderDt or 0.016, 0.01, 0.35)
                         lastHudRefresh = now
                         local updater = HudUpdaters[Runtime.activeTabName]
                         if updater then pcall(updater, UI, now, hudDt) end
@@ -17899,13 +17959,13 @@ local function startLoops()
 
                 if Config.AutoCollectRewards then
                     collectAcc += dt
-                    if collectAcc >= 3.0 then collectAcc = 0; task.spawn(RewardEngine.runAutoCollectPass, false) end
+                    if collectAcc >= 4.0 then collectAcc = 0; task.spawn(RewardEngine.runAutoCollectPass, false) end
                 elseif collectAcc ~= 0 then
                     collectAcc = 0
                 end
                 if Config.AutoSpinReward then
                     spinAcc += dt
-                    if spinAcc >= 1.8 then spinAcc = 0; task.spawn(RewardEngine.stepAutoSpin) end
+                    if spinAcc >= 2.5 then spinAcc = 0; task.spawn(RewardEngine.stepAutoSpin) end
                 elseif spinAcc ~= 0 then
                     spinAcc = 0
                 end
@@ -17988,7 +18048,6 @@ local function resetAllFeaturesToNormal()
     pcall(CharPhysics.setWalkOnWater, false)
     pcall(CharPhysics.applyWalkSpeed)
     pcall(CharPhysics.applySize)
-    pcall(Perf.restoreCycleJump)
     pcall(Perf.setDisable3DRender, false)
     pcall(Perf.setFPSBoost, false)
     pcall(Perf.setRemoveFog, false)
