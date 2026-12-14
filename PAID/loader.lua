@@ -393,10 +393,11 @@ local DefaultConfig = {
     FreezeCharacter = false,
 
     AutoKillBoss = false,
-    AutoNormalBossPriority = false,
-    SelectedNormalBoss = "All Beach Bosses (Auto)",
     SelectedBoss = "Common Boss",
+    SelectedBeachBosses = {["Common Boss"] = true},
     SelectedChristmasBosses = {},
+    BeachAutoAll = false,
+    ChristmasAutoAll = false,
 
     AutoCollectRewards = false,
     AutoSpinReward = false,
@@ -6571,9 +6572,8 @@ local BossEngine = {
         local now = M.clock()
         local hasLockedBoss = (Config.AutoKillBoss and BossEngine.currentBossModel ~= nil and BossEngine.currentBossModel.Parent ~= nil)
         local watchWandererSpawn = Config.AutoKillBoss
-            and (Config.SelectedBoss == "All Christmas Bosses (Auto)"
-                or (Config.SelectedBoss == "Christmas Multi"
-                    and type(Config.SelectedChristmasBosses) == "table"
+            and (Config.ChristmasAutoAll == true
+                or (type(Config.SelectedChristmasBosses) == "table"
                     and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true))
             and not (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
         local onlyAutoPunch = (Config.AutoPunch and not Config.AutoKillBoss and not force)
@@ -6963,11 +6963,16 @@ local BossEngine = {
                         local hitParts = bObj.hitParts
                         local pCount = #hitParts
                         if pCount > 0 then
-                            -- Touch ONLY the #1 priority hit part (BossDamageHitbox / primary hitbox) -> minimal C++ physics touch cost at 100% DPS!
-                            local tgt = hitParts[1]
-                            if tgt and tgt.Parent then
-                                pcall(firetouchinterest, tgt, hitter, 0)
-                                pcall(firetouchinterest, tgt, hitter, 1)
+                            -- Touch top 2 priority hit parts (BossDamageHitbox + Head/Root) in both touch directions for 100% Event & Beach hit registration!
+                            local maxTouches = M.min(pCount, 2)
+                            for ti = 1, maxTouches do
+                                local tgt = hitParts[ti]
+                                if tgt and tgt.Parent then
+                                    pcall(firetouchinterest, tgt, hitter, 0)
+                                    pcall(firetouchinterest, tgt, hitter, 1)
+                                    pcall(firetouchinterest, hitter, tgt, 0)
+                                    pcall(firetouchinterest, hitter, tgt, 1)
+                                end
                             end
                         end
                     end
@@ -7037,10 +7042,61 @@ local BossEngine = {
         return true
     end
 
-    function BossEngine.getSelectedChristmasList()
+    local function syncLegacyBossSelections()
+        if type(Config.SelectedBeachBosses) ~= "table" then Config.SelectedBeachBosses = {} end
+        if type(Config.SelectedChristmasBosses) ~= "table" then Config.SelectedChristmasBosses = {} end
+        local sel = tostring(Config.SelectedBoss or "")
+        if sel ~= "" and sel ~= "Multi" and sel ~= "Christmas Multi" then
+            if sel == "All Beach Bosses (Auto)" or sel == "All Bosses (Auto)" then
+                Config.BeachAutoAll = true
+                Config.SelectedBeachBosses = {}
+            elseif sel == "All Christmas Bosses (Auto)" then
+                Config.ChristmasAutoAll = true
+                Config.SelectedChristmasBosses = {}
+            else
+                for _, opt in ipairs(BossEngine.BEACH_OPTIONS) do
+                    if opt.label == sel and opt.keys[1] ~= "*" then
+                        Config.SelectedBeachBosses[sel] = true
+                        break
+                    end
+                end
+                for _, opt in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+                    if opt.label == sel and opt.keys[1] ~= "*" then
+                        Config.SelectedChristmasBosses[sel] = true
+                        break
+                    end
+                end
+            end
+            Config.SelectedBoss = "Multi"
+        end
+    end
+
+    function BossEngine.getSelectedBeachList()
+        syncLegacyBossSelections()
         local list = {}
-        local map = Config.SelectedChristmasBosses
-        if type(map) ~= "table" then return list end
+        if Config.BeachAutoAll then
+            for _, opt in ipairs(BossEngine.BEACH_OPTIONS) do
+                if opt.keys[1] == "*" then list[1] = opt; return list end
+            end
+        end
+        local map = Config.SelectedBeachBosses or {}
+        for _, opt in ipairs(BossEngine.BEACH_OPTIONS) do
+            if opt.keys[1] ~= "*" and map[opt.label] == true then
+                list[#list + 1] = opt
+            end
+        end
+        return list
+    end
+
+    function BossEngine.getSelectedChristmasList()
+        syncLegacyBossSelections()
+        local list = {}
+        if Config.ChristmasAutoAll then
+            for _, opt in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
+                if opt.keys[1] == "*" then list[1] = opt; return list end
+            end
+        end
+        local map = Config.SelectedChristmasBosses or {}
         for _, opt in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
             if opt.keys[1] ~= "*" and map[opt.label] == true then
                 list[#list + 1] = opt
@@ -7050,56 +7106,49 @@ local BossEngine = {
     end
 
     function BossEngine.isChristmasSelectionActive()
-        if Config.SelectedBoss == "Christmas Multi" or Config.SelectedBoss == "All Christmas Bosses (Auto)" then
-            return true
-        end
-        for _, opt in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
-            if opt.label == Config.SelectedBoss then return true end
-        end
-        return false
+        return #BossEngine.getSelectedChristmasList() > 0
+    end
+
+    function BossEngine.isBeachSelectionActive()
+        return #BossEngine.getSelectedBeachList() > 0
     end
 
     function BossEngine.getSelectedBossDisplayText()
-        local baseTxt
-        if Config.SelectedBoss == "Christmas Multi" then
-            local list = BossEngine.getSelectedChristmasList()
-            if #list == 0 then baseTxt = "Christmas (None)"
-            elseif #list == 1 then baseTxt = list[1].label
+        local bList = BossEngine.getSelectedBeachList()
+        local xList = BossEngine.getSelectedChristmasList()
+        local parts = {}
+        if Config.BeachAutoAll then
+            parts[#parts + 1] = "🏖️All Beach"
+        elseif #bList > 0 then
+            if #bList == 1 then
+                parts[#parts + 1] = bList[1].label:gsub(" Boss", "")
             else
-                local names = {}
-                for i = 1, M.min(#list, 2) do
-                    names[i] = list[i].label
-                        :gsub(" Commander", "")
-                        :gsub(" Warlord", "")
-                        :gsub(" Wanderer", "")
-                        :gsub(" Crusher", "")
-                        :gsub(" Titan", "")
-                end
-                local extra = (#list > 2) and M.fmtStr(" +%d", #list - 2) or ""
-                baseTxt = M.fmtStr("Xmas (%d): %s%s", #list, table.concat(names, ", "), extra)
+                parts[#parts + 1] = M.fmtStr("🏖️Beach (%d)", #bList)
             end
-        else
-            baseTxt = tostring(Config.SelectedBoss or "Common Boss")
         end
-        if Config.AutoNormalBossPriority and BossEngine.isChristmasSelectionActive() then
-            local nb = tostring(Config.SelectedNormalBoss or "All Beach Bosses (Auto)"):gsub(" Bosses %(Auto%)", " Auto"):gsub(" Boss", "")
-            return baseTxt .. " + 🏖️" .. nb
+        if Config.ChristmasAutoAll then
+            parts[#parts + 1] = "🎄All Xmas"
+        elseif #xList > 0 then
+            if #xList == 1 then
+                parts[#parts + 1] = xList[1].label
+            else
+                parts[#parts + 1] = M.fmtStr("🎄Xmas (%d)", #xList)
+            end
         end
-        return baseTxt
+        if #parts == 0 then return "None Selected" end
+        return table.concat(parts, " + ")
     end
 
     local function getSelectedBossOption()
-        local sel = Config.SelectedBoss or "Common Boss"
-        if sel == "All Bosses (Auto)" then
-            sel = "All Beach Bosses (Auto)"
-        end
-        if sel == "Christmas Multi" then
-            return {label = "Christmas Multi", keys = {"*"}, tier = nil, category = "christmas", isMulti = true}
-        end
-        for _, opt in ipairs(BossEngine.OPTIONS) do
-            if opt.label == sel then return opt end
-        end
-        return BossEngine.BEACH_OPTIONS[1]
+        local hasX = BossEngine.isChristmasSelectionActive()
+        local hasB = BossEngine.isBeachSelectionActive()
+        return {
+            label = BossEngine.getSelectedBossDisplayText(),
+            keys = {"*"},
+            tier = nil,
+            category = hasX and "christmas" or (hasB and "beach" or "christmas"),
+            isMulti = true,
+        }
     end
 
     -- Lightweight Christmas Event Power reader (for Power-Gated All Christmas Bosses Auto)
@@ -7225,29 +7274,13 @@ local BossEngine = {
         return false
     end
 
-    local function isBossEntryMatchesSelection(b, wantCategory, keys, wantTier, wantXmasId, multiXmasList)
-        if not (b and b.model and b.model.Parent and b.part and b.part.Parent) then return false end
-        if BossEngine.countedDead[b.model] then return false end
-        local bCat = b.category or "beach"
-        if bCat ~= wantCategory then return false end
-        if multiXmasList then
-            for _, opt in ipairs(multiXmasList) do
-                if matchesChristmasOption(b, opt) then return true end
-            end
-            return false
+    local function matchesBeachOption(b, opt)
+        if not (b and opt and (b.category or "beach") == "beach") then return false end
+        if opt.keys and opt.keys[1] == "*" then
+            return not shouldSkipBeachOnHop()
         end
-        if keys[1] == "*" then
-            return true
-        end
-        if wantCategory == "christmas" then
-            if wantXmasId and b.xmasId == wantXmasId then return true end
-            for _, kw in ipairs(keys) do
-                if b.searchTag and b.searchTag:find(kw, 1, true) then return true end
-            end
-            return false
-        end
-        if wantTier and b.tierWord and b.tierWord:lower() == wantTier then return true end
-        for _, kw in ipairs(keys) do
+        if opt.tier and b.tierWord and b.tierWord:lower() == opt.tier then return true end
+        for _, kw in ipairs(opt.keys or {}) do
             if kw:sub(1, 1) == "%" then
                 if b.searchTag and b.searchTag:find(kw) then return true end
             elseif b.searchTag and b.searchTag:find(kw, 1, true) then
@@ -7257,71 +7290,42 @@ local BossEngine = {
         return false
     end
 
-    local function findPriorityBeachBossObj()
-        if not Config.AutoNormalBossPriority then return nil end
-        local nLabel = tostring(Config.SelectedNormalBoss or "All Beach Bosses (Auto)")
-        local nOpt = nil
-        for _, opt in ipairs(BossEngine.BEACH_OPTIONS) do
-            if opt.label == nLabel then nOpt = opt; break end
-        end
-        nOpt = nOpt or BossEngine.BEACH_OPTIONS[#BossEngine.BEACH_OPTIONS]
-        local nKeys = nOpt.keys or {"*"}
-        local nTier = nOpt.tier
-        if nKeys[1] == "*" and shouldSkipBeachOnHop() then return nil end
-
-        local bestB, bestDist = nil, 1e9
-        for _, b in ipairs(Combat.bossTargets) do
-            if b and b.model and b.model.Parent and b.part and b.part.Parent
-                and not BossEngine.countedDead[b.model]
-                and (b.category or "beach") == "beach" then
-                local matched = false
-                if nKeys[1] == "*" then
-                    matched = true
-                elseif nTier and b.tierWord and b.tierWord:lower() == nTier then
-                    matched = true
-                else
-                    for _, kw in ipairs(nKeys) do
-                        if kw:sub(1, 1) == "%" then
-                            if b.searchTag and b.searchTag:find(kw) then matched = true; break end
-                        elseif b.searchTag and b.searchTag:find(kw, 1, true) then
-                            matched = true; break
-                        end
-                    end
-                end
-                if matched then
-                    local _, bHP, bMax, bPend = readBossHealth(b.model, b.bodyStats)
-                    if bPend or (bMax > 0 and bHP > 0) then
-                        b.hp = bHP; b.maxHp = bMax; b.hpPending = bPend
-                        local d = tonumber(b.dist) or 1e9
-                        if b.model == BossEngine.lockedAutoModel or d < bestDist then
-                            bestDist = (b.model == BossEngine.lockedAutoModel) and -1 or d
-                            bestB = b
-                        end
-                    end
+    local function isBossEntryMatchesCurrentMulti(b, beachList, xmasList)
+        if not (b and b.model and b.model.Parent and b.part and b.part.Parent) then return false end
+        if BossEngine.countedDead[b.model] then return false end
+        local bCat = b.category or "beach"
+        if bCat == "beach" then
+            for _, opt in ipairs(beachList) do
+                if matchesBeachOption(b, opt) then return true end
+            end
+            return false
+        else
+            for _, opt in ipairs(xmasList) do
+                if opt.keys and opt.keys[1] == "*" then
+                    return true
+                elseif matchesChristmasOption(b, opt) then
+                    return true
                 end
             end
+            return false
         end
-        return bestB
     end
 
     local function getSelectedBossObj()
-        local selOpt = getSelectedBossOption()
-        local isMultiXmas = (selOpt and selOpt.isMulti == true)
-        local multiXmasList = isMultiXmas and BossEngine.getSelectedChristmasList() or nil
-
-        local wantCategory = (selOpt and selOpt.category) or "beach"
-        local keys = (selOpt and selOpt.keys) or {"common"}
-        local wantTier = selOpt and selOpt.tier
-        local wantXmasId = selOpt and selOpt.xmasId
+        local beachList = BossEngine.getSelectedBeachList()
+        local xmasList = BossEngine.getSelectedChristmasList()
+        if #beachList == 0 and #xmasList == 0 then
+            BossEngine.lockedAutoModel = nil
+            BossEngine.lockedAutoObj = nil
+            return nil
+        end
 
         -- ============================================================
         -- PRIORITY TIER #1 (ABSOLUTE HIGHEST): GINGERBREAD WANDERER!
-        -- Overrides BOTH Normal/Beach Boss AND all Christmas Event Bosses the instant it spawns!
+        -- Whenever selected (or All Christmas Auto is ON), overrides BOTH Beach & Event bosses on spawn!
         -- ============================================================
-        local wantWandererPriority = (Config.SelectedBoss == "Gingerbread Wanderer")
-            or (wantCategory == "christmas" and not isMultiXmas and keys[1] == "*")
-            or (isMultiXmas and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
-            or (Config.AutoNormalBossPriority and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
+        local wantWandererPriority = (Config.ChristmasAutoAll == true)
+            or (type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
         if wantWandererPriority then
             local bestWand, bestWandDist = nil, 1e9
             for _, b in ipairs(Combat.bossTargets) do
@@ -7347,26 +7351,40 @@ local BossEngine = {
         end
 
         -- ============================================================
-        -- PRIORITY TIER #2: AUTO NORMAL / BEACH BOSS PRIORITY (when toggle ON)!
-        -- Immediately switches to kill any spawned Normal/Beach Boss, then returns to Christmas bosses!
+        -- PRIORITY TIER #2: SELECTED BEACH BOSS(ES) (when turned on alongside Event bosses)
         -- ============================================================
-        if Config.AutoNormalBossPriority then
-            local priBeach = findPriorityBeachBossObj()
-            if priBeach then
-                BossEngine.lockedAutoModel = priBeach.model
-                BossEngine.lockedAutoObj = priBeach
-                return priBeach
+        if #beachList > 0 then
+            local bestBeach, bestBeachDist = nil, 1e9
+            for _, b in ipairs(Combat.bossTargets) do
+                if b and b.model and b.model.Parent and b.part and b.part.Parent
+                    and not BossEngine.countedDead[b.model]
+                    and (b.category or "beach") == "beach" then
+                    local matched = false
+                    for _, opt in ipairs(beachList) do
+                        if matchesBeachOption(b, opt) then matched = true; break end
+                    end
+                    if matched then
+                        local _, bHP, bMax, bPend = readBossHealth(b.model, b.bodyStats)
+                        if bPend or (bMax > 0 and bHP > 0) then
+                            b.hp = bHP; b.maxHp = bMax; b.hpPending = bPend
+                            local d = tonumber(b.dist) or 1e9
+                            if b.model == BossEngine.lockedAutoModel or d < bestBeachDist then
+                                bestBeachDist = (b.model == BossEngine.lockedAutoModel) and -1 or d
+                                bestBeach = b
+                            end
+                        end
+                    end
+                end
+            end
+            if bestBeach then
+                BossEngine.lockedAutoModel = bestBeach.model
+                BossEngine.lockedAutoObj = bestBeach
+                return bestBeach
             end
         end
 
-        if isMultiXmas and #multiXmasList == 0 then
-            BossEngine.lockedAutoModel = nil
-            BossEngine.lockedAutoObj = nil
-            return nil
-        end
-
         -- ============================================================
-        -- PRIORITY TIER #3: PERSISTENT TARGET LOCK ON REGULAR SELECTED BOSS
+        -- PRIORITY TIER #3: PERSISTENT LOCK ON CURRENTLY ENGAGED SELECTED BOSS
         -- ============================================================
         local lockedModel = BossEngine.lockedAutoModel
         if lockedModel and lockedModel.Parent and not BossEngine.countedDead[lockedModel] then
@@ -7378,7 +7396,7 @@ local BossEngine = {
                 end
             end
             local cand = foundInList or BossEngine.lockedAutoObj
-            if cand and cand.model == lockedModel and isBossEntryMatchesSelection(cand, wantCategory, keys, wantTier, wantXmasId, multiXmasList) then
+            if cand and cand.model == lockedModel and isBossEntryMatchesCurrentMulti(cand, beachList, xmasList) then
                 local _, curHP, curMax, curPending = readBossHealth(lockedModel, cand.bodyStats)
                 if curPending or (curMax > 0 and curHP > 0) then
                     cand.hp = curHP
@@ -7395,33 +7413,12 @@ local BossEngine = {
             BossEngine.lockedAutoObj = nil
         end
 
+        -- ============================================================
+        -- PRIORITY TIER #4: SELECTED CHRISTMAS EVENT BOSS(ES)
+        -- ============================================================
         local picked = nil
-
-        -- Multi-Select Christmas Bosses (picks highest-tier selected alive boss, then locks on it until dead):
-        if isMultiXmas then
-            local bestBoss, bestReq, bestDist = nil, -1, 1e9
-            for _, b in ipairs(Combat.bossTargets) do
-                if b and b.model and b.model.Parent and b.part and b.part.Parent
-                    and not BossEngine.countedDead[b.model]
-                    and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" and b.isWanderer ~= true then
-                    for _, opt in ipairs(multiXmasList) do
-                        if matchesChristmasOption(b, opt) then
-                            local req = tonumber(opt.reqPower) or 0
-                            local bd = tonumber(b.dist) or 1e9
-                            if req > bestReq or (req == bestReq and bd < bestDist) then
-                                bestReq = req
-                                bestDist = bd
-                                bestBoss = b
-                            end
-                            break
-                        end
-                    end
-                end
-            end
-            picked = bestBoss
-        -- Auto All (Beach OR Power-Gated Christmas):
-        elseif keys[1] == "*" then
-            if wantCategory == "christmas" then
+        if #xmasList > 0 then
+            if Config.ChristmasAutoAll then
                 local myPower = BossEngine.readChristmasPower()
                 local bestBoss, bestReq, bestDist = nil, -1, 1e9
                 for _, b in ipairs(Combat.bossTargets) do
@@ -7441,70 +7438,26 @@ local BossEngine = {
                 end
                 picked = bestBoss
             else
-                if wantCategory == "beach" and shouldSkipBeachOnHop() then return nil end
+                local bestBoss, bestReq, bestDist = nil, -1, 1e9
                 for _, b in ipairs(Combat.bossTargets) do
                     if b and b.model and b.model.Parent and b.part and b.part.Parent
                         and not BossEngine.countedDead[b.model]
-                        and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == wantCategory then
-                        picked = b
-                        break
-                    end
-                end
-            end
-        elseif wantCategory == "christmas" then
-            -- Christmas Event Bosses: STRICTLY matches ONLY the exact selected Christmas Event Boss
-            for _, b in ipairs(Combat.bossTargets) do
-                if b and b.model and b.model.Parent and b.part and b.part.Parent
-                    and not BossEngine.countedDead[b.model]
-                    and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
-                    if wantXmasId and b.xmasId == wantXmasId then
-                        picked = b
-                        break
-                    end
-                end
-            end
-            if not picked then
-                for _, b in ipairs(Combat.bossTargets) do
-                    if b and b.model and b.model.Parent and b.part and b.part.Parent
-                        and not BossEngine.countedDead[b.model]
-                        and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" then
-                        for _, kw in ipairs(keys) do
-                            if b.searchTag:find(kw, 1, true) then
-                                picked = b
+                        and (tonumber(b.hp) or 0) > 0 and b.category == "christmas" and b.isWanderer ~= true then
+                        for _, opt in ipairs(xmasList) do
+                            if matchesChristmasOption(b, opt) then
+                                local req = tonumber(opt.reqPower) or 0
+                                local bd = tonumber(b.dist) or 1e9
+                                if req > bestReq or (req == bestReq and bd < bestDist) then
+                                    bestReq = req
+                                    bestDist = bd
+                                    bestBoss = b
+                                end
                                 break
                             end
                         end
-                        if picked then break end
                     end
                 end
-            end
-        else
-            -- Beach Bosses (Common -> Rainbow): STRICTLY matches ONLY Beach Bosses
-            for _, b in ipairs(Combat.bossTargets) do
-                if b and b.model and b.model.Parent and b.part and b.part.Parent
-                    and not BossEngine.countedDead[b.model]
-                    and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
-                    if wantTier and b.tierWord and b.tierWord:lower() == wantTier then
-                        picked = b
-                        break
-                    end
-                end
-            end
-            if not picked then
-                for _, b in ipairs(Combat.bossTargets) do
-                    if b and b.model and b.model.Parent and b.part and b.part.Parent
-                        and not BossEngine.countedDead[b.model]
-                        and (tonumber(b.hp) or 0) > 0 and (b.category or "beach") == "beach" then
-                        for _, kw in ipairs(keys) do
-                            if kw:sub(1, 1) == "%" then
-                                if b.searchTag:find(kw) then picked = b; break end
-                            elseif b.searchTag:find(kw, 1, true) then
-                                picked = b; break
-                            end
-                        end
-                        if picked then break end
-                    end
-                end
+                picked = bestBoss
             end
         end
 
@@ -8269,17 +8222,20 @@ local BossEngine = {
         local bodySpan = (bStats and bStats.valid and bStats.maxSpan > 0) and bStats.maxSpan or 22
         local bodyHeight = (bStats and bStats.valid and bStats.height > 0) and bStats.height or 22
 
-        -- ULTRA-LOW-LAG PHYSICS FIX: Moving giant CanTouch parts inside the dense Christmas Event map
-        -- explode Roblox's 240Hz C++ broadphase solver! Keep Christmas & Wanderer hitboxes ultra-compact (<=22x26)
-        -- because firetouchinterest + server-reach hover already guarantees 100% hit registration with ZERO physics lag!
+        -- Balanced Event & Beach hitbox expansion: wide enough to overlap hovering hands (26..44 XZ, 34..52 Y)
+        -- with CanQuery=true so server punch overlap & Touched checks register 100% of Event Boss hits at low physics cost!
         local isWandHb = (target.isWanderer == true)
         local isXmasHb = (target.category == "christmas") and not isWandHb
-        local spanXZ = (isWandHb or isXmasHb)
-            and M.clamp(M.max(bodySpan * 0.9, 14), 14, 22)
-            or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210)
-        local spanY = (isWandHb or isXmasHb)
-            and M.clamp(M.max(bodyHeight + 4, 18), 16, 26)
-            or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200)
+        local spanXZ = isWandHb
+            and M.clamp(M.max(bodySpan * 1.8, 24), 22, 38)
+            or (isXmasHb
+                and M.clamp(M.max(bodySpan * 1.5, 28), 26, 44)
+                or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210))
+        local spanY = isWandHb
+            and M.clamp(M.max(bodyHeight + 12, 24), 22, 36)
+            or (isXmasHb
+                and M.clamp(M.max(bodyHeight + 22, 34), 34, 52)
+                or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
         local hbTargets, seenHb = {}, {}
@@ -8298,8 +8254,7 @@ local BossEngine = {
                 local nl = d.Name:lower()
                 if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) or nl:find("hurtbox", 1, true) then
                     addHb(d, false)
-                    if isXmasHb or isWandHb then break end
-                elseif not (isXmasHb or isWandHb) and (nl == "humanoidrootpart" or d:FindFirstChildOfClass("TouchTransmitter") ~= nil) then
+                elseif nl == "humanoidrootpart" or d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
                     addHb(d, true)
                 end
             end
@@ -8348,7 +8303,7 @@ local BossEngine = {
                 hb.CanCollide = false
                 hb.Massless = true
                 hb.CanTouch = true
-                hb.CanQuery = not (isXmasHb or isWandHb)
+                hb.CanQuery = true
                 hb.Transparency = 1
                 if hb.Size ~= targetSize then
                     hb.Size = targetSize
@@ -9184,7 +9139,7 @@ local BossEngine = {
         if not isKeyClaim and inspectChristmasChestState(chest, chestPart) == "LOCKED" then
             return true
         end
-        if isKeyClaim and (triggerCount or 0) >= 2 and isDropHiddenCollected(chest) then
+        if isKeyClaim and chestPrompt == nil and (triggerCount or 0) >= 3 and isDropHiddenCollected(chest) then
             return true
         end
         return false
@@ -9360,9 +9315,8 @@ local BossEngine = {
                 end
             end
             local wantKeyDrop = BossEngine.collectingKeyDrop or BossEngine.lastTrackedWasWanderer
-                or (Config.SelectedBoss == "Gingerbread Wanderer")
-                or (Config.SelectedBoss == "All Christmas Bosses (Auto)")
-                or (Config.SelectedBoss == "Christmas Multi" and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
+                or (Config.ChristmasAutoAll == true)
+                or (type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
             local isFreshDrop = (BossEngine.recentDroppedRewards[ch] ~= nil)
             local isKeyDrop = wantKeyDrop and (isFreshDrop or isWandererKeyDropObj(ch, nl))
             local isBossNamed = isKeyDrop or (nl:find("boss", 1, true) ~= nil) or (ancL:find("boss", 1, true) ~= nil)
@@ -9548,6 +9502,24 @@ local BossEngine = {
         return bestChest, bestPart, bestPrompt
     end
 
+    local function firePromptSignals(sig, argPlr)
+        if not sig then return end
+        if type(getconnections) == "function" then
+            local okC, conns = pcall(getconnections, sig)
+            if okC and type(conns) == "table" then
+                for _, c in ipairs(conns) do
+                    if c then
+                        if type(c.Fire) == "function" then pcall(c.Fire, c, argPlr)
+                        elseif type(c.Function) == "function" then pcall(c.Function, argPlr) end
+                    end
+                end
+            end
+        end
+        if type(firesignal) == "function" then
+            pcall(firesignal, sig, argPlr)
+        end
+    end
+
     local function triggerPromptAllMethods(pp, attemptNum, now)
         if not isPromptCollectable(pp) then return false end
         local curT = now or M.clock()
@@ -9558,8 +9530,8 @@ local BossEngine = {
         local origHold = BossEngine.origPromptHold[pp] or 0
         pcall(function()
             pp.RequiresLineOfSight = false
-            if (tonumber(pp.MaxActivationDistance) or 0) < 50 then
-                pp.MaxActivationDistance = 50
+            if (tonumber(pp.MaxActivationDistance) or 0) < 65 then
+                pp.MaxActivationDistance = 65
             end
         end)
 
@@ -9569,40 +9541,52 @@ local BossEngine = {
             return true
         end
 
-        -- Odd attempts: instant fireproximityprompt (zero-hold on attempt 1, native origHold on attempt 3+)
-        -- Even attempts: uninterrupted native InputHoldBegin -> InputHoldEnd for full origHold duration + VIM fallback
-        if (attemptNum % 2) == 1 and fireproximityprompt then
+        -- 1. Fire native executor fireproximityprompt (both zero-hold and native-hold forms)
+        if fireproximityprompt then
             pcall(function()
-                if attemptNum == 1 then
-                    pp.HoldDuration = 0
-                    fireproximityprompt(pp)
-                    pp.HoldDuration = origHold
-                else
-                    pp.HoldDuration = origHold
-                    fireproximityprompt(pp, 1)
-                    fireproximityprompt(pp)
-                end
+                pp.HoldDuration = 0
+                fireproximityprompt(pp)
+                pp.HoldDuration = origHold
+                fireproximityprompt(pp, 1)
+                fireproximityprompt(pp)
             end)
-        else
-            local holdSec = M.clamp(origHold + 0.14, 0.18, 1.85)
-            BossEngine.promptHoldBusyUntil[pp] = curT + holdSec + 0.10
+        end
+
+        -- 2. Fire Roblox ProximityPrompt signals directly (PromptButtonHoldBegan -> Triggered -> PromptButtonHoldEnded)
+        pcall(function()
+            firePromptSignals(pp.PromptButtonHoldBegan, Player)
+            firePromptSignals(pp.Triggered, Player)
+            firePromptSignals(pp.PromptButtonHoldEnded, Player)
+        end)
+
+        -- 3. Run full uninterrupted native InputHoldBegin -> Hold -> InputHoldEnd + VirtualInputManager [E] hold!
+        if pp and pp.Parent and pp.Enabled then
+            local holdSec = M.clamp(origHold + 0.16, 0.30, 2.20)
+            BossEngine.promptHoldBusyUntil[pp] = curT + holdSec + 0.12
             pcall(function()
                 pp.HoldDuration = origHold
                 pp:InputHoldBegin()
-                task.delay(holdSec, function()
-                    pcall(pp.InputHoldEnd, pp)
-                end)
             end)
-            pcall(function()
-                local kc = pp.KeyboardKeyCode
-                if kc and kc ~= Enum.KeyCode.Unknown then
-                    local vim = SafeService("VirtualInputManager")
-                    if vim then
-                        vim:SendKeyEvent(true, kc, false, game)
-                        task.delay(holdSec, function()
-                            pcall(vim.SendKeyEvent, vim, false, kc, false, game)
-                        end)
+            local kc = nil
+            pcall(function() kc = pp.KeyboardKeyCode end)
+            local vim = nil
+            if kc and kc ~= Enum.KeyCode.Unknown then
+                local okV, v = pcall(SafeService, "VirtualInputManager")
+                if okV and v then
+                    vim = v
+                    pcall(vim.SendKeyEvent, vim, true, kc, false, game)
+                end
+            end
+            task.delay(holdSec, function()
+                if pp and pp.Parent then
+                    pcall(pp.InputHoldEnd, pp)
+                    if fireproximityprompt then
+                        pcall(fireproximityprompt, pp)
                     end
+                    pcall(firePromptSignals, pp.Triggered, Player)
+                end
+                if vim and kc then
+                    pcall(vim.SendKeyEvent, vim, false, kc, false, game)
                 end
             end)
         end
@@ -9885,7 +9869,7 @@ local BossEngine = {
                     BossEngine.postClaimCheckUntil = 0
                     BossEngine.lastArenaCenter = BossEngine.arenaCenter or BossEngine.lastBossDeathPos
                     local isXmasChestWait = (BossEngine.chestCollectCategory == "christmas")
-                    BossEngine.chestWaitUntil = now + (BossEngine.collectingKeyDrop and 5.5 or (isXmasChestWait and 5.5 or 4.0))
+                    BossEngine.chestWaitUntil = now + (BossEngine.collectingKeyDrop and 12.0 or (isXmasChestWait and 6.5 or 4.5))
                     BossEngine.chestFoundAt = 0
                     BossEngine.chestTriggerCount = 0
                     BossEngine.chestLastScanT = -100
@@ -10678,23 +10662,21 @@ local BossEngine = {
             end
             if BossEngine.xmasLiftModel ~= target.model then
                 BossEngine.xmasLiftModel = target.model
-                -- Start at previously proven highest hittable height for this boss, or high sweet-spot (~15..22 studs above head)
-                local defaultHigh = M.clamp(headHalfH + 14.0 + (bodySpan * 0.14), 15.0, 22.0)
+                -- Hover inside BossDamageHitbox & server reach (~8..13 studs above head top) so every punch lands on frame 1!
+                local defaultHigh = M.clamp(headHalfH + 7.5 + (bodySpan * 0.08), 8.0, 13.0)
                 BossEngine.xmasCurLift = BossEngine.xmasLiftCache[bKey] or defaultHigh
                 BossEngine.lastHitConfirmedAt = now
                 BossEngine.lastLiftAdjustAt = now
             end
 
             -- LIVE SERVER-REACH AUTO-CALIBRATION:
-            -- Roblox server rejects punches if you hover higher than the server's real hitbox/reach limit.
-            -- If 0.65s passes with zero boss HP drop while landed, smoothly step down 3.5 studs until punches connect, then LOCK that exact highest hittable height!
+            -- If 0.35s passes with zero boss HP drop while landed, smoothly step down 3.5 studs until punches connect!
             if BossEngine.hasLandedOnHead and not curPending and curMax > 0 and curHP > 0 then
                 local sinceHit = now - (BossEngine.lastHitConfirmedAt or now)
                 local sinceAdj = now - (BossEngine.lastLiftAdjustAt or 0)
-                if sinceHit >= 0.65 and sinceAdj >= 0.50 then
+                if sinceHit >= 0.35 and sinceAdj >= 0.30 then
                     BossEngine.lastLiftAdjustAt = now
-                    BossEngine.xmasCurLift = M.max(-4.0, (BossEngine.xmasCurLift or 16.0) - 3.5)
-                    -- Clear stale cache if server reach is tighter than cached value
+                    BossEngine.xmasCurLift = M.max(-5.0, (BossEngine.xmasCurLift or 10.0) - 3.5)
                     if BossEngine.xmasLiftCache[bKey] and BossEngine.xmasCurLift < BossEngine.xmasLiftCache[bKey] then
                         BossEngine.xmasLiftCache[bKey] = nil
                     end
@@ -12311,18 +12293,59 @@ end)()
         end
     end
 
+    local POTATO_VFX_CLASSES = {
+        ParticleEmitter = true, Trail = true, Smoke = true, Fire = true,
+        Sparkles = true, Beam = true, PointLight = true, SpotLight = true,
+        SurfaceLight = true, Highlight = true,
+    }
+
+    local function isAuraVfxPart(inst)
+        local nl = inst.Name:lower()
+        if nl:find("aura", 1, true) or nl:find("vfx", 1, true) or nl:find("halo", 1, true) then
+            return true
+        end
+        local cur = inst.Parent
+        for _ = 1, 3 do
+            if not cur or cur == workspace or cur == game then break end
+            local pl = cur.Name:lower()
+            if pl:find("aura", 1, true) or pl:find("vfx", 1, true) or pl:find("effect", 1, true) then
+                return true
+            end
+            cur = cur.Parent
+        end
+        return false
+    end
+
     local function makePotato(inst)
-        local isPart = inst:IsA("BasePart")
-        local isTex = (not isPart) and (inst:IsA("Decal") or inst:IsA("Texture"))
-        local isVfx = (not isPart and not isTex) and (inst:IsA("ParticleEmitter") or inst:IsA("Trail") or inst:IsA("Smoke") or inst:IsA("Fire") or inst:IsA("Sparkles") or inst:IsA("Beam") or inst:IsA("PostEffect"))
-        if not (isPart or isTex or isVfx) then return end
+        local cn = inst.ClassName
+        local isVfx = POTATO_VFX_CLASSES[cn] or inst:IsA("PostEffect")
+        local isPart = (not isVfx) and inst:IsA("BasePart")
+        local isTex = (not isVfx and not isPart) and (inst:IsA("Decal") or inst:IsA("Texture"))
+        if not (isVfx or isPart or isTex) then return end
         if (Config.SunRaysEnabled and (inst == Visuals.managedSunRays or inst == Visuals.managedSunAtmo))
             or (Config.BloomEnabled and (inst == Visuals.managedBloom or inst == Visuals.managedBloomCC))
             or (Config.AmbientLightEnabled and inst == Visuals.managedAmbientCC) then
             return
         end
+        -- ALWAYS disable ALL particles, trails, beams, sparkles, fire, smoke, lights & highlights — INCLUDING inside Player/Character Auras!
+        if isVfx then
+            if not potatoBackup[inst] then potatoBackup[inst] = {e = inst.Enabled} end
+            if inst.Enabled then inst.Enabled = false end
+            return
+        end
         local model = inst:FindFirstAncestorOfClass("Model")
-        if model and model:FindFirstChildOfClass("Humanoid") then return end
+        local isCharModel = (model ~= nil and model:FindFirstChildOfClass("Humanoid") ~= nil)
+        if isCharModel then
+            -- Hide non-body Aura rings/meshes inside characters while leaving the character body intact!
+            if isPart and isAuraVfxPart(inst) then
+                if not potatoBackup[inst] then potatoBackup[inst] = {t = inst.Transparency} end
+                if inst.Transparency ~= 1 then inst.Transparency = 1 end
+            elseif isTex and isAuraVfxPart(inst) then
+                if not potatoBackup[inst] then potatoBackup[inst] = {t = inst.Transparency} end
+                if inst.Transparency ~= 1 then inst.Transparency = 1 end
+            end
+            return
+        end
         if isPart then
             if not potatoBackup[inst] then potatoBackup[inst] = {m = inst.Material, r = inst.Reflectance, s = inst.CastShadow} end
             if inst.Material ~= Enum.Material.SmoothPlastic then inst.Material = Enum.Material.SmoothPlastic end
@@ -12331,9 +12354,6 @@ end)()
         elseif isTex then
             if not potatoBackup[inst] then potatoBackup[inst] = {t = inst.Transparency} end
             if inst.Transparency ~= 1 then inst.Transparency = 1 end
-        else
-            if not potatoBackup[inst] then potatoBackup[inst] = {e = inst.Enabled} end
-            if inst.Enabled then inst.Enabled = false end
         end
     end
 
@@ -12356,11 +12376,11 @@ end)()
             end)
             if potatoConn then potatoConn:Disconnect() end
             potatoConn = workspace.DescendantAdded:Connect(function(i)
-                if Config.FPSBoost and (i:IsA("BasePart") or i:IsA("ParticleEmitter") or i:IsA("Trail") or i:IsA("Decal") or i:IsA("Texture") or i:IsA("Beam")) then
+                if Config.FPSBoost then
                     pcall(makePotato, i)
                 end
             end)
-            -- Iterative 1.2ms-sliced zero-freeze pass (NO synchronous workspace:GetDescendants() spike!)
+            -- Iterative 1.2ms-sliced zero-freeze pass across workspace (INCLUDING all Player & Character Auras!) + Lighting
             task.spawn(function()
                 local sliceT0 = M.clock()
                 local stack = {workspace}
@@ -12376,10 +12396,8 @@ end)()
                                 visited += 1
                                 pcall(makePotato, d)
                                 local cn = d.ClassName
-                                if cn == "Model" or cn == "Folder" or d:IsA("BasePart") then
-                                    if not (cn == "Model" and d:FindFirstChildOfClass("Humanoid")) then
-                                        top += 1; stack[top] = d
-                                    end
+                                if cn == "Model" or cn == "Folder" or cn == "Attachment" or cn == "Accessory" or d:IsA("BasePart") then
+                                    top += 1; stack[top] = d
                                 end
                                 if (visited % 64 == 0) and (M.clock() - sliceT0 >= 0.0012) then
                                     task.wait()
@@ -15895,26 +15913,21 @@ local UIBuilders = {}
 
         local bossChoiceBtns = {}
         local function refreshBossChoiceHighlights()
-            local isXmasSel = BossEngine.isChristmasSelectionActive()
-            local isMultiMode = (Config.SelectedBoss == "Christmas Multi")
+            BossEngine.getSelectedBeachList()
+            local beachMap = type(Config.SelectedBeachBosses) == "table" and Config.SelectedBeachBosses or {}
             local xmasMap = type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses or {}
-            local catIcon = isXmasSel and "🎄" or "🏖️"
-            SelectorToggleBtn.Text = M.fmtStr("%s Select Boss: %s  %s", catIcon, BossEngine.getSelectedBossDisplayText(), selectorOpen and "^" or "v")
+            local hasXmas = BossEngine.isChristmasSelectionActive()
+            local catIcon = hasXmas and "🎄" or "🏖️"
+            SelectorToggleBtn.Text = M.fmtStr("%s Select Bosses: %s  %s", catIcon, BossEngine.getSelectedBossDisplayText(), selectorOpen and "^" or "v")
             for label, info in pairs(bossChoiceBtns) do
-                local isMultiItem = (info.category == "christmas" and info.isAutoAll ~= true)
-                local isNormalPriMatch = (Config.AutoNormalBossPriority == true and info.category == "beach" and label == Config.SelectedNormalBoss)
-                local isSel = (isMultiMode and isMultiItem)
-                    and (xmasMap[label] == true)
-                    or (label == Config.SelectedBoss)
-                    or isNormalPriMatch
-                local b = info.btn
-                if isMultiMode and isMultiItem and isSel then
-                    b.Text = "✓ " .. label
-                elseif isNormalPriMatch and isXmasSel then
-                    b.Text = "★ " .. label
+                local isSel
+                if info.category == "beach" then
+                    isSel = info.isAutoAll and (Config.BeachAutoAll == true) or (not info.isAutoAll and beachMap[label] == true)
                 else
-                    b.Text = label
+                    isSel = info.isAutoAll and (Config.ChristmasAutoAll == true) or (not info.isAutoAll and xmasMap[label] == true)
                 end
+                local b = info.btn
+                b.Text = (not info.isAutoAll and isSel) and ("✓ " .. label) or label
                 if isSel then
                     b.BackgroundColor3 = (info.category == "christmas") and Color3.fromRGB(36, 132, 92) or Theme.TabPill
                     b.TextColor3 = Theme.Text
@@ -15952,35 +15965,31 @@ local UIBuilders = {}
                 bossChoiceBtns[opt.label] = {btn = btn, category = catName, isAutoAll = isAutoAllOpt}
                 btn.MouseButton1Click:Connect(function()
                     Core.playMeowSFX()
-                    if catName == "christmas" and not isAutoAllOpt then
-                        if type(Config.SelectedChristmasBosses) ~= "table" then
-                            Config.SelectedChristmasBosses = {}
-                        end
-                        if Config.SelectedBoss ~= "Christmas Multi" then
-                            local prev = Config.SelectedBoss
-                            Config.SelectedChristmasBosses = {}
-                            for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
-                                if xo.keys[1] ~= "*" and xo.label == prev then
-                                    Config.SelectedChristmasBosses[prev] = true
-                                    break
-                                end
+                    BossEngine.getSelectedBeachList()
+                    if catName == "beach" then
+                        if isAutoAllOpt then
+                            Config.BeachAutoAll = not (Config.BeachAutoAll == true)
+                            if Config.BeachAutoAll then Config.SelectedBeachBosses = {} end
+                        else
+                            Config.BeachAutoAll = false
+                            Config.SelectedBeachBosses[opt.label] = not (Config.SelectedBeachBosses[opt.label] == true)
+                            if not Config.SelectedBeachBosses[opt.label] then
+                                Config.SelectedBeachBosses[opt.label] = nil
                             end
                         end
-                        Config.SelectedChristmasBosses[opt.label] = not Config.SelectedChristmasBosses[opt.label]
-                        if not Config.SelectedChristmasBosses[opt.label] then
-                            Config.SelectedChristmasBosses[opt.label] = nil
-                        end
-                        Config.SelectedBoss = "Christmas Multi"
-                    elseif catName == "beach" then
-                        Config.SelectedNormalBoss = opt.label
-                        if not (Config.AutoNormalBossPriority and BossEngine.isChristmasSelectionActive()) then
-                            Config.SelectedChristmasBosses = {}
-                            Config.SelectedBoss = opt.label
-                        end
                     else
-                        Config.SelectedChristmasBosses = {}
-                        Config.SelectedBoss = opt.label
+                        if isAutoAllOpt then
+                            Config.ChristmasAutoAll = not (Config.ChristmasAutoAll == true)
+                            if Config.ChristmasAutoAll then Config.SelectedChristmasBosses = {} end
+                        else
+                            Config.ChristmasAutoAll = false
+                            Config.SelectedChristmasBosses[opt.label] = not (Config.SelectedChristmasBosses[opt.label] == true)
+                            if not Config.SelectedChristmasBosses[opt.label] then
+                                Config.SelectedChristmasBosses[opt.label] = nil
+                            end
+                        end
                     end
+                    Config.SelectedBoss = "Multi"
                     BossEngine.lastTrackedBossModel = nil
                     BossEngine.lockedAutoModel = nil
                     BossEngine.lockedAutoObj = nil
@@ -15999,7 +16008,7 @@ local UIBuilders = {}
             end
         end
 
-        buildBossCategorySection(1, "🏖️ Normal / Beach Bosses (Priority #2 When Toggle ON)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
+        buildBossCategorySection(1, "🏖️ Beach Bosses (Multi-Select · Runs With Event Bosses)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
         buildBossCategorySection(3, "🎄 Christmas Event (Multi-Select · Wanderer + Keys = #1 Priority)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
         refreshBossChoiceHighlights()
 
@@ -16007,13 +16016,6 @@ local UIBuilders = {}
             Core.playMeowSFX()
             selectorOpen = not selectorOpen
             SelectorGridFrame.Visible = selectorOpen
-            refreshBossChoiceHighlights()
-        end)
-
-        createToggle(P, "Boss", "🏖️ Auto Normal Boss Priority (Wanderer Still #1)", "AutoNormalBossPriority", nil, function(on)
-            BossEngine.lockedAutoModel = nil
-            BossEngine.lockedAutoObj = nil
-            Combat.lastTargetScan = -100
             refreshBossChoiceHighlights()
         end)
 
@@ -17702,23 +17704,20 @@ local function startLoops()
             if UI.bossSpawnedLine then
                 local newSpTxt, newSpCol
                 if #Combat.bossTargets > 0 then
-                    local selCat = BossEngine.isChristmasSelectionActive() and "christmas" or "beach"
-                    local selXmasIds = {}
-                    if Config.SelectedBoss == "Christmas Multi" then
-                        for _, xo in ipairs(BossEngine.getSelectedChristmasList()) do
-                            if xo.xmasId then selXmasIds[xo.xmasId] = true end
-                        end
-                    else
-                        for _, xo in ipairs(BossEngine.CHRISTMAS_OPTIONS) do
-                            if xo.label == Config.SelectedBoss and xo.xmasId then selXmasIds[xo.xmasId] = true; break end
-                        end
+                    local selXmasIds, selBeachTiers = {}, {}
+                    for _, xo in ipairs(BossEngine.getSelectedChristmasList()) do
+                        if xo.xmasId then selXmasIds[xo.xmasId] = true end
+                    end
+                    for _, bo in ipairs(BossEngine.getSelectedBeachList()) do
+                        if bo.tier then selBeachTiers[bo.tier] = true end
                     end
                     local ordered = {}
                     for _, b in ipairs(Combat.bossTargets) do
+                        local bCat = b.category or "beach"
                         local isExact = (BossEngine.currentBossModel ~= nil and b.model == BossEngine.currentBossModel)
                             or (b.xmasId ~= nil and selXmasIds[b.xmasId] == true)
-                        local sameCat = ((b.category or "beach") == selCat)
-                        ordered[#ordered + 1] = {b = b, pri = (isExact and 3 or (sameCat and 2 or 1))}
+                            or (bCat == "beach" and (Config.BeachAutoAll == true or (b.tierWord and selBeachTiers[b.tierWord:lower()] == true)))
+                        ordered[#ordered + 1] = {b = b, pri = (isExact and 3 or 1)}
                     end
                     table.sort(ordered, function(a, b) return a.pri > b.pri end)
                     local parts = {}
