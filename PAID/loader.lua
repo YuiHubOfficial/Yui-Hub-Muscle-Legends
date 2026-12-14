@@ -346,6 +346,11 @@ local OriginalState = {
     ClockTime = Lighting.ClockTime,
     OutdoorAmbient = Lighting.OutdoorAmbient,
     Ambient = Lighting.Ambient,
+    ColorShift_Top = Lighting.ColorShift_Top,
+    ColorShift_Bottom = Lighting.ColorShift_Bottom,
+    ExposureCompensation = Lighting.ExposureCompensation,
+    ShadowSoftness = Lighting.ShadowSoftness,
+    GeographicLatitude = Lighting.GeographicLatitude,
     EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
     EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
     QualityLevel = Enum.QualityLevel.Automatic,
@@ -397,16 +402,22 @@ local DefaultConfig = {
     KorbloxRight = false,
     Headless = false,
     AmbientLightEnabled = false,
-    AmbientPreset = "Warm",
-    AmbientBrightness = 2.6,
-    AmbientDiffuse = 1.0,
+    AmbientPreset = "Golden",
+    AmbientBrightness = 2.8,
+    AmbientDiffuse = 1.15,
+    AmbientContrast = 0.12,
+    AmbientSaturation = 0.18,
+    AmbientExposure = 0.15,
     SunRaysEnabled = false,
-    SunRaysIntensity = 0.25,
-    SunRaysSpread = 0.85,
+    SunRaysPreset = "Golden",
+    SunRaysIntensity = 0.30,
+    SunRaysSpread = 0.88,
+    SunRaysClockTime = 17.15,
     BloomEnabled = false,
-    BloomIntensity = 0.65,
-    BloomSize = 24,
-    BloomThreshold = 0.95,
+    BloomPreset = "Cinematic",
+    BloomIntensity = 1.15,
+    BloomSize = 36,
+    BloomThreshold = 0.72,
 
     ScriptZeroLag = true,
     AIPerfMode = false,
@@ -4763,8 +4774,13 @@ local BossEngine = {
     cachedHbSize = nil,
     lastHbEnforceT = -100,
     bossVfxBackup = setmetatable({}, {__mode = "k"}),
+    bossShadowBackup = setmetatable({}, {__mode = "k"}),
     vfxCleanedModels = setmetatable({}, {__mode = "k"}),
+    xmasVfxSweepGen = 0,
+    xmasVfxLastSweepPos = nil,
+    xmasVfxLastSweepT = -100,
     knownChestPrompts = setmetatable({}, {__mode = "k"}),
+    knownChestHosts = setmetatable({}, {__mode = "k"}),
     lastFullPromptSeedT = -100,
     xmasLockedYaw = 0,
     xmasYawModel = nil,
@@ -6384,8 +6400,9 @@ local BossEngine = {
                     and type(Config.SelectedChristmasBosses) == "table"
                     and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true))
             and not (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
-        local scanMinInt = watchWandererSpawn and 1.25
-            or (hasLockedBoss and 3.5 or (Config.AutoKillBoss and 1.2 or (Config.AutoPunch and 1.8 or 3.0)))
+        -- DescendantAdded already catches newly spawned Wanderer/Boss models in O(1); keep polling light to prevent Christmas FPS drops!
+        local scanMinInt = watchWandererSpawn and 3.2
+            or (hasLockedBoss and 4.5 or (Config.AutoKillBoss and 1.8 or (Config.AutoPunch and 1.8 or 3.0)))
         if not force and (now - Combat.lastTargetScan < scanMinInt) then return end
         Combat.lastTargetScan = now
 
@@ -6879,19 +6896,23 @@ local BossEngine = {
 
     function BossEngine.readChristmasPower()
         local nowCp = M.clock()
-        if (nowCp - cachedXmasPowerT) < 1.0 then
+        if (nowCp - cachedXmasPowerT) < 1.2 then
             return cachedXmasPowerVal
         end
         cachedXmasPowerT = nowCp
+        local function retP(val)
+            cachedXmasPowerVal = M.max(0, tonumber(val) or 0)
+            return cachedXmasPowerVal
+        end
         if xmasPowerValRef and xmasPowerValRef.Parent then
             local v = tonumber(xmasPowerValRef.Value)
-            if v ~= nil then cachedXmasPowerVal = M.max(0, v); return cachedXmasPowerVal end
+            if v ~= nil then return retP(v) end
         else
             xmasPowerValRef = nil
         end
         if xmasPowerAttrHost and xmasPowerAttrHost.Parent and xmasPowerAttrKey then
             local v = tonumber(xmasPowerAttrHost:GetAttribute(xmasPowerAttrKey))
-            if v ~= nil then return M.max(0, v) end
+            if v ~= nil then return retP(v) end
         else
             xmasPowerAttrHost = nil; xmasPowerAttrKey = nil
         end
@@ -6905,7 +6926,7 @@ local BossEngine = {
                     local al = tostring(ak):lower()
                     if al == "power" or al == "christmaspower" or al == "eventpower" or al == "holidaypower" or al == "winterpower" or al == "xmaspower" then
                         xmasPowerAttrHost = box; xmasPowerAttrKey = ak
-                        return M.max(0, tonumber(av))
+                        return retP(av)
                     end
                 end
             end
@@ -6914,26 +6935,25 @@ local BossEngine = {
                     local cl = ch.Name:lower()
                     if cl == "power" or cl == "christmaspower" or cl == "eventpower" or cl == "holidaypower" or cl == "winterpower" or cl == "xmaspower" then
                         xmasPowerValRef = ch
-                        return M.max(0, tonumber(ch.Value))
+                        return retP(ch.Value)
                     end
                 end
             end
         end
         if xmasPowerGuiRef and xmasPowerGuiRef.Parent then
             local v = parseXmasPowerTxt(xmasPowerGuiRef.Text)
-            if v ~= nil then return M.max(0, v) end
+            if v ~= nil then return retP(v) end
         else
             xmasPowerGuiRef = nil
         end
-        local nowP = M.clock()
-        if (nowP - lastXmasPowerScan) >= 2.5 then
-            lastXmasPowerScan = nowP
+        if (nowCp - lastXmasPowerScan) >= 4.0 then
+            lastXmasPowerScan = nowCp
             local char = Player.Character
             if char then
                 for _, d in ipairs(char:GetDescendants()) do
                     if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
                         local v = parseXmasPowerTxt(d.Text)
-                        if v ~= nil then xmasPowerGuiRef = d; return M.max(0, v) end
+                        if v ~= nil then xmasPowerGuiRef = d; return retP(v) end
                     end
                 end
             end
@@ -6944,14 +6964,14 @@ local BossEngine = {
                         for _, d in ipairs(gui:GetDescendants()) do
                             if d:IsA("TextLabel") and d.Visible and d.Text and #d.Text <= 40 then
                                 local v = parseXmasPowerTxt(d.Text)
-                                if v ~= nil then xmasPowerGuiRef = d; return M.max(0, v) end
+                                if v ~= nil then xmasPowerGuiRef = d; return retP(v) end
                             end
                         end
                     end
                 end
             end
         end
-        return 0
+        return cachedXmasPowerVal
     end
 
     local XMAS_REQ_POWER = {
@@ -7760,7 +7780,7 @@ local BossEngine = {
     end
 
     local BOSS_LAG_VFX_CLASSES = {
-        ParticleEmitter = true, Trail = true, Fire = true, Smoke = true,
+        ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true,
         Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true,
     }
 
@@ -7781,16 +7801,95 @@ local BossEngine = {
         for _, d in ipairs(model:GetDescendants()) do
             if BOSS_LAG_VFX_CLASSES[d.ClassName] then
                 BossEngine.suppressBossVfxInst(d)
+            elseif d:IsA("BasePart") and d.CastShadow then
+                if BossEngine.bossShadowBackup[d] == nil then BossEngine.bossShadowBackup[d] = true end
+                pcall(function() d.CastShadow = false end)
             end
         end
     end
 
+    -- Chunked Zero-Freeze Christmas Arena VFX Shield:
+    -- Silences Christmas snowfall/blizzard particles, beams, dynamic lights & prop shadows inside the Christmas arena (1.4ms/frame cap)!
+    local function suppressChristmasArenaVfxChunked(target, now)
+        if not (target and target.category == "christmas" and target.part and target.part.Parent) then return end
+        local pos = target.part.Position
+        if BossEngine.xmasVfxLastSweepPos and (pos - BossEngine.xmasVfxLastSweepPos).Magnitude < 120
+            and (now - (BossEngine.xmasVfxLastSweepT or -100)) < 18.0 then
+            return
+        end
+        BossEngine.xmasVfxLastSweepPos = pos
+        BossEngine.xmasVfxLastSweepT = now
+        BossEngine.xmasVfxSweepGen += 1
+        local mySweepGen = BossEngine.xmasVfxSweepGen
+
+        local roots, seenR = {}, {}
+        local function addR(c)
+            if c and c.Parent and c ~= workspace and not seenR[c] then
+                seenR[c] = true
+                roots[#roots + 1] = c
+            end
+        end
+        local cur = target.model and target.model.Parent
+        for _ = 1, 3 do
+            if not cur or cur == workspace or cur == game then break end
+            local cl = cur.Name:lower()
+            if cl:find("christmas", 1, true) or cl:find("xmas", 1, true) or cl:find("winter", 1, true)
+                or cl:find("holiday", 1, true) or cl:find("event", 1, true) or cl:find("arena", 1, true) then
+                addR(cur)
+            end
+            cur = cur.Parent
+        end
+        for _, fn in ipairs({"ChristmasEvent", "Christmas", "ChristmasBosses", "ChristmasArenas", "ChristmasGym", "WinterEvent", "HolidayEvent", "Events"}) do
+            addR(workspace:FindFirstChild(fn))
+        end
+        if #roots == 0 then return end
+
+        task.spawn(function()
+            local sliceT0 = M.clock()
+            local myChar = Player.Character
+            for _, rootC in ipairs(roots) do
+                if not (Config.Active and Config.AutoKillBoss) or mySweepGen ~= BossEngine.xmasVfxSweepGen then return end
+                local okD, desc = pcall(rootC.GetDescendants, rootC)
+                if okD and desc then
+                    for idx = 1, #desc do
+                        if not (Config.Active and Config.AutoKillBoss) or mySweepGen ~= BossEngine.xmasVfxSweepGen then return end
+                        local d = desc[idx]
+                        local cn = d.ClassName
+                        if BOSS_LAG_VFX_CLASSES[cn] then
+                            if not (myChar and d:IsDescendantOf(myChar)) then
+                                BossEngine.suppressBossVfxInst(d)
+                            end
+                        elseif d:IsA("BasePart") and d.CastShadow then
+                            if not (myChar and d:IsDescendantOf(myChar)) then
+                                if BossEngine.bossShadowBackup[d] == nil then BossEngine.bossShadowBackup[d] = true end
+                                pcall(function() d.CastShadow = false end)
+                            end
+                        end
+                        if (idx % 96 == 0) and (M.clock() - sliceT0 >= 0.0014) then
+                            task.wait()
+                            sliceT0 = M.clock()
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
     function BossEngine.restoreBossVfx()
+        BossEngine.xmasVfxSweepGen += 1
+        BossEngine.xmasVfxLastSweepPos = nil
+        BossEngine.xmasVfxLastSweepT = -100
         for inst, origEn in pairs(BossEngine.bossVfxBackup) do
             pcall(function()
                 if inst and inst.Parent then inst.Enabled = origEn end
             end)
             BossEngine.bossVfxBackup[inst] = nil
+        end
+        for part, origSh in pairs(BossEngine.bossShadowBackup) do
+            pcall(function()
+                if part and part.Parent and not Config.FPSBoost then part.CastShadow = origSh end
+            end)
+            BossEngine.bossShadowBackup[part] = nil
         end
         BossEngine.vfxCleanedModels = setmetatable({}, {__mode = "k"})
     end
@@ -7848,22 +7947,28 @@ local BossEngine = {
         BossEngine.restoreBossHitbox()
         BossEngine.expandedHitboxModel = model
         suppressVfxOnBossModel(model)
+        if target.category == "christmas" then
+            suppressChristmasArenaVfxChunked(target, curT)
+        end
 
         local bStats = target.bodyStats
         local bodySpan = (bStats and bStats.valid and bStats.maxSpan > 0) and bStats.maxSpan or 22
         local bodyHeight = (bStats and bStats.valid and bStats.height > 0) and bStats.height or 22
 
+        -- CRITICAL FPS FIX: Christmas bosses sit inside a dense multi-arena map; a 250x260x250 moving CanTouch part
+        -- explodes Roblox's 240Hz C++ broadphase physics solver! Keep Christmas hitboxes compact (<=42x46) since
+        -- firetouchinterest + server-reach hover already guarantees 100% hit registration at zero physics lag!
         local isWandHb = (target.isWanderer == true)
         local isXmasHb = (target.category == "christmas") and not isWandHb
         local spanXZ = isWandHb
-            and M.clamp(M.max(bodySpan * 2.5, 42), 36, 64)
+            and M.clamp(M.max(bodySpan * 2.0, 26), 22, 42)
             or (isXmasHb
-                and M.clamp(M.max(bodySpan * 4.0, 180), 180, 250)
+                and M.clamp(M.max(bodySpan * 1.4, 26), 24, 42)
                 or  M.clamp(M.max(bodySpan * 3.0, 140), 140, 210))
         local spanY = isWandHb
-            and M.clamp(M.max(bodyHeight + 18, 30), 26, 48)
+            and M.clamp(M.max(bodyHeight + 12, 22), 20, 36)
             or (isXmasHb
-                and M.clamp(M.max(bodyHeight + 140, 200), 200, 260)
+                and M.clamp(M.max(bodyHeight + 18, 30), 28, 46)
                 or  M.clamp(M.max(bodyHeight + 90, 140), 140, 200))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
@@ -7932,7 +8037,7 @@ local BossEngine = {
                 hb.CanCollide = false
                 hb.Massless = true
                 hb.CanTouch = true
-                hb.CanQuery = true
+                hb.CanQuery = not (isXmasHb or isWandHb)
                 hb.Transparency = 1
                 if hb.Size ~= targetSize then
                     hb.Size = targetSize
@@ -8459,8 +8564,7 @@ local BossEngine = {
         if strikes > 0 then
             bossPunchAcc -= strikes
             for s = 1, strikes do
-                local _, curHP = readBossHealth(target.model, target.bodyStats)
-                if curHP <= 0 then break end
+                if (tonumber(target.hp) or 0) <= 0 then break end
                 bossHandRight = not bossHandRight
                 Combat.executeStrike(bossHandRight, target.hasDamageHitbox and 2 or 1, s > 1, target)
                 if Telemetry then
@@ -8807,38 +8911,59 @@ local BossEngine = {
             end
         end
 
-        local deepRoots = {}
-        local wsEv = workspace:FindFirstChild("Events")
-        if wsEv then deepRoots[#deepRoots + 1] = wsEv end
-        for _, fn in ipairs({
-            "Chests", "BossArena", "BossEvent", "ChristmasEvent", "Christmas", "ChristmasBosses",
-            "ChristmasArenas", "ChristmasGym", "Drops", "Keys", "Pickups", "Loot", "Rewards",
-            "WinterEvent", "HolidayEvent", "bossMaps", "BossMaps", "EventArena", "BossChests",
-        }) do
-            local c = workspace:FindFirstChild(fn)
-            if c then deepRoots[#deepRoots + 1] = c end
+        -- Pass 1 (O(1) Zero-Lag): Check all cached chest ProximityPrompts & known Chest Models first!
+        for pp in pairs(BossEngine.knownChestPrompts) do
+            if not (pp and pp.Parent) then
+                BossEngine.knownChestPrompts[pp] = nil
+            else
+                considerPrompt(pp, false)
+            end
         end
-        for _, cont in ipairs(deepRoots) do
-            for _, d in ipairs(cont:GetDescendants()) do
-                if d:IsA("ProximityPrompt") then considerPrompt(d, false)
-                elseif d:IsA("Model") or d:IsA("BasePart") then considerChest(d) end
+        for host in pairs(BossEngine.knownChestHosts) do
+            if not (host and host.Parent) then
+                BossEngine.knownChestHosts[host] = nil
+            else
+                considerChest(host)
             end
         end
         for _, ch in ipairs(workspace:GetChildren()) do
             if ch:IsA("Model") or ch:IsA("BasePart") then considerChest(ch) end
         end
 
-        -- Zero-Lag Cached Prompt Registry: check all known prompts first; ONLY seed via workspace:GetDescendants() once every 10s!
-        if not bestPrompt then
-            for pp in pairs(BossEngine.knownChestPrompts) do
-                if not (pp and pp.Parent) then
-                    BossEngine.knownChestPrompts[pp] = nil
-                else
-                    considerPrompt(pp, false)
+        -- Pass 2 (Rare Seed Only — at most once every 12s when cache missed!):
+        -- NEVER walk tens of thousands of Christmas Event parts every 0.1s!
+        if not bestPrompt and not bestChest and (now - (BossEngine.lastFullPromptSeedT or -100)) >= 12.0 then
+            BossEngine.lastFullPromptSeedT = now
+            local seedRoots = {}
+            for _, fn in ipairs({
+                "Events", "Chests", "BossArena", "BossEvent", "ChristmasEvent", "Christmas",
+                "ChristmasBosses", "ChristmasArenas", "ChristmasGym", "Drops", "Keys",
+                "Pickups", "Loot", "Rewards", "WinterEvent", "HolidayEvent", "bossMaps",
+                "BossMaps", "EventArena", "BossChests",
+            }) do
+                local c = workspace:FindFirstChild(fn)
+                if c then seedRoots[#seedRoots + 1] = c end
+            end
+            local function seedFromContainer(cont)
+                for _, d in ipairs(cont:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") then
+                        BossEngine.knownChestPrompts[d] = true
+                        considerPrompt(d, false)
+                    elseif d:IsA("Model") then
+                        local nl = d.Name:lower()
+                        if nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true)
+                            or nl:find("strongbox", 1, true) or nl:find("sleigh", 1, true)
+                            or nl:find("key", 1, true) or nl:find("reward", 1, true) then
+                            BossEngine.knownChestHosts[d] = true
+                            considerChest(d)
+                        end
+                    end
                 end
             end
-            if not bestPrompt and (now - (BossEngine.lastFullPromptSeedT or -100)) >= 10.0 then
-                BossEngine.lastFullPromptSeedT = now
+            for _, cont in ipairs(seedRoots) do
+                seedFromContainer(cont)
+            end
+            if not bestPrompt and not bestChest then
                 for _, d in ipairs(workspace:GetDescendants()) do
                     if d:IsA("ProximityPrompt") then
                         BossEngine.knownChestPrompts[d] = true
@@ -9184,7 +9309,7 @@ local BossEngine = {
                     BossEngine.prevEngagedModel = nil
                     BossEngine.prevEngagedHP = nil
                 end
-                Combat.refreshTargets(root.Position, true)
+                Combat.refreshTargets(root.Position, false)
             end
         end
 
@@ -9309,7 +9434,7 @@ local BossEngine = {
 
         -- Before engaging a new boss (when not mid-fight), claim any READY Christmas Boss Chest already unlocked nearby!
         local selOptPre = getSelectedBossOption()
-        if (selOptPre and selOptPre.category == "christmas") and BossEngine.currentBossModel == nil and (now - (BossEngine.chestLastScanT or 0)) >= 0.85 then
+        if (selOptPre and selOptPre.category == "christmas") and BossEngine.currentBossModel == nil and (now - (BossEngine.chestLastScanT or 0)) >= 1.80 then
             BossEngine.chestLastScanT = now
             local rCh, rPart, rPr = findNearbyBossChest(root.Position, true, BossEngine.lastArenaCenter)
             if rCh and rPart and (inspectChristmasChestState(rCh) == "READY" or rPr ~= nil) then
@@ -9329,7 +9454,7 @@ local BossEngine = {
         local target = getSelectedBossObj()
         if not target then
             -- If an unclaimed Boss Chest is already sitting in the arena (e.g., player killed boss right before enabling or prompt spawned late), claim it!
-            if (now - (BossEngine.chestLastScanT or 0)) >= 0.65 then
+            if (now - (BossEngine.chestLastScanT or 0)) >= 1.40 then
                 BossEngine.chestLastScanT = now
                 local refP = BossEngine.lastBossDeathPos or root.Position
                 local idleChest, idlePart, idlePrompt = findNearbyBossChest(refP, true)
@@ -10871,75 +10996,190 @@ local Visuals = {}
     end
 
     -- ============================================================
-    -- Client Lighting Visuals (Ambient Light, Sun Rays & Bloom)
+    -- Shader-Grade Client Lighting Visuals (Ambient Light, Sun Rays & Bloom)
     -- ============================================================
     Visuals.AMBIENT_PRESETS = {
-        {name = "Warm",     ambient = Color3.fromRGB(152, 126, 108), outdoor = Color3.fromRGB(178, 152, 130)},
-        {name = "Daylight", ambient = Color3.fromRGB(168, 178, 194), outdoor = Color3.fromRGB(192, 202, 218)},
-        {name = "Sakura",   ambient = Color3.fromRGB(182, 130, 162), outdoor = Color3.fromRGB(212, 156, 190)},
-        {name = "Cyber",    ambient = Color3.fromRGB(92, 172, 194),  outdoor = Color3.fromRGB(118, 202, 224)},
-        {name = "Midnight", ambient = Color3.fromRGB(64, 78, 124),   outdoor = Color3.fromRGB(86, 104, 156)},
+        {
+            name = "Golden",
+            ambient = Color3.fromRGB(132, 102, 82), outdoor = Color3.fromRGB(186, 148, 114),
+            shiftTop = Color3.fromRGB(255, 218, 172), shiftBot = Color3.fromRGB(92, 70, 58),
+            tint = Color3.fromRGB(255, 244, 230), brightness = 2.9, diffuse = 1.25,
+            contrast = 0.12, saturation = 0.18, exposure = 0.15, shadowSoft = 0.25,
+        },
+        {
+            name = "Daylight",
+            ambient = Color3.fromRGB(142, 158, 182), outdoor = Color3.fromRGB(184, 202, 226),
+            shiftTop = Color3.fromRGB(242, 248, 255), shiftBot = Color3.fromRGB(108, 126, 154),
+            tint = Color3.fromRGB(250, 253, 255), brightness = 3.1, diffuse = 1.30,
+            contrast = 0.08, saturation = 0.14, exposure = 0.12, shadowSoft = 0.20,
+        },
+        {
+            name = "Sakura",
+            ambient = Color3.fromRGB(168, 112, 148), outdoor = Color3.fromRGB(218, 154, 194),
+            shiftTop = Color3.fromRGB(255, 204, 232), shiftBot = Color3.fromRGB(102, 68, 118),
+            tint = Color3.fromRGB(255, 234, 248), brightness = 2.7, diffuse = 1.20,
+            contrast = 0.10, saturation = 0.22, exposure = 0.14, shadowSoft = 0.30,
+        },
+        {
+            name = "Cyber",
+            ambient = Color3.fromRGB(72, 138, 168), outdoor = Color3.fromRGB(104, 198, 228),
+            shiftTop = Color3.fromRGB(162, 244, 255), shiftBot = Color3.fromRGB(58, 48, 124),
+            tint = Color3.fromRGB(232, 248, 255), brightness = 2.6, diffuse = 1.35,
+            contrast = 0.16, saturation = 0.26, exposure = 0.10, shadowSoft = 0.18,
+        },
+        {
+            name = "Sunset",
+            ambient = Color3.fromRGB(154, 88, 76), outdoor = Color3.fromRGB(224, 128, 92),
+            shiftTop = Color3.fromRGB(255, 178, 126), shiftBot = Color3.fromRGB(110, 56, 86),
+            tint = Color3.fromRGB(255, 232, 218), brightness = 2.8, diffuse = 1.25,
+            contrast = 0.14, saturation = 0.24, exposure = 0.16, shadowSoft = 0.28,
+        },
+        {
+            name = "Midnight",
+            ambient = Color3.fromRGB(58, 76, 126), outdoor = Color3.fromRGB(88, 116, 176),
+            shiftTop = Color3.fromRGB(148, 186, 255), shiftBot = Color3.fromRGB(34, 42, 74),
+            tint = Color3.fromRGB(226, 236, 255), brightness = 2.1, diffuse = 1.05,
+            contrast = 0.14, saturation = 0.12, exposure = 0.08, shadowSoft = 0.32,
+        },
     }
-    Visuals.managedSunRays = nil
-    Visuals.managedBloom = nil
+    Visuals.SUNRAY_PRESETS = {
+        {name = "Soft",   intensity = 0.18, spread = 0.72, clock = 16.50, glare = 0.30, haze = 0.90},
+        {name = "Golden", intensity = 0.32, spread = 0.88, clock = 17.15, glare = 0.52, haze = 1.25},
+        {name = "GodRay", intensity = 0.50, spread = 0.96, clock = 17.38, glare = 0.78, haze = 1.60},
+    }
+    Visuals.BLOOM_PRESETS = {
+        {name = "Soft",      intensity = 0.75, size = 28, threshold = 0.82, ccBright = 0.02, ccSat = 0.06},
+        {name = "Cinematic", intensity = 1.15, size = 36, threshold = 0.72, ccBright = 0.04, ccSat = 0.10},
+        {name = "Neon",      intensity = 1.85, size = 44, threshold = 0.58, ccBright = 0.05, ccSat = 0.18},
+        {name = "Dreamy",    intensity = 1.45, size = 54, threshold = 0.64, ccBright = 0.06, ccSat = 0.14},
+    }
 
-    local ambientConn = nil
+    Visuals.managedSunRays = nil
+    Visuals.managedSunAtmo = nil
+    Visuals.managedBloom = nil
+    Visuals.managedAmbientCC = nil
+    Visuals.managedBloomCC = nil
+
+    local lightingGuardConn = nil
     local writingLighting = false
     local origSunRaysBackup = {}
     local origBloomBackup = {}
 
-    local function getAmbientPresetColors()
-        local want = tostring(Config.AmbientPreset or "Warm")
+    local function getAmbientPresetObj()
+        local want = tostring(Config.AmbientPreset or "Golden")
         for _, p in ipairs(Visuals.AMBIENT_PRESETS) do
-            if p.name == want then return p.ambient, p.outdoor end
+            if p.name == want then return p end
         end
-        return Visuals.AMBIENT_PRESETS[1].ambient, Visuals.AMBIENT_PRESETS[1].outdoor
+        return Visuals.AMBIENT_PRESETS[1]
     end
 
-    local function writeAmbientPropsNow()
+    local function getSunPresetObj()
+        local want = tostring(Config.SunRaysPreset or "Golden")
+        for _, p in ipairs(Visuals.SUNRAY_PRESETS) do
+            if p.name == want then return p end
+        end
+        return Visuals.SUNRAY_PRESETS[2]
+    end
+
+    local function getBloomPresetObj()
+        local want = tostring(Config.BloomPreset or "Cinematic")
+        for _, p in ipairs(Visuals.BLOOM_PRESETS) do
+            if p.name == want then return p end
+        end
+        return Visuals.BLOOM_PRESETS[2]
+    end
+
+    local function writeManagedLightingPropsNow()
         if writingLighting then return end
         writingLighting = true
         pcall(function()
-            local ambCol, outCol = getAmbientPresetColors()
-            local br = M.clamp(tonumber(Config.AmbientBrightness) or 2.6, 0, 10)
-            local diff = M.clamp(tonumber(Config.AmbientDiffuse) or 1.0, 0, 2)
-            Lighting.Ambient = ambCol
-            Lighting.OutdoorAmbient = outCol
-            Lighting.Brightness = br
-            Lighting.EnvironmentDiffuseScale = diff
-            Lighting.EnvironmentSpecularScale = M.clamp(diff * 0.85, 0, 2)
+            if Config.AmbientLightEnabled then
+                local p = getAmbientPresetObj()
+                local br = M.clamp(tonumber(Config.AmbientBrightness) or p.brightness, 0, 10)
+                local diff = M.clamp(tonumber(Config.AmbientDiffuse) or p.diffuse, 0, 2)
+                local expC = M.clamp(tonumber(Config.AmbientExposure) or p.exposure, -3, 3)
+                Lighting.Ambient = p.ambient
+                Lighting.OutdoorAmbient = p.outdoor
+                Lighting.ColorShift_Top = p.shiftTop
+                Lighting.ColorShift_Bottom = p.shiftBot
+                Lighting.Brightness = br
+                Lighting.ExposureCompensation = expC
+                Lighting.ShadowSoftness = p.shadowSoft
+                Lighting.EnvironmentDiffuseScale = diff
+                Lighting.EnvironmentSpecularScale = M.clamp(diff * 0.90, 0, 2)
+            end
+            if Config.SunRaysEnabled then
+                local clk = tonumber(Config.SunRaysClockTime)
+                if clk ~= nil and clk > 0 then
+                    Lighting.ClockTime = M.clamp(clk, 0.05, 23.95)
+                end
+            end
         end)
         writingLighting = false
     end
 
-    function Visuals.applyAmbientLight(on)
-        local enable = (on == true) and Config.Active
-        if ambientConn then pcall(function() ambientConn:Disconnect() end); ambientConn = nil end
-        if enable then
-            writeAmbientPropsNow()
-            ambientConn = Lighting.Changed:Connect(function(prop)
-                if not (Config.Active and Config.AmbientLightEnabled) or writingLighting then return end
-                if prop == "Ambient" or prop == "OutdoorAmbient" or prop == "Brightness"
-                    or prop == "EnvironmentDiffuseScale" or prop == "EnvironmentSpecularScale" then
-                    writeAmbientPropsNow()
+    local function syncLightingGuardConn()
+        if lightingGuardConn then pcall(function() lightingGuardConn:Disconnect() end); lightingGuardConn = nil end
+        if Config.Active and (Config.AmbientLightEnabled or Config.SunRaysEnabled) then
+            lightingGuardConn = Lighting.Changed:Connect(function(prop)
+                if writingLighting or not Config.Active then return end
+                if Config.AmbientLightEnabled and (prop == "Ambient" or prop == "OutdoorAmbient" or prop == "Brightness"
+                    or prop == "ColorShift_Top" or prop == "ColorShift_Bottom" or prop == "ExposureCompensation"
+                    or prop == "ShadowSoftness" or prop == "EnvironmentDiffuseScale" or prop == "EnvironmentSpecularScale") then
+                    writeManagedLightingPropsNow()
+                elseif Config.SunRaysEnabled and prop == "ClockTime" and (tonumber(Config.SunRaysClockTime) or 0) > 0 then
+                    writeManagedLightingPropsNow()
                 end
             end)
+        end
+    end
+
+    function Visuals.applyAmbientLight(on)
+        local enable = (on == true) and Config.Active
+        if enable then
+            local p = getAmbientPresetObj()
+            writeManagedLightingPropsNow()
+            pcall(function()
+                local cc = Visuals.managedAmbientCC
+                if not (cc and cc.Parent == Lighting) then
+                    if cc then pcall(function() cc:Destroy() end) end
+                    cc = Instance.new("ColorCorrectionEffect")
+                    cc.Name = "YuiAmbientCC"
+                    cc.Parent = Lighting
+                    Visuals.managedAmbientCC = cc
+                end
+                cc.TintColor = p.tint
+                cc.Contrast = M.clamp(tonumber(Config.AmbientContrast) or p.contrast, -1, 1)
+                cc.Saturation = M.clamp(tonumber(Config.AmbientSaturation) or p.saturation, -1, 1)
+                cc.Brightness = 0.02
+                cc.Enabled = true
+            end)
         else
+            if Visuals.managedAmbientCC then
+                pcall(function() Visuals.managedAmbientCC:Destroy() end)
+                Visuals.managedAmbientCC = nil
+            end
             writingLighting = true
             pcall(function()
                 Lighting.Ambient = OriginalState.Ambient
                 Lighting.OutdoorAmbient = OriginalState.OutdoorAmbient
+                Lighting.ColorShift_Top = OriginalState.ColorShift_Top
+                Lighting.ColorShift_Bottom = OriginalState.ColorShift_Bottom
                 Lighting.Brightness = OriginalState.Brightness
+                Lighting.ExposureCompensation = OriginalState.ExposureCompensation
+                Lighting.ShadowSoftness = OriginalState.ShadowSoftness
                 Lighting.EnvironmentDiffuseScale = Config.FPSBoost and 0 or OriginalState.EnvironmentDiffuseScale
                 Lighting.EnvironmentSpecularScale = Config.FPSBoost and 0 or OriginalState.EnvironmentSpecularScale
             end)
             writingLighting = false
         end
+        syncLightingGuardConn()
     end
 
     function Visuals.applySunRays(on)
         local enable = (on == true) and Config.Active
         if enable then
+            local sp = getSunPresetObj()
             pcall(function()
                 for _, ch in ipairs(Lighting:GetChildren()) do
                     if ch:IsA("SunRaysEffect") and ch ~= Visuals.managedSunRays then
@@ -10957,15 +11197,62 @@ local Visuals = {}
                     sr.Parent = Lighting
                     Visuals.managedSunRays = sr
                 end
-                sr.Intensity = M.clamp(tonumber(Config.SunRaysIntensity) or 0.25, 0, 1)
-                sr.Spread = M.clamp(tonumber(Config.SunRaysSpread) or 0.85, 0, 1)
+                sr.Intensity = M.clamp(tonumber(Config.SunRaysIntensity) or sp.intensity, 0, 1)
+                sr.Spread = M.clamp(tonumber(Config.SunRaysSpread) or sp.spread, 0, 1)
                 sr.Enabled = true
+
+                -- Add subtle golden atmospheric glare so Roblox sun shafts visibly shimmer across the sky!
+                if not Config.RemoveFog then
+                    local existingAtmo = Lighting:FindFirstChildOfClass("Atmosphere")
+                    if existingAtmo and existingAtmo ~= Visuals.managedSunAtmo then
+                        if not OriginalState.Atmospheres[existingAtmo] then
+                            OriginalState.Atmospheres[existingAtmo] = {
+                                Density = existingAtmo.Density, Haze = existingAtmo.Haze,
+                                Offset = existingAtmo.Offset, Glare = existingAtmo.Glare,
+                            }
+                        end
+                        existingAtmo.Glare = M.max(existingAtmo.Glare, sp.glare)
+                        existingAtmo.Haze = M.max(existingAtmo.Haze, sp.haze)
+                    else
+                        local sa = Visuals.managedSunAtmo
+                        if not (sa and sa.Parent == Lighting) then
+                            if sa then pcall(function() sa:Destroy() end) end
+                            sa = Instance.new("Atmosphere")
+                            sa.Name = "YuiSunAtmo"
+                            sa.Parent = Lighting
+                            Visuals.managedSunAtmo = sa
+                        end
+                        sa.Density = 0.22
+                        sa.Offset = 0.25
+                        sa.Color = Color3.fromRGB(255, 224, 186)
+                        sa.Decay = Color3.fromRGB(168, 118, 92)
+                        sa.Glare = sp.glare
+                        sa.Haze = sp.haze
+                    end
+                end
             end)
+            writeManagedLightingPropsNow()
         else
             if Visuals.managedSunRays then
                 pcall(function() Visuals.managedSunRays:Destroy() end)
                 Visuals.managedSunRays = nil
             end
+            if Visuals.managedSunAtmo then
+                pcall(function() Visuals.managedSunAtmo:Destroy() end)
+                Visuals.managedSunAtmo = nil
+            end
+            writingLighting = true
+            pcall(function()
+                Lighting.ClockTime = OriginalState.ClockTime
+                if not Config.RemoveFog and not Config.FPSBoost then
+                    for atmo, d in pairs(OriginalState.Atmospheres) do
+                        if atmo and atmo.Parent then
+                            atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare
+                        end
+                    end
+                end
+            end)
+            writingLighting = false
             for ch, orig in pairs(origSunRaysBackup) do
                 pcall(function()
                     if ch and ch.Parent then
@@ -10977,11 +11264,13 @@ local Visuals = {}
                 origSunRaysBackup[ch] = nil
             end
         end
+        syncLightingGuardConn()
     end
 
     function Visuals.applyBloom(on)
         local enable = (on == true) and Config.Active
         if enable then
+            local bp = getBloomPresetObj()
             pcall(function()
                 for _, ch in ipairs(Lighting:GetChildren()) do
                     if ch:IsA("BloomEffect") and ch ~= Visuals.managedBloom then
@@ -10999,15 +11288,33 @@ local Visuals = {}
                     bl.Parent = Lighting
                     Visuals.managedBloom = bl
                 end
-                bl.Intensity = M.clamp(tonumber(Config.BloomIntensity) or 0.65, 0, 5)
-                bl.Size = M.clamp(tonumber(Config.BloomSize) or 24, 0, 56)
-                bl.Threshold = M.clamp(tonumber(Config.BloomThreshold) or 0.95, 0, 4)
+                bl.Intensity = M.clamp(tonumber(Config.BloomIntensity) or bp.intensity, 0, 5)
+                bl.Size = M.clamp(tonumber(Config.BloomSize) or bp.size, 0, 56)
+                bl.Threshold = M.clamp(tonumber(Config.BloomThreshold) or bp.threshold, 0, 4)
                 bl.Enabled = true
+
+                -- Companion HDR highlight pop so bloom glow looks lush & silky instead of flat!
+                local bcc = Visuals.managedBloomCC
+                if not (bcc and bcc.Parent == Lighting) then
+                    if bcc then pcall(function() bcc:Destroy() end) end
+                    bcc = Instance.new("ColorCorrectionEffect")
+                    bcc.Name = "YuiBloomCC"
+                    bcc.Parent = Lighting
+                    Visuals.managedBloomCC = bcc
+                end
+                bcc.Brightness = bp.ccBright
+                bcc.Saturation = bp.ccSat
+                bcc.Contrast = 0.05
+                bcc.Enabled = true
             end)
         else
             if Visuals.managedBloom then
                 pcall(function() Visuals.managedBloom:Destroy() end)
                 Visuals.managedBloom = nil
+            end
+            if Visuals.managedBloomCC then
+                pcall(function() Visuals.managedBloomCC:Destroy() end)
+                Visuals.managedBloomCC = nil
             end
             for ch, orig in pairs(origBloomBackup) do
                 pcall(function()
@@ -11232,7 +11539,11 @@ end)()
         local isTex = (not isPart) and (inst:IsA("Decal") or inst:IsA("Texture"))
         local isVfx = (not isPart and not isTex) and (inst:IsA("ParticleEmitter") or inst:IsA("Trail") or inst:IsA("Smoke") or inst:IsA("Fire") or inst:IsA("Sparkles") or inst:IsA("Beam") or inst:IsA("PostEffect"))
         if not (isPart or isTex or isVfx) then return end
-        if (Config.SunRaysEnabled and inst == Visuals.managedSunRays) or (Config.BloomEnabled and inst == Visuals.managedBloom) then return end
+        if (Config.SunRaysEnabled and (inst == Visuals.managedSunRays or inst == Visuals.managedSunAtmo))
+            or (Config.BloomEnabled and (inst == Visuals.managedBloom or inst == Visuals.managedBloomCC))
+            or (Config.AmbientLightEnabled and inst == Visuals.managedAmbientCC) then
+            return
+        end
         local model = inst:FindFirstAncestorOfClass("Model")
         if model and model:FindFirstChildOfClass("Humanoid") then return end
         if isPart then
@@ -14890,73 +15201,122 @@ local UIBuilders = {}
             else if Player.Character then Visuals.removeHeadless(Player.Character) end end
         end)
 
-        -- Client Lighting Visuals: Ambient Light, Sun Rays & Bloom
-        createStatusLabel(P, "Client Lighting Visuals (Ambient Light, Sun Rays & Bloom)", Theme.SakuraSoft, true, 9)
-        createToggle(P, "Visual", "💡 Ambient Light", "AmbientLightEnabled", nil, function(on)
+        -- Shader-Grade Client Lighting Visuals: Ambient Light, Sun Rays & Bloom
+        createStatusLabel(P, "Shader-Grade Lighting (Ambient Light · Sun Rays · Bloom)", Theme.SakuraSoft, true, 9)
+
+        local function makePresetStrip(presets, cfgKey, onPick)
+            local row = UILib.new("Frame", {
+                Size = UDim2.new(1, -6, 0, 24), BackgroundTransparency = 1, LayoutOrder = nextOrder(), ZIndex = 4,
+            }, P)
+            UILib.new("UIListLayout", {
+                FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4),
+                HorizontalAlignment = Enum.HorizontalAlignment.Left, VerticalAlignment = Enum.VerticalAlignment.Center,
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }, row)
+            local btns = {}
+            local function refresh()
+                for pName, b in pairs(btns) do
+                    local isSel = (Config[cfgKey] == pName)
+                    b.BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(32, 24, 48)
+                    b.TextColor3 = isSel and Theme.Text or Theme.Muted
+                end
+            end
+            local n = #presets
+            for idx, preset in ipairs(presets) do
+                local pb = UILib.new("TextButton", {
+                    Size = UDim2.new(1 / n, -4, 0, 21), BackgroundColor3 = Color3.fromRGB(32, 24, 48),
+                    Text = preset.name, TextColor3 = Theme.Muted, Font = Enum.Font.GothamBold, TextSize = 8,
+                    LayoutOrder = idx, ZIndex = 5,
+                }, row)
+                UILib.corner(pb, UDim.new(0, 5)); UILib.attachPressSpring(pb)
+                btns[preset.name] = pb
+                pb.MouseButton1Click:Connect(function()
+                    Core.playMeowSFX()
+                    Config[cfgKey] = preset.name
+                    refresh()
+                    if onPick then onPick(preset) end
+                end)
+            end
+            refresh()
+            return refresh
+        end
+
+        createToggle(P, "Visual", "💡 Ambient Light (Shader Grade)", "AmbientLightEnabled", nil, function(on)
             Visuals.applyAmbientLight(on)
         end)
-
-        local ambPresetRow = UILib.new("Frame", {
-            Size = UDim2.new(1, -6, 0, 24), BackgroundTransparency = 1, LayoutOrder = nextOrder(), ZIndex = 4,
-        }, P)
-        UILib.new("UIListLayout", {
-            FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4),
-            HorizontalAlignment = Enum.HorizontalAlignment.Left, VerticalAlignment = Enum.VerticalAlignment.Center,
-            SortOrder = Enum.SortOrder.LayoutOrder,
-        }, ambPresetRow)
-        local ambBtns = {}
-        local function refreshAmbPresetBtns()
-            for pName, b in pairs(ambBtns) do
-                local isSel = (Config.AmbientPreset == pName)
-                b.BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(32, 24, 48)
-                b.TextColor3 = isSel and Theme.Text or Theme.Muted
-            end
-        end
-        local pCount = #Visuals.AMBIENT_PRESETS
-        for idx, preset in ipairs(Visuals.AMBIENT_PRESETS) do
-            local pb = UILib.new("TextButton", {
-                Size = UDim2.new(1 / pCount, -4, 0, 21), BackgroundColor3 = Color3.fromRGB(32, 24, 48),
-                Text = preset.name, TextColor3 = Theme.Muted, Font = Enum.Font.GothamBold, TextSize = 8,
-                LayoutOrder = idx, ZIndex = 5,
-            }, ambPresetRow)
-            UILib.corner(pb, UDim.new(0, 5)); UILib.attachPressSpring(pb)
-            ambBtns[preset.name] = pb
-            pb.MouseButton1Click:Connect(function()
-                Core.playMeowSFX()
-                Config.AmbientPreset = preset.name
-                refreshAmbPresetBtns()
-                if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
-            end)
-        end
-        refreshAmbPresetBtns()
-
-        createNumberInput(P, "Ambient Brightness (0-10)", "AmbientBrightness", 0, 10, false, function()
+        local ambBrBox, ambDiffBox, ambConBox, ambSatBox, ambExpBox
+        makePresetStrip(Visuals.AMBIENT_PRESETS, "AmbientPreset", function(preset)
+            Config.AmbientBrightness = preset.brightness
+            Config.AmbientDiffuse = preset.diffuse
+            Config.AmbientContrast = preset.contrast
+            Config.AmbientSaturation = preset.saturation
+            Config.AmbientExposure = preset.exposure
+            if ambBrBox then ambBrBox.Text = tostring(preset.brightness) end
+            if ambDiffBox then ambDiffBox.Text = tostring(preset.diffuse) end
+            if ambConBox then ambConBox.Text = tostring(preset.contrast) end
+            if ambSatBox then ambSatBox.Text = tostring(preset.saturation) end
+            if ambExpBox then ambExpBox.Text = tostring(preset.exposure) end
             if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
         end)
-        createNumberInput(P, "Ambient Diffuse Scale (0-2)", "AmbientDiffuse", 0, 2, false, function()
+        ambBrBox = createNumberInput(P, "Ambient Brightness (0-10)", "AmbientBrightness", 0, 10, false, function()
+            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
+        end)
+        ambDiffBox = createNumberInput(P, "Ambient Diffuse / Specular (0-2)", "AmbientDiffuse", 0, 2, false, function()
+            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
+        end)
+        ambConBox = createNumberInput(P, "Color Contrast (0-1)", "AmbientContrast", 0, 1, false, function()
+            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
+        end)
+        ambSatBox = createNumberInput(P, "Color Saturation (0-1)", "AmbientSaturation", 0, 1, false, function()
+            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
+        end)
+        ambExpBox = createNumberInput(P, "Exposure Boost (0-3)", "AmbientExposure", 0, 3, false, function()
             if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
         end)
 
-        createToggle(P, "Visual", "☀️ Sun Rays", "SunRaysEnabled", nil, function(on)
+        createToggle(P, "Visual", "☀️ Sun Rays (God-Rays + Glare)", "SunRaysEnabled", nil, function(on)
             Visuals.applySunRays(on)
         end)
-        createNumberInput(P, "Sun Rays Intensity (0-1)", "SunRaysIntensity", 0, 1, false, function()
+        local srIntBox, srSprBox, srClkBox
+        makePresetStrip(Visuals.SUNRAY_PRESETS, "SunRaysPreset", function(preset)
+            Config.SunRaysIntensity = preset.intensity
+            Config.SunRaysSpread = preset.spread
+            Config.SunRaysClockTime = preset.clock
+            if srIntBox then srIntBox.Text = tostring(preset.intensity) end
+            if srSprBox then srSprBox.Text = tostring(preset.spread) end
+            if srClkBox then srClkBox.Text = tostring(preset.clock) end
             if Config.SunRaysEnabled then Visuals.applySunRays(true) end
         end)
-        createNumberInput(P, "Sun Rays Spread (0-1)", "SunRaysSpread", 0, 1, false, function()
+        srIntBox = createNumberInput(P, "Sun Rays Intensity (0-1)", "SunRaysIntensity", 0, 1, false, function()
+            if Config.SunRaysEnabled then Visuals.applySunRays(true) end
+        end)
+        srSprBox = createNumberInput(P, "Sun Rays Spread (0-1)", "SunRaysSpread", 0, 1, false, function()
+            if Config.SunRaysEnabled then Visuals.applySunRays(true) end
+        end)
+        srClkBox = createNumberInput(P, "Sun Angle ClockTime (0=Map, 17.1=Gold)", "SunRaysClockTime", 0, 24, false, function()
             if Config.SunRaysEnabled then Visuals.applySunRays(true) end
         end)
 
-        createToggle(P, "Visual", "✨ Bloom", "BloomEnabled", nil, function(on)
+        createToggle(P, "Visual", "✨ Bloom (Studio HDR Glow)", "BloomEnabled", nil, function(on)
             Visuals.applyBloom(on)
         end)
-        createNumberInput(P, "Bloom Intensity (0-5)", "BloomIntensity", 0, 5, false, function()
+        local blIntBox, blSizeBox, blThrBox
+        makePresetStrip(Visuals.BLOOM_PRESETS, "BloomPreset", function(preset)
+            Config.BloomIntensity = preset.intensity
+            Config.BloomSize = preset.size
+            Config.BloomThreshold = preset.threshold
+            if blIntBox then blIntBox.Text = tostring(preset.intensity) end
+            if blSizeBox then blSizeBox.Text = tostring(preset.size) end
+            if blThrBox then blThrBox.Text = tostring(preset.threshold) end
             if Config.BloomEnabled then Visuals.applyBloom(true) end
         end)
-        createNumberInput(P, "Bloom Size (0-56)", "BloomSize", 0, 56, false, function()
+        blIntBox = createNumberInput(P, "Bloom Intensity (0-5)", "BloomIntensity", 0, 5, false, function()
             if Config.BloomEnabled then Visuals.applyBloom(true) end
         end)
-        createNumberInput(P, "Bloom Threshold (0-4)", "BloomThreshold", 0, 4, false, function()
+        blSizeBox = createNumberInput(P, "Bloom Size (0-56)", "BloomSize", 0, 56, false, function()
+            if Config.BloomEnabled then Visuals.applyBloom(true) end
+        end)
+        blThrBox = createNumberInput(P, "Bloom Threshold (0-4 · Lower=More Glow)", "BloomThreshold", 0, 4, false, function()
             if Config.BloomEnabled then Visuals.applyBloom(true) end
         end)
     end
@@ -15383,7 +15743,7 @@ local function startLoops()
         -- Auto Boss VFX FPS Shield: instantly mute lag-inducing particles/fire/trails/lights spawned during boss fights!
         if Config.AutoKillBoss and BossEngine.currentBossModel then
             local cn = d.ClassName
-            if cn == "ParticleEmitter" or cn == "Trail" or cn == "Fire" or cn == "Smoke"
+            if cn == "ParticleEmitter" or cn == "Beam" or cn == "Trail" or cn == "Fire" or cn == "Smoke"
                 or cn == "Sparkles" or cn == "PointLight" or cn == "SpotLight" or cn == "SurfaceLight" then
                 local myChar = Player.Character
                 if not (myChar and d:IsDescendantOf(myChar)) then
@@ -16937,7 +17297,10 @@ local function resetAllFeaturesToNormal()
         Lighting.GlobalShadows = OriginalState.GlobalShadows; Lighting.FogStart = OriginalState.FogStart
         Lighting.FogEnd = OriginalState.FogEnd; Lighting.Brightness = OriginalState.Brightness
         Lighting.ClockTime = OriginalState.ClockTime; Lighting.OutdoorAmbient = OriginalState.OutdoorAmbient
-        Lighting.Ambient = OriginalState.Ambient; Lighting.EnvironmentDiffuseScale = OriginalState.EnvironmentDiffuseScale
+        Lighting.Ambient = OriginalState.Ambient
+        Lighting.ColorShift_Top = OriginalState.ColorShift_Top; Lighting.ColorShift_Bottom = OriginalState.ColorShift_Bottom
+        Lighting.ExposureCompensation = OriginalState.ExposureCompensation; Lighting.ShadowSoftness = OriginalState.ShadowSoftness
+        Lighting.EnvironmentDiffuseScale = OriginalState.EnvironmentDiffuseScale
         Lighting.EnvironmentSpecularScale = OriginalState.EnvironmentSpecularScale
         for atmo, d in pairs(OriginalState.Atmospheres) do
             if atmo and atmo.Parent then atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare end
