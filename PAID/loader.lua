@@ -393,6 +393,8 @@ local DefaultConfig = {
     FreezeCharacter = false,
 
     AutoKillBoss = false,
+    AutoNormalBossPriority = false,
+    SelectedNormalBoss = "All Beach Bosses (Auto)",
     SelectedBoss = "Common Boss",
     SelectedChristmasBosses = {},
 
@@ -1169,12 +1171,13 @@ local UILib = {}
 
     function UILib.createControlFactory(Setters, nextOrder)
         local function createStatusLabel(parent, text, color, isHeader, fontSize)
+            local fSz = fontSize or 10
             return UILib.new("TextLabel", {
-                Size = UDim2.new(1, -4, 0, 15), BackgroundTransparency = 1, Text = text, TextColor3 = color or Theme.Text,
-                Font = isHeader and Enum.Font.GothamBold or Enum.Font.GothamMedium, TextSize = fontSize or 10,
-                TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-                TextWrapped = true, AutomaticSize = Enum.AutomaticSize.Y, ClipsDescendants = true,
-                LayoutOrder = nextOrder(), ZIndex = 4,
+                Size = UDim2.new(1, -4, 0, M.max(14, fSz + 5)), BackgroundTransparency = 1, Text = text, TextColor3 = color or Theme.Text,
+                Font = isHeader and Enum.Font.GothamBold or Enum.Font.GothamMedium, TextSize = fSz,
+                TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+                TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd, AutomaticSize = Enum.AutomaticSize.None,
+                ClipsDescendants = true, LayoutOrder = nextOrder(), ZIndex = 4,
             }, parent)
         end
 
@@ -1537,6 +1540,7 @@ local Remotes = {
     questRemotes = {},
     dailyRemotes = {},
     chestRemotes = {},
+    keyDropRemotes = {},
     genericRewardRemotes = {},
     timeRewardRemotes = {},
     wheelRemotes = {},
@@ -1913,6 +1917,11 @@ local Remotes = {
         if n:find("quest") or pLow:find("quest") then return "quest" end
         if n:find("daily") or pLow:find("daily") or n:find("streak") or n:find("login") or n:find("calendar") or n:find("dayreward") then return "daily" end
         if n:find("chest") then return "chest" end
+        if n:find("key", 1, true) or n:find("wanderer", 1, true) or n:find("pickup", 1, true) or n:find("drop", 1, true) then
+            if not (n:find("keyboard") or n:find("keybind") or n:find("hotkey") or n:find("dropdown")) then
+                return "keydrop"
+            end
+        end
         if n:find("freegift") or n:find("playtime") or n:find("timegift") or n:find("timereward") or n:find("freereward")
             or n:find("online") or n:find("session") or n:find("present")
             or pLow:find("freegift") or pLow:find("playtime") or pLow:find("timegift") or pLow:find("timereward")
@@ -2070,11 +2079,11 @@ local Remotes = {
         Remotes.lastScan = now
         Core.evaluateMuscleScope(false)
 
-        local qList, dList, chList, gList, tList, wList = {}, {}, {}, {}, {}, {}
+        local qList, dList, chList, kdList, gList, tList, wList = {}, {}, {}, {}, {}, {}, {}
         local buckets = {
             mCandidates = {}, rCandidates = {}, cList = {}, pList = {}, arSetList = {},
-            qList = qList, dList = dList, chList = chList, gList = gList, tList = tList, wList = wList,
-            rewardMap = {quest = qList, daily = dList, chest = chList, time = tList, generic = gList, wheel = wList},
+            qList = qList, dList = dList, chList = chList, kdList = kdList, gList = gList, tList = tList, wList = wList,
+            rewardMap = {quest = qList, daily = dList, chest = chList, keydrop = kdList, time = tList, generic = gList, wheel = wList},
             audited = 0,
         }
         local seen = {}
@@ -2145,7 +2154,7 @@ local Remotes = {
         end)
         Remotes.autoRebirthSettingRemotes = buckets.arSetList
         Remotes.questRemotes = qList; Remotes.dailyRemotes = dList
-        Remotes.chestRemotes = chList; Remotes.genericRewardRemotes = gList
+        Remotes.chestRemotes = chList; Remotes.keyDropRemotes = kdList; Remotes.genericRewardRemotes = gList
         Remotes.timeRewardRemotes = tList; Remotes.wheelRemotes = wList
         Remotes.wheelChanceItems = wheelChanceList
 
@@ -6567,19 +6576,22 @@ local BossEngine = {
                     and type(Config.SelectedChristmasBosses) == "table"
                     and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true))
             and not (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
+        local onlyAutoPunch = (Config.AutoPunch and not Config.AutoKillBoss and not force)
         -- DescendantAdded catches newly spawned Wanderer/Boss models in O(1)! Keep polling ultra-light!
-        local scanMinInt = hasLockedBoss and 6.0 or (Config.AutoKillBoss and 2.4 or (Config.AutoPunch and 2.5 or 4.0))
+        local scanMinInt = onlyAutoPunch and 4.5 or (hasLockedBoss and 6.5 or (Config.AutoKillBoss and 2.8 or 4.5))
         if not force and (now - Combat.lastTargetScan < scanMinInt) then return end
         Combat.lastTargetScan = now
 
-        if not hasLockedBoss then
-            scanFastRealBossSources()
-        elseif watchWandererSpawn then
-            -- ONLY check lightweight Wanderer tags/folders (NEVER re-walk all 20 arena/map folders mid-fight!)
-            scanWandererOnlyFast()
+        if not onlyAutoPunch then
+            if not hasLockedBoss then
+                scanFastRealBossSources()
+            elseif watchWandererSpawn then
+                -- ONLY check lightweight Wanderer tags/folders (NEVER re-walk all 20 arena/map folders mid-fight!)
+                scanWandererOnlyFast()
+            end
         end
 
-        local deepInt = Config.AutoKillBoss and (hasLockedBoss and 45.0 or ((#Combat.bossTargets == 0) and 6.0 or 20.0)) or (Config.AutoPunch and 15.0 or 20.0)
+        local deepInt = onlyAutoPunch and 30.0 or (Config.AutoKillBoss and (hasLockedBoss and 60.0 or ((#Combat.bossTargets == 0) and 8.0 or 24.0)) or 25.0)
         local needDeep = force or (now - Combat.lastDeepScan >= deepInt)
         local skipRocks = (Config.AutoKillBoss == true)
         local skipBossWalk = (not Config.AutoKillBoss and Config.AutoPunch and not force)
@@ -6704,6 +6716,7 @@ local BossEngine = {
         end
 
         local rawBosses = {}
+        if not onlyAutoPunch then
         for model in pairs(Combat.candidateBossModels) do
             if not (model and model.Parent) or isExcludedModel(model) then
                 Combat.candidateBossModels[model] = nil
@@ -6762,8 +6775,9 @@ local BossEngine = {
             end
         end
 
+        end -- end not onlyAutoPunch
         -- Deduplicate nested parent/child boss models AND duplicate same-position/same-name proxies!
-        local bosses = {}
+        local bosses = onlyAutoPunch and Combat.bossTargets or {}
         table.sort(rawBosses, function(a, b)
             if a.priScore ~= b.priScore then return a.priScore > b.priScore end
             return a.dist < b.dist
@@ -6803,10 +6817,39 @@ local BossEngine = {
 
     local lastActivate = 0
     local cachedDirectMe = nil
+    local cachedStrikeChar, cachedStrikeHum, cachedStrikeRoot = nil, nil, nil
+    function Combat.clearAllCaches()
+        cachedBossHitParts = setmetatable({}, {__mode = "k"})
+        cachedBossTags = setmetatable({}, {__mode = "k"})
+        cachedBossResolved = setmetatable({}, {__mode = "k"})
+        cachedBossHpRef = setmetatable({}, {__mode = "k"})
+        cachedBossHpSnap = setmetatable({}, {__mode = "k"})
+        cachedBossHpMissT = setmetatable({}, {__mode = "k"})
+        excludedModelCache = setmetatable({}, {__mode = "k"})
+        cachedBodyStats = setmetatable({}, {__mode = "k"})
+        cachedExtMeta, lastExtMetaScan = "", -100
+        cachedGuiBarLbl, lastGuiBarScan, cachedGuiBarHp, cachedGuiBarMax = nil, -100, 0, 0
+        cachedStrikeChar, cachedStrikeHum, cachedStrikeRoot = nil, nil, nil
+        cachedDirectMe = nil
+        Combat.adorneeGuiByModel = setmetatable({}, {__mode = "k"})
+        for m in pairs(Combat.candidateBossModels) do
+            if not (m and m.Parent) then Combat.candidateBossModels[m] = nil end
+        end
+        Combat.rockTargets = {}
+        Combat.playerTargets = {}
+        Combat.lastTargetScan = -100
+        Combat.lastDeepScan = -100
+    end
+
     function Combat.executeStrike(isRightHand, touchCount, skipAnim, focusBoss)
         local char = Player.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not char then return false end
+        if cachedStrikeChar ~= char or not (cachedStrikeHum and cachedStrikeHum.Parent == char and cachedStrikeRoot and cachedStrikeRoot.Parent == char) then
+            cachedStrikeChar = char
+            cachedStrikeHum = char:FindFirstChildOfClass("Humanoid")
+            cachedStrikeRoot = char:FindFirstChild("HumanoidRootPart")
+        end
+        local hum, root = cachedStrikeHum, cachedStrikeRoot
         if not (hum and hum.Health > 0 and root) then return false end
 
         local handArg = isRightHand and "rightHand" or "leftHand"
@@ -6824,8 +6867,8 @@ local BossEngine = {
                 if tool.Parent ~= char then pcall(function() tool.Parent = char end) end
             end
             local now = M.clock()
-            -- When muscleEvent is present, keep tool:Activate() light (0.35s) so client Punch LocalScript doesn't flood sounds/VFX/animations!
-            local actCd = (focusBoss and m) and 0.35 or (focusBoss and 0.16 or 0.12)
+            -- When muscleEvent is present, throttle tool:Activate() to 0.35s for BOTH Boss & AutoPunch (eliminates client Punch LocalScript VFX/audio lag!)
+            local actCd = m and 0.35 or (focusBoss and 0.16 or 0.14)
             if now - lastActivate >= actCd then
                 lastActivate = now
                 pcall(tool.Activate, tool)
@@ -7017,23 +7060,32 @@ local BossEngine = {
     end
 
     function BossEngine.getSelectedBossDisplayText()
+        local baseTxt
         if Config.SelectedBoss == "Christmas Multi" then
             local list = BossEngine.getSelectedChristmasList()
-            if #list == 0 then return "Christmas (None)" end
-            if #list == 1 then return list[1].label end
-            local names = {}
-            for i = 1, M.min(#list, 2) do
-                names[i] = list[i].label
-                    :gsub(" Commander", "")
-                    :gsub(" Warlord", "")
-                    :gsub(" Wanderer", "")
-                    :gsub(" Crusher", "")
-                    :gsub(" Titan", "")
+            if #list == 0 then baseTxt = "Christmas (None)"
+            elseif #list == 1 then baseTxt = list[1].label
+            else
+                local names = {}
+                for i = 1, M.min(#list, 2) do
+                    names[i] = list[i].label
+                        :gsub(" Commander", "")
+                        :gsub(" Warlord", "")
+                        :gsub(" Wanderer", "")
+                        :gsub(" Crusher", "")
+                        :gsub(" Titan", "")
+                end
+                local extra = (#list > 2) and M.fmtStr(" +%d", #list - 2) or ""
+                baseTxt = M.fmtStr("Xmas (%d): %s%s", #list, table.concat(names, ", "), extra)
             end
-            local extra = (#list > 2) and M.fmtStr(" +%d", #list - 2) or ""
-            return M.fmtStr("Xmas (%d): %s%s", #list, table.concat(names, ", "), extra)
+        else
+            baseTxt = tostring(Config.SelectedBoss or "Common Boss")
         end
-        return tostring(Config.SelectedBoss or "Common Boss")
+        if Config.AutoNormalBossPriority and BossEngine.isChristmasSelectionActive() then
+            local nb = tostring(Config.SelectedNormalBoss or "All Beach Bosses (Auto)"):gsub(" Bosses %(Auto%)", " Auto"):gsub(" Boss", "")
+            return baseTxt .. " + 🏖️" .. nb
+        end
+        return baseTxt
     end
 
     local function getSelectedBossOption()
@@ -7205,26 +7257,71 @@ local BossEngine = {
         return false
     end
 
+    local function findPriorityBeachBossObj()
+        if not Config.AutoNormalBossPriority then return nil end
+        local nLabel = tostring(Config.SelectedNormalBoss or "All Beach Bosses (Auto)")
+        local nOpt = nil
+        for _, opt in ipairs(BossEngine.BEACH_OPTIONS) do
+            if opt.label == nLabel then nOpt = opt; break end
+        end
+        nOpt = nOpt or BossEngine.BEACH_OPTIONS[#BossEngine.BEACH_OPTIONS]
+        local nKeys = nOpt.keys or {"*"}
+        local nTier = nOpt.tier
+        if nKeys[1] == "*" and shouldSkipBeachOnHop() then return nil end
+
+        local bestB, bestDist = nil, 1e9
+        for _, b in ipairs(Combat.bossTargets) do
+            if b and b.model and b.model.Parent and b.part and b.part.Parent
+                and not BossEngine.countedDead[b.model]
+                and (b.category or "beach") == "beach" then
+                local matched = false
+                if nKeys[1] == "*" then
+                    matched = true
+                elseif nTier and b.tierWord and b.tierWord:lower() == nTier then
+                    matched = true
+                else
+                    for _, kw in ipairs(nKeys) do
+                        if kw:sub(1, 1) == "%" then
+                            if b.searchTag and b.searchTag:find(kw) then matched = true; break end
+                        elseif b.searchTag and b.searchTag:find(kw, 1, true) then
+                            matched = true; break
+                        end
+                    end
+                end
+                if matched then
+                    local _, bHP, bMax, bPend = readBossHealth(b.model, b.bodyStats)
+                    if bPend or (bMax > 0 and bHP > 0) then
+                        b.hp = bHP; b.maxHp = bMax; b.hpPending = bPend
+                        local d = tonumber(b.dist) or 1e9
+                        if b.model == BossEngine.lockedAutoModel or d < bestDist then
+                            bestDist = (b.model == BossEngine.lockedAutoModel) and -1 or d
+                            bestB = b
+                        end
+                    end
+                end
+            end
+        end
+        return bestB
+    end
+
     local function getSelectedBossObj()
         local selOpt = getSelectedBossOption()
         local isMultiXmas = (selOpt and selOpt.isMulti == true)
         local multiXmasList = isMultiXmas and BossEngine.getSelectedChristmasList() or nil
-        if isMultiXmas and #multiXmasList == 0 then
-            BossEngine.lockedAutoModel = nil
-            BossEngine.lockedAutoObj = nil
-            return nil
-        end
 
         local wantCategory = (selOpt and selOpt.category) or "beach"
         local keys = (selOpt and selOpt.keys) or {"common"}
         local wantTier = selOpt and selOpt.tier
         local wantXmasId = selOpt and selOpt.xmasId
 
-        -- TOP-PRIORITY OVERRIDE FOR GINGERBREAD WANDERER (in All Christmas Auto OR Multi-Select when Wanderer is checked):
-        local wantWandererPriority = (wantCategory == "christmas") and (
-            (not isMultiXmas and keys[1] == "*")
+        -- ============================================================
+        -- PRIORITY TIER #1 (ABSOLUTE HIGHEST): GINGERBREAD WANDERER!
+        -- Overrides BOTH Normal/Beach Boss AND all Christmas Event Bosses the instant it spawns!
+        -- ============================================================
+        local wantWandererPriority = (Config.SelectedBoss == "Gingerbread Wanderer")
+            or (wantCategory == "christmas" and not isMultiXmas and keys[1] == "*")
             or (isMultiXmas and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
-        )
+            or (Config.AutoNormalBossPriority and type(Config.SelectedChristmasBosses) == "table" and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true)
         if wantWandererPriority then
             local bestWand, bestWandDist = nil, 1e9
             for _, b in ipairs(Combat.bossTargets) do
@@ -7249,9 +7346,28 @@ local BossEngine = {
             end
         end
 
-        -- STRICT PERSISTENT TARGET LOCK:
-        -- Once Auto Boss targets a boss (e.g., Cookie Crusher), STAY LOCKED on that exact boss
-        -- until it is dead or despawned — NEVER switch mid-fight between regular bosses!
+        -- ============================================================
+        -- PRIORITY TIER #2: AUTO NORMAL / BEACH BOSS PRIORITY (when toggle ON)!
+        -- Immediately switches to kill any spawned Normal/Beach Boss, then returns to Christmas bosses!
+        -- ============================================================
+        if Config.AutoNormalBossPriority then
+            local priBeach = findPriorityBeachBossObj()
+            if priBeach then
+                BossEngine.lockedAutoModel = priBeach.model
+                BossEngine.lockedAutoObj = priBeach
+                return priBeach
+            end
+        end
+
+        if isMultiXmas and #multiXmasList == 0 then
+            BossEngine.lockedAutoModel = nil
+            BossEngine.lockedAutoObj = nil
+            return nil
+        end
+
+        -- ============================================================
+        -- PRIORITY TIER #3: PERSISTENT TARGET LOCK ON REGULAR SELECTED BOSS
+        -- ============================================================
         local lockedModel = BossEngine.lockedAutoModel
         if lockedModel and lockedModel.Parent and not BossEngine.countedDead[lockedModel] then
             local foundInList = nil
@@ -7986,8 +8102,8 @@ local BossEngine = {
     local function suppressChristmasArenaVfxChunked(target, now)
         if not (target and target.category == "christmas" and target.part and target.part.Parent) then return end
         local pos = target.part.Position
-        if BossEngine.xmasVfxLastSweepPos and (pos - BossEngine.xmasVfxLastSweepPos).Magnitude < 160
-            and (now - (BossEngine.xmasVfxLastSweepT or -100)) < 30.0 then
+        if BossEngine.xmasVfxLastSweepPos and (pos - BossEngine.xmasVfxLastSweepPos).Magnitude < 320
+            and (now - (BossEngine.xmasVfxLastSweepT or -100)) < 90.0 then
             return
         end
         BossEngine.xmasVfxLastSweepPos = pos
@@ -8763,6 +8879,10 @@ local BossEngine = {
     end
 
     local function isViewOnlyPromptOrChest(ch)
+        if not ch then return false end
+        local nowV = M.clock()
+        local cv = chestViewCache[ch]
+        if cv and (nowV - cv.t) < 4.0 then return cv.v end
         local nl = ch.Name:lower()
         local nameHasOpen = (nl:find("open") or nl:find("claim") or nl:find("collect")) ~= nil
         if (nl:find("view") or nl:find("preview") or nl:find("showcase")) and not nameHasOpen then
@@ -8786,7 +8906,9 @@ local BossEngine = {
                 end
             end
         end
-        return hasView and not hasOpen
+        local resV = hasView and not hasOpen
+        chestViewCache[ch] = {v = resV, t = nowV}
+        return resV
     end
 
     local function isPromptCollectable(pp)
@@ -8820,28 +8942,39 @@ local BossEngine = {
             or (nl:find("northstar", 1, true) and nl:find("vault", 1, true))) ~= nil
     end
 
+    local chestViewCache = setmetatable({}, {__mode = "k"})
+    local chestStateCache = setmetatable({}, {__mode = "k"})
+    local chestSeedStarted = false
+
     local function isWandererKeyDropObj(inst, nameLow)
         if not inst then return false end
         if BossEngine.recentDroppedRewards[inst] and BossEngine.recentDroppedRewards[inst].isWandererDrop then
             return true
         end
         local nl = nameLow or inst.Name:lower()
+        local parL = (inst.Parent and inst.Parent ~= workspace and inst.Parent.Name or ""):lower()
+        local both = nl .. " " .. parL
         if isPermanentXmasBossChestName(nl) or nl:find("house", 1, true) or nl:find("door", 1, true)
             or nl:find("shop", 1, true) or nl:find("sign", 1, true) or nl:find("tree", 1, true)
             or nl:find("bench", 1, true) or nl:find("machine", 1, true) or nl:find("portal", 1, true) then
             return false
         end
-        if nl:find("%f[%a]key%f[%A]") or nl:find("keydrop", 1, true) or nl:find("normalkey", 1, true)
-            or nl:find("goldenkey", 1, true) or nl:find("wanderer", 1, true)
-            or (nl:find("gingerbread", 1, true) and (nl:find("drop", 1, true) or nl:find("gift", 1, true) or nl:find("present", 1, true) or nl:find("reward", 1, true) or nl:find("bag", 1, true) or nl:find("loot", 1, true) or nl:find("pickup", 1, true) or nl:find("chest", 1, true)))
-            or nl:find("rewarddrop", 1, true) or nl:find("lootdrop", 1, true) or nl:find("giftdrop", 1, true) or nl:find("pickup", 1, true) then
+        if both:find("normalkey", 1, true) or both:find("normal key", 1, true) or both:find("normal_key", 1, true)
+            or both:find("specialkey", 1, true) or both:find("special key", 1, true) or both:find("special_key", 1, true)
+            or both:find("goldenkey", 1, true) or both:find("golden key", 1, true) or both:find("keydrop", 1, true)
+            or nl:find("key", 1, true) or parL:find("key", 1, true)
+            or both:find("wanderer", 1, true) or both:find("rewarddrop", 1, true) or both:find("lootdrop", 1, true)
+            or both:find("giftdrop", 1, true) or both:find("pickup", 1, true)
+            or (both:find("gingerbread", 1, true) and (both:find("drop", 1, true) or both:find("gift", 1, true) or both:find("present", 1, true) or both:find("reward", 1, true) or both:find("bag", 1, true) or both:find("loot", 1, true) or both:find("chest", 1, true) or both:find("box", 1, true) or both:find("key", 1, true)))
+            or (both:find("special", 1, true) and (both:find("drop", 1, true) or both:find("gift", 1, true) or both:find("present", 1, true) or both:find("reward", 1, true) or both:find("chest", 1, true) or both:find("box", 1, true))) then
             return true
         end
         if inst:IsA("Model") or inst:IsA("BasePart") then
             for _, d in ipairs(inst:GetDescendants()) do
                 if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" and d:FindFirstAncestorOfClass("BillboardGui") then
                     local tl = d.Text:gsub("<[^>]+>", " "):lower()
-                    if (tl:find("%f[%a]key%f[%A]") or tl:find("wanderer", 1, true) or tl:find("collect", 1, true) or tl:find("pick up", 1, true))
+                    if (tl:find("normal key", 1, true) or tl:find("special key", 1, true) or tl:find("key", 1, true)
+                        or tl:find("wanderer", 1, true) or tl:find("collect", 1, true) or tl:find("pick up", 1, true) or tl:find("claim", 1, true))
                         and not tl:find("defeat", 1, true) and not tl:find("house", 1, true) and not tl:find("locked", 1, true) then
                         return true
                     end
@@ -8902,6 +9035,9 @@ local BossEngine = {
 
     local function inspectChristmasChestState(inst, refPart)
         if not (inst and inst.Parent) then return "UNKNOWN" end
+        local nowSt = M.clock()
+        local cs = chestStateCache[inst]
+        if cs and (nowSt - cs.t) < 0.65 then return cs.v end
         local sawReady, sawLocked = false, false
 
         local function inspectAttrsAndBools(node)
@@ -9002,9 +9138,9 @@ local BossEngine = {
                 end
             end
         end
-        if sawLocked then return "LOCKED" end
-        if sawReady then return "READY" end
-        return "UNKNOWN"
+        local resSt = sawLocked and "LOCKED" or (sawReady and "READY" or "UNKNOWN")
+        chestStateCache[inst] = {v = resSt, t = nowSt}
+        return resSt
     end
 
     local CHEST_CS_TAGS = {
@@ -9096,7 +9232,7 @@ local BossEngine = {
             local pp = (rec and rec.prompt and isPromptCollectable(rec.prompt)) and rec.prompt or hasActiveCollectablePrompt(host)
             if pp and isIgnored(pp) then return end
             local dist = distToRef(part.Position)
-            local maxR = isWandererClaim and 130 or 220
+            local maxR = 260
             if dist > maxR then return end
 
             seenInst[host] = true
@@ -9144,7 +9280,7 @@ local BossEngine = {
             local isFreshDrop = (isFreshSpawn == true) or (BossEngine.recentDroppedRewards[host] ~= nil)
             local isPermChest = isPermanentXmasBossChestName(hostName .. " " .. objTxt)
             local hasKeyPrompt = isWandererKeyDropObj(host, hostName)
-                or ((combined:find("%f[%a]key%f[%A]") ~= nil) and not (combined:find("chest", 1, true) or combined:find("house", 1, true)))
+                or ((combined:find("normal key", 1, true) or combined:find("special key", 1, true) or combined:find("key", 1, true)) and not isPermChest and not combined:find("house", 1, true))
 
             -- STRICT ANTI-PROXIMITY-TELEPORT GATE:
             -- If the player did NOT just kill a boss (requireVerifiedReady == true), NEVER teleport just because a chest/prompt is nearby!
@@ -9255,7 +9391,7 @@ local BossEngine = {
                 -- NEVER sit on a locked persistent Christmas chest ("DEFEAT ... TO OPEN" / cooldown / locked)!
                 if xState == "LOCKED" then return end
                 local isReadyXmas = (xState == "READY")
-                local isPermChest = isPermanentXmasBossChestName(nl) or (isChristmasRewardKeyword(nl) and not isKeyDrop)
+                local isPermChest = isPermanentXmasBossChestName(nl)
 
                 -- STRICT ANTI-PROXIMITY-TELEPORT GATE:
                 if requireVerifiedReady then
@@ -9344,69 +9480,69 @@ local BossEngine = {
             if ch:IsA("Model") or ch:IsA("BasePart") then considerChest(ch) end
         end
 
-        -- Pass 2: Immediate 1-time post-kill local arena seed (bypasses 12s cooldown once per kill so event chests & Wanderer drops are NEVER missed!),
-        -- otherwise throttled to once every 12s to guarantee zero FPS drops!
-        local needPostKillSeed = isPostKill and not BossEngine.chestDidSeedForKill and not bestChest
-        if (needPostKillSeed or (not bestPrompt and not bestChest and (now - (BossEngine.lastFullPromptSeedT or -100)) >= 12.0)) then
-            if needPostKillSeed then
-                BossEngine.chestDidSeedForKill = true
-            else
-                BossEngine.lastFullPromptSeedT = now
-            end
-            local seedRoots, seenRoots = {}, {}
-            local function addSeedRoot(c)
-                if c and c.Parent and c ~= workspace and not seenRoots[c] then
-                    seenRoots[c] = true
-                    seedRoots[#seedRoots + 1] = c
+        -- ZERO-LAG ASYNC PASS 2: NEVER run synchronous descendant scans on Heartbeat!
+        -- Runs ONE 1.0ms-sliced background iterative seed of pre-existing arena chests/prompts;
+        -- all live drops, Normal Keys, Special Keys & chests are caught in O(1) by DescendantAdded!
+        if not chestSeedStarted and not bestPrompt and not bestChest then
+            chestSeedStarted = true
+            BossEngine.lastFullPromptSeedT = now
+            task.spawn(function()
+                local sliceC0 = M.clock()
+                local seedRoots, seenRoots = {}, {}
+                local function addSeedRoot(c)
+                    if c and c.Parent and c ~= workspace and not seenRoots[c] then
+                        seenRoots[c] = true
+                        seedRoots[#seedRoots + 1] = c
+                    end
                 end
-            end
-            if BossEngine.lastTrackedBossParent and BossEngine.lastTrackedBossParent ~= workspace then
-                addSeedRoot(BossEngine.lastTrackedBossParent)
-            end
-            for _, fn in ipairs({
-                "Drops", "Keys", "Pickups", "Loot", "Rewards", "Chests", "BossChests",
-                "Events", "BossArena", "BossEvent", "ChristmasEvent", "Christmas",
-                "ChristmasBosses", "ChristmasArenas", "ChristmasGym",
-                "WinterEvent", "HolidayEvent", "bossMaps", "BossMaps", "EventArena",
-            }) do
-                addSeedRoot(workspace:FindFirstChild(fn))
-            end
-            local function seedFromContainer(cont)
-                for _, d in ipairs(cont:GetDescendants()) do
-                    if d:IsA("ProximityPrompt") then
-                        BossEngine.knownChestPrompts[d] = true
-                        considerPrompt(d, false)
-                    elseif d:IsA("Model") or (isWandererClaim and d:IsA("BasePart") and (d:FindFirstChildOfClass("TouchTransmitter") or d:FindFirstChildOfClass("ClickDetector"))) then
-                        local nl = d.Name:lower()
-                        if isWandererClaim then
-                            local pRef = d:IsA("BasePart") and d or (d.PrimaryPart or d:FindFirstChildWhichIsA("BasePart", true))
-                            if pRef and distToRef(pRef.Position) <= 115 and not Players:GetPlayerFromCharacter(d) and not Combat.candidateBossModels[d] then
-                                if d:FindFirstChildWhichIsA("TouchTransmitter", true) or d:FindFirstChildWhichIsA("ClickDetector", true)
-                                    or d:FindFirstChildWhichIsA("ProximityPrompt", true) or isWandererKeyDropObj(d, nl) then
-                                    BossEngine.knownChestHosts[d] = true
-                                    considerChest(d)
+                if BossEngine.lastTrackedBossParent and BossEngine.lastTrackedBossParent ~= workspace then
+                    addSeedRoot(BossEngine.lastTrackedBossParent)
+                end
+                for _, fn in ipairs({
+                    "Drops", "Keys", "Pickups", "Loot", "Rewards", "Chests", "BossChests",
+                    "Events", "BossArena", "BossEvent", "ChristmasEvent", "Christmas",
+                    "ChristmasBosses", "ChristmasArenas", "ChristmasGym",
+                    "WinterEvent", "HolidayEvent", "bossMaps", "BossMaps", "EventArena",
+                }) do
+                    addSeedRoot(workspace:FindFirstChild(fn))
+                end
+                local stack, top, visited = {}, 0, 0
+                for i = #seedRoots, 1, -1 do top += 1; stack[top] = seedRoots[i] end
+                while top > 0 do
+                    if not Config.Active then return end
+                    local cur = stack[top]; stack[top] = nil; top -= 1
+                    if cur and cur.Parent then
+                        local okK, kids = pcall(cur.GetChildren, cur)
+                        if okK and kids then
+                            for i = 1, #kids do
+                                local d = kids[i]
+                                local cn = d.ClassName
+                                visited += 1
+                                if cn == "ProximityPrompt" then
+                                    BossEngine.knownChestPrompts[d] = true
+                                elseif cn == "Model" then
+                                    local nl = d.Name:lower()
+                                    if nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true)
+                                        or nl:find("strongbox", 1, true) or nl:find("sleigh", 1, true)
+                                        or nl:find("key", 1, true) or nl:find("reward", 1, true) or nl:find("present", 1, true)
+                                        or nl:find("gift", 1, true) or nl:find("wanderer", 1, true) or nl:find("drop", 1, true) then
+                                        BossEngine.knownChestHosts[d] = true
+                                    end
+                                    if not Players:GetPlayerFromCharacter(d) and not Combat.candidateBossModels[d] then
+                                        top += 1; stack[top] = d
+                                    end
+                                elseif cn == "Folder" or cn == "Configuration" or d:IsA("BasePart") then
+                                    top += 1; stack[top] = d
+                                end
+                                if (visited % 64 == 0) and (M.clock() - sliceC0 >= 0.0010) then
+                                    task.wait()
+                                    sliceC0 = M.clock()
                                 end
                             end
-                        elseif nl:find("chest", 1, true) or nl:find("crate", 1, true) or nl:find("vault", 1, true)
-                            or nl:find("strongbox", 1, true) or nl:find("sleigh", 1, true)
-                            or nl:find("key", 1, true) or nl:find("reward", 1, true) or nl:find("present", 1, true) then
-                            BossEngine.knownChestHosts[d] = true
-                            considerChest(d)
                         end
                     end
                 end
-            end
-            for _, cont in ipairs(seedRoots) do
-                seedFromContainer(cont)
-            end
-            if not bestPrompt and not bestChest and not needPostKillSeed then
-                for _, d in ipairs(workspace:GetDescendants()) do
-                    if d:IsA("ProximityPrompt") then
-                        BossEngine.knownChestPrompts[d] = true
-                        considerPrompt(d, false)
-                    end
-                end
-            end
+            end)
         end
 
         return bestChest, bestPart, bestPrompt
@@ -9510,16 +9646,20 @@ local BossEngine = {
         end
 
         if not chest.Parent then return end
-        if not firedPrompt or (attempt >= 2) then
-            if #Remotes.chestRemotes == 0 then Remotes.refresh(false) end
-            for _, crem in ipairs(Remotes.chestRemotes) do
-                if crem and crem.Parent then
-                    if crem:IsA("RemoteFunction") then
-                        task.spawn(pcall, crem.InvokeServer, crem, chest.Name)
-                        task.spawn(pcall, crem.InvokeServer, crem, chest)
-                    else
-                        pcall(crem.FireServer, crem, chest.Name)
-                        pcall(crem.FireServer, crem, chest)
+        local isKeyObj = BossEngine.collectingKeyDrop or isWandererKeyDropObj(chest)
+        if (not firedPrompt or attempt >= 2 or isKeyObj) and attempt <= 5 then
+            if #Remotes.chestRemotes == 0 and #Remotes.keyDropRemotes == 0 then Remotes.refresh(false) end
+            local remPools = isKeyObj and {Remotes.keyDropRemotes, Remotes.chestRemotes} or {Remotes.chestRemotes}
+            for _, pool in ipairs(remPools) do
+                for _, crem in ipairs(pool or {}) do
+                    if crem and crem.Parent then
+                        if crem:IsA("RemoteFunction") then
+                            task.spawn(pcall, crem.InvokeServer, crem, chest)
+                            task.spawn(pcall, crem.InvokeServer, crem, chest.Name)
+                        else
+                            pcall(crem.FireServer, crem, chest)
+                            pcall(crem.FireServer, crem, chest.Name)
+                        end
                     end
                 end
             end
@@ -9530,22 +9670,31 @@ local BossEngine = {
             local char = root.Parent
             local touchers = {root}
             if char then
-                for _, lName in ipairs({"RightFoot", "LeftFoot", "RightHand", "LeftHand", "Right Leg", "Right Arm"}) do
+                for _, lName in ipairs({"LowerTorso", "UpperTorso", "Torso", "RightFoot", "RightHand"}) do
                     local lp = char:FindFirstChild(lName)
                     if lp and lp:IsA("BasePart") then touchers[#touchers + 1] = lp end
                 end
             end
             local function touchPart(targetP)
+                if not (targetP and targetP.Parent) then return end
                 for _, tLimb in ipairs(touchers) do
                     pcall(firetouchinterest, tLimb, targetP, 0)
-                    pcall(firetouchinterest, tLimb, targetP, 1)
                     pcall(firetouchinterest, targetP, tLimb, 0)
-                    pcall(firetouchinterest, targetP, tLimb, 1)
                 end
+                task.delay(0.06, function()
+                    if targetP and targetP.Parent then
+                        for _, tLimb in ipairs(touchers) do
+                            if tLimb and tLimb.Parent then
+                                pcall(firetouchinterest, tLimb, targetP, 1)
+                                pcall(firetouchinterest, targetP, tLimb, 1)
+                            end
+                        end
+                    end
+                end)
             end
             touchPart(chestPart)
             for _, d in ipairs(chest:GetDescendants()) do
-                if d:IsA("BasePart") and d ~= chestPart and (d:FindFirstChildOfClass("TouchTransmitter") or d.Name:lower():find("touch", 1, true) or d.Name:lower():find("hit", 1, true)) then
+                if d:IsA("BasePart") and d ~= chestPart and (d:FindFirstChildOfClass("TouchTransmitter") or d.Name:lower():find("touch", 1, true) or d.Name:lower():find("hit", 1, true) or isKeyObj) then
                     touchPart(d)
                 end
             end
@@ -9777,6 +9926,31 @@ local BossEngine = {
             end
         end
 
+        -- ABSOLUTE #1 PRIORITY: If ANY Gingerbread Wanderer Normal/Special Key drop is sitting unclaimed in workspace,
+        -- immediately pause any other boss and collect it FIRST!
+        if not BossEngine.collectingChest then
+            for wHost, wRec in pairs(BossEngine.recentDroppedRewards) do
+                if not (wHost and wHost.Parent) or (now - (wRec.t or 0) > 25) then
+                    BossEngine.recentDroppedRewards[wHost] = nil
+                elseif wRec.isWandererDrop and wRec.part and wRec.part.Parent and not isDropHiddenCollected(wHost) then
+                    if not (BossEngine.ignoredChests[wHost] and now < BossEngine.ignoredChests[wHost]) then
+                        if not BossEngine.savedOriginCF then BossEngine.savedOriginCF = root.CFrame end
+                        BossEngine.collectingChest = true
+                        BossEngine.collectingKeyDrop = true
+                        BossEngine.chestCollectCategory = "christmas"
+                        BossEngine.postClaimCheckUntil = 0
+                        BossEngine.trackedChest = wHost
+                        BossEngine.trackedChestPrompt = (wRec.prompt and isPromptCollectable(wRec.prompt)) and wRec.prompt or hasActiveCollectablePrompt(wHost)
+                        BossEngine.chestFoundAt = now
+                        BossEngine.chestTriggerCount = 0
+                        BossEngine.chestWaitUntil = now + 8.0
+                        BossEngine.statusText = "Action: [TOP PRIORITY] Claiming Wanderer Key Reward..."
+                        break
+                    end
+                end
+            end
+        end
+
         if BossEngine.collectingChest then
             BossEngine.tweenStartPos = nil
             local finishChestPhase = function(msg, checkMoreInArena)
@@ -9801,8 +9975,8 @@ local BossEngine = {
                         BossEngine.trackedChest = nil
                         BossEngine.trackedChestPrompt = nil
                         BossEngine.chestTriggerCount = 0
-                        BossEngine.postClaimCheckUntil = now + 0.75
-                        BossEngine.chestWaitUntil = M.max(BossEngine.chestWaitUntil, now + 0.85)
+                        BossEngine.postClaimCheckUntil = now + 1.20
+                        BossEngine.chestWaitUntil = M.max(BossEngine.chestWaitUntil, now + 1.35)
                         BossEngine.statusText = "Action: Wanderer Drop Claimed — Checking Extra Drops..."
                         return
                     end
@@ -9864,7 +10038,7 @@ local BossEngine = {
                 end
             else
                 chest, chestPart, chestPrompt = nil, nil, nil
-                if (now - (BossEngine.chestLastScanT or 0)) >= 0.14 then
+                if (now - (BossEngine.chestLastScanT or 0)) >= 0.35 then
                     BossEngine.chestLastScanT = now
                     local refP = BossEngine.lastBossDeathPos or BossEngine.lastArenaCenter or root.Position
                     chest, chestPart, chestPrompt = findNearbyBossChest(refP, false, BossEngine.lastArenaCenter, false)
@@ -9894,8 +10068,8 @@ local BossEngine = {
                 local hasActivePrompt = (BossEngine.trackedChestPrompt ~= nil and BossEngine.trackedChestPrompt.Parent ~= nil and BossEngine.trackedChestPrompt.Enabled ~= false)
                 local anchorPos = promptWorldPos or chestPart.Position
                 -- Never jitter CFrame while holding a ProximityPrompt (prevents cancelling hold!); only micro-sweep for touch-only drops!
-                local jitterX = (not hasActivePrompt and ((BossEngine.chestTriggerCount or 0) % 2 == 1)) and 0.35 or 0
-                local yOff = isKeyClaim and 0.35 or (promptWorldPos and 0.90 or 1.65)
+                local jitterX = (not hasActivePrompt and ((BossEngine.chestTriggerCount or 0) % 2 == 1)) and 0.45 or 0
+                local yOff = isKeyClaim and 0.0 or (promptWorldPos and 0.85 or 1.50)
                 local cPos = anchorPos + Vector3.new(jitterX, yOff, 0)
                 local cCF = CFrame.new(cPos)
                 BossEngine.lastHoverCF = cCF
@@ -9944,7 +10118,7 @@ local BossEngine = {
         -- NEVER teleport to a chest just because the user is near it!
         -- ONLY claim before engaging a boss if the chest is explicitly VERIFIED CLAIMABLE ("READY TO OPEN!") OR a freshly dropped Wanderer reward!
         local selOptPre = getSelectedBossOption()
-        if (selOptPre and selOptPre.category == "christmas") and BossEngine.currentBossModel == nil and (now - (BossEngine.chestLastScanT or 0)) >= 1.80 then
+        if (selOptPre and selOptPre.category == "christmas") and BossEngine.currentBossModel == nil and (now - (BossEngine.chestLastScanT or 0)) >= 2.80 then
             BossEngine.chestLastScanT = now
             local rCh, rPart, rPr = findNearbyBossChest(root.Position, true, BossEngine.lastArenaCenter, true)
             local isVerifiedClaimable = rCh and rPart and (
@@ -9971,7 +10145,7 @@ local BossEngine = {
         local target = getSelectedBossObj()
         if not target then
             -- STRICT IDLE CHEST CHECK: ONLY claim verified-claimable chests (READY billboard / freshly dropped reward) — NEVER teleport just because user is near a locked/static chest!
-            if (now - (BossEngine.chestLastScanT or 0)) >= 1.80 then
+            if (now - (BossEngine.chestLastScanT or 0)) >= 2.80 then
                 BossEngine.chestLastScanT = now
                 local refP = BossEngine.lastBossDeathPos or root.Position
                 local idleChest, idlePart, idlePrompt = findNearbyBossChest(refP, true, root.Position, true)
@@ -10673,6 +10847,29 @@ local BossEngine = {
                 and M.fmtStr("Action: Engaging %s | Syncing HP...", target.name)
                 or M.fmtStr("Action: Killing %s | HP: %s / %s", target.name, Core.fmtCompact(curHP), Core.fmtCompact(curMax))
         end
+    end
+
+    function BossEngine.clearAllCaches()
+        chestViewCache = setmetatable({}, {__mode = "k"})
+        chestStateCache = setmetatable({}, {__mode = "k"})
+        chestSeedStarted = false
+        BossEngine.staticArenaParts = setmetatable({}, {__mode = "k"})
+        BossEngine.seenHiddenParts = setmetatable({}, {__mode = "k"})
+        BossEngine.spawnedPartTimes = setmetatable({}, {__mode = "k"})
+        BossEngine.recentSpawnedParts = setmetatable({}, {__mode = "k"})
+        BossEngine.watchCache = setmetatable({}, {__mode = "k"})
+        BossEngine.trackedDangerInsts = setmetatable({}, {__mode = "k"})
+        BossEngine.ignoredChests = setmetatable({}, {__mode = "k"})
+        BossEngine.countedDead = setmetatable({}, {__mode = "k"})
+        BossEngine.cachedTopOffset = setmetatable({}, {__mode = "k"})
+        BossEngine.vfxCleanedModels = setmetatable({}, {__mode = "k"})
+        BossEngine.xmasVfxLastSweepPos = nil
+        BossEngine.xmasVfxLastSweepT = -100
+        BossEngine.knownChestPrompts = setmetatable({}, {__mode = "k"})
+        BossEngine.knownChestHosts = setmetatable({}, {__mode = "k"})
+        BossEngine.lastFullPromptSeedT = -100
+        BossEngine.activeDangerParts = {}
+        Combat.clearAllCaches()
     end
 
     local lastPassivePoll = -100
@@ -12341,26 +12538,67 @@ end)()
         end
     end
 
-    local lastGcPauseApplied, lastGcStepApplied = nil, nil
+    local leanGcApplied = false
+
+    function Perf.clearAllCaches(onDone)
+        local beforeKb = collectgarbage("count")
+        -- 1. Clear ALL script internal caches safely
+        pcall(function() if BossEngine and BossEngine.clearAllCaches then BossEngine.clearAllCaches() end end)
+        pcall(function() if RewardEngine and RewardEngine.invalidateGuiCache then
+            RewardEngine.invalidateGuiCache(true)
+            RewardEngine.timedOutRemotes = setmetatable({}, {__mode = "k"})
+            RewardEngine.cachedWheelBtn = nil
+            RewardEngine.cachedSpinsVal = nil
+            RewardEngine.cachedSpinsLabel = nil
+            RewardEngine.lastFullGuiScan = 0
+        end end)
+        pcall(function() if Telemetry and Telemetry.clearCache then Telemetry.clearCache() end end)
+        pcall(function() if ThreatScanner then ThreatScanner.playerCache = {} end end)
+        for inst in pairs(potatoBackup) do
+            if not (inst and inst.Parent) then potatoBackup[inst] = nil end
+        end
+
+        -- 2. Clear Roblox client / executor temporary caches safely (zero-crash guarded)
+        pcall(function()
+            local cp = SafeService("ContentProvider")
+            if cp and type(cp.ClearCache) == "function" then pcall(cp.ClearCache, cp) end
+        end)
+        pcall(function()
+            local fnClearExec = resolveExecFn("clearcache", clearcache) or resolveExecFn("clear_cache", clear_cache)
+            if type(fnClearExec) == "function" then pcall(fnClearExec) end
+        end)
+
+        -- 3. Smooth multi-frame incremental Lua GC sweep (lowers RAM usage with zero freeze!)
+        task.spawn(function()
+            for _ = 1, 12 do
+                pcall(collectgarbage, "step", 128)
+                task.wait(0.015)
+            end
+            local afterKb = collectgarbage("count")
+            local freedKb = M.max(0, M.floor(beforeKb - afterKb + 0.5))
+            Perf.aiGcSteppedKb += freedKb
+            Perf.luaHeapMb = afterKb / 1024
+            local okM, mem = pcall(Stats.GetTotalMemoryUsageMb, Stats)
+            if okM and type(mem) == "number" then Perf.totalMemMb = M.floor(mem + 0.5) end
+            if type(onDone) == "function" then pcall(onDone, freedKb) end
+        end)
+    end
 
     function Perf.applyCycleSettings()
         local cRate = M.clamp(M.floor(tonumber(Config.CycleRate) or 100), 50, 1000)
         local rateRatio = cRate / 100
 
-        -- Clean hardware slice & gentle GC budget (zero hidden GFX thrash!)
-        Perf.frameBudgetSec  = M.clamp(0.0016 * rateRatio, 0.0007, 0.0045)
+        -- CPU slice only (RAM completely decoupled from CycleRate so RAM stays low!)
+        Perf.frameBudgetSec  = M.clamp(0.0014 * rateRatio, 0.0007, 0.0036)
         Perf.activeWorkers   = M.clamp(M.floor(rateRatio * 1.5 + 0.5), 1, 16)
         Perf.activeCores     = M.clamp(M.floor(2 + rateRatio * 2.0 + 0.5), 2, 16)
-        Perf.gcPauseTarget   = M.clamp(M.floor(215 - rateRatio * 4), 175, 220)
-        Perf.gcStepMulTarget = M.clamp(M.floor(130 + rateRatio * 6), 120, 185)
-        Perf.ramBudgetMb     = M.clamp(M.floor(1600 - rateRatio * 70), 650, 1600)
 
-        if lastGcPauseApplied ~= Perf.gcPauseTarget or lastGcStepApplied ~= Perf.gcStepMulTarget then
-            lastGcPauseApplied = Perf.gcPauseTarget
-            lastGcStepApplied = Perf.gcStepMulTarget
+        -- Lean low-RAM Lua GC once (pause=120 prevents Lua heap from ballooning!)
+        if not leanGcApplied then
+            leanGcApplied = true
             pcall(function()
-                collectgarbage("setpause", Perf.gcPauseTarget)
-                collectgarbage("setstepmul", Perf.gcStepMulTarget)
+                collectgarbage("setpause", 120)
+                collectgarbage("setstepmul", 200)
             end)
         end
 
@@ -15622,8 +15860,9 @@ local UIBuilders = {}
         UI.bossStatusLine  = createStatusLabel(P, "Action: Inactive", Theme.Red, true, 10)
         UI.bossSpawnedLine = createStatusLabel(P, "Spawned: Scanning... | HP: --", Theme.Text, false, 9)
         UI.bossSpawnedLine.TextWrapped = true
-        UI.bossSpawnedLine.AutomaticSize = Enum.AutomaticSize.Y
-        UI.bossSpawnedLine.Size = UDim2.new(1, -4, 0, 14)
+        UI.bossSpawnedLine.AutomaticSize = Enum.AutomaticSize.None
+        UI.bossSpawnedLine.TextYAlignment = Enum.TextYAlignment.Top
+        UI.bossSpawnedLine.Size = UDim2.new(1, -4, 0, 26)
         UI.bossDamageLine  = createStatusLabel(P, "Boss Damage: 0 | DPS: 0/s | Target: Common Boss", Theme.CyberCyan, false, 8)
         UI.bossDamageLine.TextWrapped = false
         UI.bossDamageLine.TextTruncate = Enum.TextTruncate.AtEnd
@@ -15663,11 +15902,19 @@ local UIBuilders = {}
             SelectorToggleBtn.Text = M.fmtStr("%s Select Boss: %s  %s", catIcon, BossEngine.getSelectedBossDisplayText(), selectorOpen and "^" or "v")
             for label, info in pairs(bossChoiceBtns) do
                 local isMultiItem = (info.category == "christmas" and info.isAutoAll ~= true)
+                local isNormalPriMatch = (Config.AutoNormalBossPriority == true and info.category == "beach" and label == Config.SelectedNormalBoss)
                 local isSel = (isMultiMode and isMultiItem)
                     and (xmasMap[label] == true)
                     or (label == Config.SelectedBoss)
+                    or isNormalPriMatch
                 local b = info.btn
-                b.Text = (isMultiMode and isMultiItem and isSel) and ("✓ " .. label) or label
+                if isMultiMode and isMultiItem and isSel then
+                    b.Text = "✓ " .. label
+                elseif isNormalPriMatch and isXmasSel then
+                    b.Text = "★ " .. label
+                else
+                    b.Text = label
+                end
                 if isSel then
                     b.BackgroundColor3 = (info.category == "christmas") and Color3.fromRGB(36, 132, 92) or Theme.TabPill
                     b.TextColor3 = Theme.Text
@@ -15724,6 +15971,12 @@ local UIBuilders = {}
                             Config.SelectedChristmasBosses[opt.label] = nil
                         end
                         Config.SelectedBoss = "Christmas Multi"
+                    elseif catName == "beach" then
+                        Config.SelectedNormalBoss = opt.label
+                        if not (Config.AutoNormalBossPriority and BossEngine.isChristmasSelectionActive()) then
+                            Config.SelectedChristmasBosses = {}
+                            Config.SelectedBoss = opt.label
+                        end
                     else
                         Config.SelectedChristmasBosses = {}
                         Config.SelectedBoss = opt.label
@@ -15746,14 +15999,21 @@ local UIBuilders = {}
             end
         end
 
-        buildBossCategorySection(1, "🏖️ Beach Bosses (Common → Rainbow · Auto All = Beach Only)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
-        buildBossCategorySection(3, "🎄 Christmas Event (Multi-Select Bosses · High Hover · No Dodge)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
+        buildBossCategorySection(1, "🏖️ Normal / Beach Bosses (Priority #2 When Toggle ON)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
+        buildBossCategorySection(3, "🎄 Christmas Event (Multi-Select · Wanderer + Keys = #1 Priority)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
         refreshBossChoiceHighlights()
 
         SelectorToggleBtn.MouseButton1Click:Connect(function()
             Core.playMeowSFX()
             selectorOpen = not selectorOpen
             SelectorGridFrame.Visible = selectorOpen
+            refreshBossChoiceHighlights()
+        end)
+
+        createToggle(P, "Boss", "🏖️ Auto Normal Boss Priority (Wanderer Still #1)", "AutoNormalBossPriority", nil, function(on)
+            BossEngine.lockedAutoModel = nil
+            BossEngine.lockedAutoObj = nil
+            Combat.lastTargetScan = -100
             refreshBossChoiceHighlights()
         end)
 
@@ -15983,20 +16243,43 @@ local UIBuilders = {}
         UI.miscPingLine = createStatusLabel(P, "Ping: 0 ms (±0 ms) | Frame: 16.6 ms | Drops: 0", Theme.Text, false, 9)
         UI.miscNetLine  = createStatusLabel(P, "Net I/O: ↓ 0.0 KB/s · ↑ 0.0 KB/s | Status: OPTIMAL", Theme.CyberCyan, false, 9)
         UI.miscCpuGpuLine = createStatusLabel(P, "CPU: 0.0ms (0%) | GPU: 0.0ms (0%) · VRAM: -- MB | Cores: 4C", Theme.SakuraSoft, false, 9)
-        UI.miscMemLine    = createStatusLabel(P, "RAM: -- MB / 1530 MB | Lua Heap: -- MB | GC: +0 KB", Theme.Text, false, 9)
-        UI.miscHwLine     = createStatusLabel(P, "Rate: 100% (4C·2W) | Slice: 0.1/1.6ms | Cap: 240 | Zero-Freeze", Theme.Yellow, false, 8)
+        UI.miscMemLine    = createStatusLabel(P, "RAM: -- MB (Phys -- MB) | Lua: -- MB | Freed: +0 KB", Theme.Text, false, 9)
+        UI.miscHwLine     = createStatusLabel(P, "CPU Rate: 100% (4C·2W) | Slice: 0.1/1.4ms | Cap: 240 | Zero-Freeze", Theme.Yellow, false, 8)
 
         local actRow = UILib.new("Frame", {Size = UDim2.new(1, -6, 0, 22), BackgroundTransparency = 1, LayoutOrder = nextOrder(), ZIndex = 4}, P)
+        local clearCacheBtn = UILib.new("TextButton", {
+            Size = UDim2.new(0.34, -3, 1, 0), Position = UDim2.fromScale(0, 0), BackgroundColor3 = Color3.fromRGB(22, 58, 64),
+            Text = "🗑️ Clear Cache", TextColor3 = Theme.Green, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
+        }, actRow)
+        UILib.corner(clearCacheBtn, UDim.new(0, 5)); UILib.stroke(clearCacheBtn, Theme.Green, 1, 0.45); UILib.attachPressSpring(clearCacheBtn)
         local purgeBtn = UILib.new("TextButton", {
-            Size = UDim2.new(0.5, -3, 1, 0), Position = UDim2.fromOffset(0, 0), BackgroundColor3 = Color3.fromRGB(46, 26, 72),
-            Text = "🧹 Purge Lua Memory", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
+            Size = UDim2.new(0.33, -3, 1, 0), Position = UDim2.new(0.34, 2, 0, 0), BackgroundColor3 = Color3.fromRGB(46, 26, 72),
+            Text = "🧹 Purge Lua", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
         }, actRow)
         UILib.corner(purgeBtn, UDim.new(0, 5)); UILib.stroke(purgeBtn, Theme.CyberCyan, 1, 0.45); UILib.attachPressSpring(purgeBtn)
         local rstBtn = UILib.new("TextButton", {
-            Size = UDim2.new(0.5, -3, 1, 0), Position = UDim2.new(0.5, 3, 0, 0), BackgroundColor3 = Color3.fromRGB(58, 26, 48),
-            Text = "🔄 Reset Perf Stats", TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
+            Size = UDim2.new(0.33, -2, 1, 0), Position = UDim2.new(0.67, 2, 0, 0), BackgroundColor3 = Color3.fromRGB(58, 26, 48),
+            Text = "🔄 Reset Stats", TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
         }, actRow)
         UILib.corner(rstBtn, UDim.new(0, 5)); UILib.stroke(rstBtn, Theme.SakuraPink, 1, 0.45); UILib.attachPressSpring(rstBtn)
+        local clearingCache = false
+        clearCacheBtn.MouseButton1Click:Connect(function()
+            if clearingCache then return end
+            clearingCache = true
+            Core.playMeowSFX()
+            clearCacheBtn.Text = "⏳ Clearing..."
+            Perf.clearAllCaches(function(freedKb)
+                if clearCacheBtn and clearCacheBtn.Parent then
+                    clearCacheBtn.Text = M.fmtStr("✅ -%s KB", Core.fmtCompact(freedKb))
+                    task.delay(2.0, function()
+                        clearingCache = false
+                        if clearCacheBtn and clearCacheBtn.Parent then clearCacheBtn.Text = "🗑️ Clear Cache" end
+                    end)
+                else
+                    clearingCache = false
+                end
+            end)
+        end)
         purgeBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); Perf.purgeMemory() end)
         rstBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); Perf.resetBaseline() end)
 
@@ -16007,7 +16290,7 @@ local UIBuilders = {}
         createToggle(P, "Perf Stats", "🌫️ Remove Fog & Atmosphere", "RemoveFog", nil, Perf.setRemoveFog)
         createToggle(P, "Perf Stats", "📡 Ping Booster", "PingBoost", nil, Perf.setPingBoost)
         createNumberInput(P, "FPS Cap (0/Inf = Uncap)", "FPSCap", 0, 10000, true, function() Perf.applyCycleSettings() end)
-        createNumberInput(P, "Cycle Rate (CPU·RAM Budget %)", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
+        createNumberInput(P, "Cycle Rate (CPU Slice %)", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
     end
 
     function UIBuilders.Misc(P, ctx)
@@ -16431,19 +16714,32 @@ local function startLoops()
         Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true, Highlight = true,
     }
     local lastBossSoundAllowT = 0
-    local function recordLiveDropCandidate(inst, pp, cd, tt)
+    local function isDropKeywordName(nl)
+        if not nl or nl == "" then return false end
+        return (nl:find("key", 1, true) or nl:find("special", 1, true) or nl:find("normalkey", 1, true)
+            or nl:find("specialkey", 1, true) or nl:find("wanderer", 1, true) or nl:find("drop", 1, true)
+            or nl:find("gift", 1, true) or nl:find("present", 1, true) or nl:find("reward", 1, true)
+            or nl:find("loot", 1, true) or nl:find("chest", 1, true) or nl:find("crate", 1, true)
+            or nl:find("pickup", 1, true) or nl:find("token", 1, true) or nl:find("bag", 1, true)) ~= nil
+    end
+
+    local function recordLiveDropCandidate(inst, pp, cd, tt, forceKeyDrop)
         if not Config.AutoKillBoss then return end
         local nowD = M.clock()
-        local isWandCtx = BossEngine.collectingKeyDrop
+        local isWandCtx = (forceKeyDrop == true)
+            or BossEngine.collectingKeyDrop
             or BossEngine.lastTrackedWasWanderer
             or (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
-        local isPostKillWin = BossEngine.collectingChest or ((nowD - (BossEngine.lastKillTime or -100)) <= 8.0)
+        local isPostKillWin = BossEngine.collectingChest or ((nowD - (BossEngine.lastKillTime or -100)) <= 12.0)
         if not (isWandCtx or isPostKillWin) then return end
         local myChar = Player.Character
         if myChar and inst:IsDescendantOf(myChar) then return end
 
         local part = inst:IsA("BasePart") and inst or inst:FindFirstAncestorOfClass("BasePart")
-        local host = inst:FindFirstAncestorOfClass("Model")
+        local host = inst:IsA("Model") and inst or inst:FindFirstAncestorOfClass("Model")
+        if not part and host and host:IsA("Model") then
+            part = host.PrimaryPart or host:FindFirstChildWhichIsA("BasePart", true)
+        end
         if host and (host == workspace or host == myChar or Players:GetPlayerFromCharacter(host) or Combat.candidateBossModels[host] or host.Name:lower():find("arena", 1, true) or host.Name:lower() == "map") then
             host = part
         end
@@ -16453,11 +16749,14 @@ local function startLoops()
         local refPos = BossEngine.lastBossDeathPos
             or (BossEngine.currentTargetObj and BossEngine.currentTargetObj.part and BossEngine.currentTargetObj.part.Parent and BossEngine.currentTargetObj.part.Position)
             or (myChar and myChar:FindFirstChild("HumanoidRootPart") and myChar.HumanoidRootPart.Position)
-        if not refPos or (part.Position - refPos).Magnitude > 130 then return end
+        if not refPos or (part.Position - refPos).Magnitude > 260 then return end
 
         local hl = host.Name:lower()
         if hl:find("tree", 1, true) or hl:find("snow", 1, true) or hl:find("floor", 1, true)
-            or hl:find("wall", 1, true) or hl:find("house", 1, true) or hl:find("portal", 1, true) then
+            or hl:find("wall", 1, true) or hl:find("house", 1, true) or hl:find("portal", 1, true)
+            or hl:find("cookie crate", 1, true) or hl:find("frostfang chest", 1, true)
+            or hl:find("peppermint chest", 1, true) or hl:find("krampus strongbox", 1, true)
+            or hl:find("north star vault", 1, true) then
             return
         end
         local prev = BossEngine.recentDroppedRewards[host]
@@ -16467,7 +16766,7 @@ local function startLoops()
             prompt = pp or (prev and prev.prompt) or nil,
             click = cd or (prev and prev.click) or nil,
             touch = tt or (prev and prev.touch) or nil,
-            isWandererDrop = isWandCtx == true,
+            isWandererDrop = (isWandCtx == true) or (prev and prev.isWandererDrop == true),
         }
         BossEngine.knownChestHosts[host] = true
         BossEngine.chestLastScanT = -100
@@ -16487,9 +16786,9 @@ local function startLoops()
             end
             return
         elseif cn == "Sound" then
-            if Config.AutoKillBoss and BossEngine.currentBossModel then
+            if (Config.AutoKillBoss and BossEngine.currentBossModel) or Config.AutoPunch then
                 local nowSnd = M.clock()
-                if (nowSnd - lastBossSoundAllowT) < 0.30 then
+                if (nowSnd - lastBossSoundAllowT) < 0.32 then
                     pcall(function() d.Volume = 0; if d.IsPlaying then d:Stop() end end)
                 else
                     lastBossSoundAllowT = nowSnd
@@ -16497,9 +16796,13 @@ local function startLoops()
             end
             return
         elseif cn == "BillboardGui" then
-            if Config.AutoKillBoss and BossEngine.currentBossModel then
+            if Config.AutoKillBoss then
                 local bnl = d.Name:lower()
-                if bnl:find("damage", 1, true) or bnl:find("hit", 1, true) or bnl:find("dmg", 1, true) or bnl:find("crit", 1, true) or bnl:find("popup", 1, true) or bnl:find("float", 1, true) then
+                if isDropKeywordName(bnl) then
+                    recordLiveDropCandidate(d, nil, nil, nil, true)
+                    return
+                end
+                if BossEngine.currentBossModel and (bnl:find("damage", 1, true) or bnl:find("hit", 1, true) or bnl:find("dmg", 1, true) or bnl:find("crit", 1, true) or bnl:find("popup", 1, true) or bnl:find("float", 1, true)) then
                     pcall(function() d.Enabled = false end)
                 end
             end
@@ -16530,13 +16833,19 @@ local function startLoops()
                 Combat.registerCandidateModel(d)
                 return
             end
-            -- ONLY check BasePart drop names when actually waiting for post-kill/Wanderer drops (zero string work during active combat!)
-            if Config.AutoKillBoss and (BossEngine.collectingChest or (M.clock() - (BossEngine.lastKillTime or -100)) <= 8.0) then
-                local dlDrop = d.Name:lower()
-                if dlDrop:find("key", 1, true) or dlDrop:find("drop", 1, true) or dlDrop:find("gift", 1, true)
-                    or dlDrop:find("present", 1, true) or dlDrop:find("reward", 1, true) or dlDrop:find("loot", 1, true)
-                    or dlDrop:find("chest", 1, true) or dlDrop:find("crate", 1, true) or dlDrop:find("pickup", 1, true) then
-                    recordLiveDropCandidate(d, nil, nil, nil)
+            -- Check Normal Key / Special Key / Wanderer drop names during Wanderer fights AND post-kill windows (checks BOTH part & parent name!)
+            if Config.AutoKillBoss then
+                local isWandOrPost = BossEngine.collectingChest
+                    or BossEngine.collectingKeyDrop
+                    or BossEngine.lastTrackedWasWanderer
+                    or (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
+                    or ((M.clock() - (BossEngine.lastKillTime or -100)) <= 12.0)
+                if isWandOrPost then
+                    local dlDrop = d.Name:lower()
+                    local parDrop = (d.Parent and d.Parent ~= workspace and d.Parent.Name or ""):lower()
+                    if isDropKeywordName(dlDrop) or isDropKeywordName(parDrop) then
+                        recordLiveDropCandidate(d, nil, nil, nil, dlDrop:find("key", 1, true) ~= nil or parDrop:find("key", 1, true) ~= nil or dlDrop:find("special", 1, true) ~= nil or parDrop:find("special", 1, true) ~= nil)
+                    end
                 end
             end
             if not (Config.AutoKillBoss and BossEngine.currentBossModel) then return end
@@ -16610,9 +16919,13 @@ local function startLoops()
             end
             return
         elseif d:IsA("Model") then
+            local dlM = d.Name:lower()
+            if Config.AutoKillBoss and isDropKeywordName(dlM) then
+                task.defer(recordLiveDropCandidate, d, nil, nil, nil, dlM:find("key", 1, true) ~= nil or dlM:find("special", 1, true) ~= nil or dlM:find("wanderer", 1, true) ~= nil)
+            end
             local p = d.Parent
             local pl = p and p.Name:lower() or ""
-            if p == workspace or pl:find("boss") or pl:find("arena") then
+            if p == workspace or pl:find("boss") or pl:find("arena") or pl:find("wanderer") or pl:find("christmas") or pl:find("event") then
                 Combat.registerCandidateModel(d)
             end
         elseif d:IsA("Humanoid") or d:IsA("AnimationController") then
@@ -17377,10 +17690,7 @@ local function startLoops()
             setLbl(UI.punValLine, M.fmtStr("Punches: %s | Rate: %s/s", Core.fmt(M.floor((HudSmooth.punches or 0) + 0.5)), Core.fmtExactInt(rInt)))
         end
 
-        local lastBossHudT = -100
         function HudUpdaters.Boss(UI, now, hudDt)
-            if (now - lastBossHudT) < 0.10 then return end
-            lastBossHudT = now
             if not Config.AutoKillBoss then BossEngine.pollPassiveStatus() end
             if UI.bossStatusLine then
                 local stCol = (not Config.AutoKillBoss and Theme.Red)
@@ -17476,11 +17786,8 @@ local function startLoops()
             setLbl(UI.bossKillsLine, M.fmtStr("Bosses Killed: %d", BossEngine.kills))
         end
 
-        local lastRewHudT = -100
         local spinCacheBusy = false
         function HudUpdaters.Reward(UI, now)
-            if (now - lastRewHudT) < 0.25 then return end
-            lastRewHudT = now
             -- NEVER scan PlayerGui synchronously on RenderStepped! Refresh spins count asynchronously every 6s!
             if not spinCacheBusy and (now - lastRewardSpinScan) >= 6.0 then
                 lastRewardSpinScan = now
@@ -17497,19 +17804,16 @@ local function startLoops()
             setLbl(UI.spinStatLine, M.fmtStr("Spins Completed: %d | Last Wheel Prize: %s", RewardEngine.spinsCompleted, RewardEngine.lastSpinLabel))
         end
 
-        local lastPerfHudT = -100
         HudUpdaters["Perf Stats"] = function(UI, now, hudDt)
-            if (now - lastPerfHudT) < 0.25 then return end
-            lastPerfHudT = now
             local capVal = tonumber(Perf.desiredFpsCap)
             if capVal == nil then capVal = tonumber(Config.FPSCap) or 240 end
             local cRate = M.clamp(M.floor(tonumber(Config.CycleRate) or 100), 50, 1000)
             local capStr = (capVal <= 0 or capVal == M.huge) and "UNCAP" or tostring(M.floor(capVal))
             local aiState = Config.AIPerfMode and Perf.aiSchedulerMode or (Config.ScriptZeroLag and "Zero-Freeze" or "OFF")
 
-            HudSmooth.netRecv   = smoothNum(HudSmooth.netRecv, Perf.netRecvKbps, hudDt, 10, false)
-            HudSmooth.netSend   = smoothNum(HudSmooth.netSend, Perf.netSendKbps, hudDt, 10, false)
-            HudSmooth.luaWorkMs = smoothNum(HudSmooth.luaWorkMs, Perf.lastLuaWorkMs, hudDt, 8, false)
+            HudSmooth.netRecv   = smoothNum(HudSmooth.netRecv, Perf.netRecvKbps, hudDt, 12, false)
+            HudSmooth.netSend   = smoothNum(HudSmooth.netSend, Perf.netSendKbps, hudDt, 12, false)
+            HudSmooth.luaWorkMs = smoothNum(HudSmooth.luaWorkMs, Perf.lastLuaWorkMs, hudDt, 10, false)
 
             setLbl(UI.miscFpsLine, M.fmtStr("FPS: %d (1%% Low: %d · Peak: %d) | Cap: %s",
                 Telemetry.liveRawFPS, Perf.low1PctFps, Perf.peakFps, capStr),
@@ -17523,16 +17827,13 @@ local function startLoops()
             local dcTag = (Perf.drawCalls and Perf.drawCalls > 0) and M.fmtStr(" · %dDC", Perf.drawCalls) or ""
             setLbl(UI.miscCpuGpuLine, M.fmtStr("CPU: %.1fms (%d%%) | GPU: %.1fms (%d%%) · VRAM: %dMB%s | Cores: %dC",
                 Perf.cpuMs, Perf.cpuLoadPct, Perf.gpuMs, Perf.gpuLoadPct, Perf.vramMb, dcTag, Perf.activeCores))
-            setLbl(UI.miscMemLine, M.fmtStr("RAM: %d / %d MB (Phys %dMB) | Lua: %.2f MB | GC: +%s KB",
-                Perf.totalMemMb, Perf.ramBudgetMb, Perf.physicsMemMb, Perf.luaHeapMb, Core.fmtCompact(Perf.aiGcSteppedKb)))
-            setLbl(UI.miscHwLine, M.fmtStr("Rate: %d%% (%dC·%dW) | Slice: %.2f/%.1fms | %s | %s",
+            setLbl(UI.miscMemLine, M.fmtStr("RAM: %d MB (Phys %dMB) | Lua: %.2f MB | Freed: +%s KB",
+                Perf.totalMemMb, Perf.physicsMemMb, Perf.luaHeapMb, Core.fmtCompact(Perf.aiGcSteppedKb)))
+            setLbl(UI.miscHwLine, M.fmtStr("CPU Rate: %d%% (%dC·%dW) | Slice: %.2f/%.1fms | %s | %s",
                 cRate, Perf.activeCores, Perf.activeWorkers, HudSmooth.luaWorkMs, Perf.frameBudgetSec * 1000, capStr, aiState))
         end
 
-        local lastSetHudT = -100
         function HudUpdaters.Settings(UI, now)
-            if (now - lastSetHudT) < 0.30 then return end
-            lastSetHudT = now
             setLbl(UI.setCopyLabel, "Copy Target: " .. Remotes.copyProfile)
             if UI.setSecLabel then
                 local ltCount = #(ThreatScanner.liveThreats or {})
@@ -17713,18 +18014,17 @@ local function startLoops()
                 Perf.lastCycleMeasureTime = now
             end
 
-            -- GLOBAL 10Hz HUD CAP (4Hz when minimized): eliminates 60-240Hz TextWrapped/AutomaticSize UI layout rebuilds!
+            -- SILKY-SMOOTH LIVE STATUS (fixed-height labels = zero UIListLayout/ScrollingFrame reflow at full 60 FPS!)
             local UI = Runtime.UI
             if UI.Main and UI.Main.Visible then
-                local hudMinGap = Config.Minimized and 0.25 or ((Telemetry.liveFrameMs > 24) and 0.16 or 0.10)
-                if (now - lastHudRefresh) >= hudMinGap then
+                local hudMinGap = (Telemetry.liveFrameMs > 28) and 0.033 or 0
+                if hudMinGap == 0 or (now - lastHudRefresh) >= hudMinGap then
+                    local hudDt = (lastHudRefresh > 0) and M.clamp(now - lastHudRefresh, 0.001, 0.25) or M.clamp(renderDt or 0.016, 0.001, 0.25)
+                    lastHudRefresh = now
                     if not Config.Minimized then
-                        local hudDt = (lastHudRefresh > 0) and M.clamp(now - lastHudRefresh, 0.01, 0.35) or M.clamp(renderDt or 0.016, 0.01, 0.35)
-                        lastHudRefresh = now
                         local updater = HudUpdaters[Runtime.activeTabName]
                         if updater then pcall(updater, UI, now, hudDt) end
                     elseif UI.MinPerfLabel and UI.formatMinPerfRichText then
-                        lastHudRefresh = now
                         if not UI.MinPerfLabel.Visible then UI.MinPerfLabel.Visible = true end
                         setLbl(UI.MinPerfLabel, UI.formatMinPerfRichText())
                     end
@@ -17874,12 +18174,14 @@ local function startLoops()
                         if root then Combat.refreshTargets(root.Position, false) end
                     end
                     local pingDelta = (Telemetry.livePing or 0) - (Telemetry.baselinePing or 65)
-                    local stepInt = (pingDelta > 95) and 0.075 or 0.045
-                    punchAcc = M.min(punchAcc + M.min(dt, 0.05), stepInt * 2)
-                    while punchAcc >= stepInt do
-                        punchAcc -= stepInt
+                    local lowFps = (Telemetry.liveFrameMs or 16.6) > 20.0
+                    -- Adaptive smooth Auto Punch (16/s steady, 10/s under FPS/ping load, max 1 strike/frame -> zero stutter!)
+                    local punchRate = (lowFps or pingDelta > 95) and 10.0 or 16.0
+                    punchAcc = M.min(punchAcc + punchRate * M.min(dt, 0.05), 1.5)
+                    if punchAcc >= 1.0 then
+                        punchAcc -= 1.0
                         rightHandNext = not rightHandNext
-                        if Combat.executeStrike(rightHandNext, 1, false, nil) then
+                        if Combat.executeStrike(rightHandNext, 1, lowFps, nil) then
                             Telemetry.punchesTotal += 1; Telemetry.recordEvent(Telemetry.punchTracker, 1)
                         end
                     end
@@ -18111,7 +18413,7 @@ hardRefresh = function()
     Remotes.autoRebirthSettingRemotes = {}
     Telemetry.rebTargetReached = false; Telemetry.gamepassAutoRebDisabled = false
     Remotes.punchRemotes = {}; Remotes.confirmedRebirthRemote = nil
-    Remotes.questRemotes = {}; Remotes.dailyRemotes = {}; Remotes.chestRemotes = {}; Remotes.genericRewardRemotes = {}
+    Remotes.questRemotes = {}; Remotes.dailyRemotes = {}; Remotes.chestRemotes = {}; Remotes.keyDropRemotes = {}; Remotes.genericRewardRemotes = {}
     Remotes.timeRewardRemotes = {}; Remotes.wheelRemotes = {}; Remotes.wheelChanceItems = {}
     Remotes.activeMuscleIdx = 1; Remotes.lastScan = 0; Remotes.deepScannedOnce = false
     Combat.candidateBossModels = {}
