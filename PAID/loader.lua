@@ -5221,21 +5221,23 @@ local BossEngine = {
 
         for _, d in ipairs(model:GetDescendants()) do
             if d:IsA("BasePart") and not isInteractiveGuiOrButton(d) then
-                local isFloorPlate = (d.Size.X > 65 and d.Size.Z > 65 and d.Size.Y < 8)
+                local hbOrig = BossEngine.hitboxBackup[d]
+                local origSz = (hbOrig and hbOrig.Size) or d.Size
+                local origTr = (hbOrig and hbOrig.Transparency) or d.Transparency
+                local isFloorPlate = (origSz.X > 65 and origSz.Z > 65 and origSz.Y < 8)
                 local dl = d.Name:lower()
                 local isBossDmgHb = (dl == "bossdamagehitbox")
                 local nearAnchor = (not anchorPos) or isBossDmgHb or ((d.Position - anchorPos).Magnitude <= 110)
-                if not isFloorPlate and nearAnchor and (isBossDmgHb or not (dl:find("hitbox") and d.Transparency >= 0.98)) then
+                if not isFloorPlate and nearAnchor and (isBossDmgHb or not (dl:find("hitbox") and origTr >= 0.98)) then
                     bodyParts[#bodyParts + 1] = d
-                    local isActuallyVisible = (d.Transparency < 0.90) and (d.Size.Magnitude > 0.1)
+                    local isActuallyVisible = (origTr < 0.90) and (origSz.Magnitude > 0.1)
                     if isActuallyVisible then
                         rSumX += d.Position.X; rSumY += d.Position.Y; rSumZ += d.Position.Z
                         realVisCount += 1
                     end
                     if isActuallyVisible or isBossDmgHb or dl == "humanoidrootpart" or dl == "head" or dl == "uppertorso" or dl == "torso" then
                         local p = d.Position
-                        local hbOrig = BossEngine.hitboxBackup[d]
-                        local hs = ((hbOrig and hbOrig.Size) or d.Size) * 0.5
+                        local hs = origSz * 0.5
                         sumX += p.X; sumY += p.Y; sumZ += p.Z; visCount += 1
                         if p.Y - hs.Y < minY then minY = p.Y - hs.Y end
                         if p.Y + hs.Y > maxY then maxY = p.Y + hs.Y end
@@ -5934,7 +5936,8 @@ local BossEngine = {
             return true
         end
         local hasTier = hasKw(tag, BOSS_TIER_KW)
-        local isLargeBody = bodyStats.height >= 5.5 or (hrp and (hrp.Size.Y >= 3.2 or hrp.Size.X >= 3.0))
+        local hrpOrigSz = hrp and ((BossEngine.hitboxBackup[hrp] and BossEngine.hitboxBackup[hrp].Size) or hrp.Size) or nil
+        local isLargeBody = bodyStats.height >= 5.5 or (hrpOrigSz and (hrpOrigSz.Y >= 3.2 or hrpOrigSz.X >= 3.0))
         if hasTier and (hasFractionBar or maxHp >= 150 or isLargeBody) then
             return true
         end
@@ -6641,7 +6644,7 @@ local BossEngine = {
                 local bObj = focusBoss or Combat.bossTargets[1]
                 local bInReach = false
                 if bObj and bObj.model and bObj.model.Parent then
-                    local reachLim = focusBoss and M.max(230, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 165) or 35
+                    local reachLim = focusBoss and M.max(420, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 260) or 35
                     local dmgHb = bObj.hitParts and bObj.hitParts[1]
                     if dmgHb and dmgHb.Parent and (dmgHb.Position - root.Position).Magnitude <= reachLim then
                         bInReach = true
@@ -6657,30 +6660,26 @@ local BossEngine = {
                         local hitParts = bObj.hitParts
                         local pCount = #hitParts
                         if pCount > 0 then
-                            local maxHits = focusBoss and M.min(pCount, 6) or 1
+                            local maxHits = focusBoss and M.min(pCount, 10) or 1
                             for b = 1, maxHits do
                                 local tgt = hitParts[((b - 1) % pCount) + 1]
                                 if tgt and tgt.Parent then
-                                    local isRealHb = (tgt.Name == "BossDamageHitbox") or (tgt:FindFirstChildOfClass("TouchTransmitter") ~= nil)
-                                    if isRealHb then
-                                        pcall(firetouchinterest, tgt, hitter, 0)
-                                        pcall(firetouchinterest, tgt, hitter, 1)
-                                        pcall(firetouchinterest, hitter, tgt, 0)
-                                        pcall(firetouchinterest, hitter, tgt, 1)
-                                        if focusBoss and otherLimb and otherLimb:IsA("BasePart") then
+                                    pcall(firetouchinterest, tgt, hitter, 0)
+                                    pcall(firetouchinterest, tgt, hitter, 1)
+                                    pcall(firetouchinterest, hitter, tgt, 0)
+                                    pcall(firetouchinterest, hitter, tgt, 1)
+                                    if focusBoss then
+                                        if otherLimb and otherLimb:IsA("BasePart") then
                                             pcall(firetouchinterest, tgt, otherLimb, 0)
                                             pcall(firetouchinterest, tgt, otherLimb, 1)
+                                            pcall(firetouchinterest, otherLimb, tgt, 0)
+                                            pcall(firetouchinterest, otherLimb, tgt, 1)
                                         end
-                                        if focusBoss and root ~= hitter then
+                                        if root ~= hitter then
                                             pcall(firetouchinterest, tgt, root, 0)
                                             pcall(firetouchinterest, tgt, root, 1)
-                                        end
-                                    else
-                                        pcall(firetouchinterest, hitter, tgt, 0)
-                                        pcall(firetouchinterest, hitter, tgt, 1)
-                                        if focusBoss then
-                                            pcall(firetouchinterest, tgt, hitter, 0)
-                                            pcall(firetouchinterest, tgt, hitter, 1)
+                                            pcall(firetouchinterest, root, tgt, 0)
+                                            pcall(firetouchinterest, root, tgt, 1)
                                         end
                                     end
                                 end
@@ -7730,46 +7729,70 @@ local BossEngine = {
         local bStats = target.bodyStats
         local bodySpan = (bStats and bStats.valid and bStats.maxSpan > 0) and bStats.maxSpan or 22
         local bodyHeight = (bStats and bStats.valid and bStats.height > 0) and bStats.height or 22
-        -- Extra-large expanded hitbox for arena bosses; crisp ground-chase hitbox for Gingerbread Wanderer
+
+        -- MEGA expanded hitbox so every punch registers cleanly from high above head & during movement!
         local isWandHb = (target.isWanderer == true)
         local isXmasHb = (target.category == "christmas") and not isWandHb
         local spanXZ = isWandHb
-            and M.clamp(M.max(bodySpan * 2.2, 34), 30, 56)
+            and M.clamp(M.max(bodySpan * 3.5, 90), 80, 140)
             or (isXmasHb
-                and M.clamp(M.max(bodySpan * 4.5, 180), 180, 260)
-                or  M.clamp(M.max(bodySpan * 3.0, 125), 125, 195))
+                and M.clamp(M.max(bodySpan * 6.0, 420), 420, 620)
+                or  M.clamp(M.max(bodySpan * 4.5, 320), 320, 480))
         local spanY = isWandHb
-            and M.clamp(M.max(bodyHeight + 14, 24), 22, 44)
+            and M.clamp(M.max(bodyHeight + 50, 80), 70, 120)
             or (isXmasHb
-                and M.clamp(M.max(bodyHeight + 180, 220), 220, 320)
-                or  M.clamp(M.max(bodyHeight + 75, 110), 110, 180))
+                and M.clamp(M.max(bodyHeight + 360, 480), 480, 680)
+                or  M.clamp(M.max(bodyHeight + 260, 360), 360, 520))
         local targetSize = Vector3.new(spanXZ, spanY, spanXZ)
 
         local hbTargets, seenHb = {}, {}
-        local function addHb(p, requireInvisible)
+        local function addHb(p)
             if not (p and p:IsA("BasePart") and p.Parent) or seenHb[p] then return end
-            local origRec = BossEngine.hitboxBackup[p]
-            local effTrans = (origRec and origRec.Transparency) or p.Transparency
-            if requireInvisible and effTrans < 0.85 then return end
+            if isInteractiveGuiOrButton(p) then return end
             seenHb[p] = true
             hbTargets[#hbTargets + 1] = p
         end
 
-        addHb(model:FindFirstChild("BossDamageHitbox", true), false)
-        addHb(model:FindFirstChild("Hitbox", true), false)
-        addHb(model:FindFirstChild("HumanoidRootPart", true), true)
+        -- Always expand ALL dedicated hitbox parts, core rig parts, AND any TouchTransmitter parts (no transparency skip!)
+        for _, pn in ipairs({"BossDamageHitbox", "Hitbox", "DamageHitbox", "Hurtbox", "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"}) do
+            addHb(model:FindFirstChild(pn, true))
+        end
+        addHb(target.part)
+        addHb(target.head)
         for _, d in ipairs(model:GetDescendants()) do
             if d:IsA("BasePart") then
                 local nl = d.Name:lower()
-                if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) then
-                    addHb(d, false)
-                elseif d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
-                    addHb(d, true)
+                if nl == "bossdamagehitbox" or nl:find("hitbox", 1, true) or nl:find("hurtbox", 1, true)
+                    or nl:find("damage", 1, true) or d:FindFirstChildOfClass("TouchTransmitter") ~= nil then
+                    addHb(d)
                 end
             end
         end
-        if #hbTargets == 0 and target.part then
-            addHb(target.part, false)
+        -- Also catch sibling hitbox parts placed beside the boss model inside the arena folder!
+        local par = model.Parent
+        local refPos = (target.part and target.part.Parent) and target.part.Position or nil
+        if par and par ~= workspace and refPos then
+            for _, sib in ipairs(par:GetChildren()) do
+                if sib:IsA("BasePart") and not seenHb[sib] then
+                    local sl = sib.Name:lower()
+                    if (sl == "bossdamagehitbox" or sl:find("hitbox", 1, true) or sl:find("hurtbox", 1, true))
+                        and (sib.Position - refPos).Magnitude <= 90 then
+                        addHb(sib)
+                    end
+                end
+            end
+        end
+
+        -- Sync every expanded hitbox part into target.hitParts so firetouchinterest hits ALL of them!
+        if target.hitParts then
+            local inHit = {}
+            for _, hp in ipairs(target.hitParts) do inHit[hp] = true end
+            for _, hb in ipairs(hbTargets) do
+                if not inHit[hb] then
+                    inHit[hb] = true
+                    target.hitParts[#target.hitParts + 1] = hb
+                end
+            end
         end
 
         for _, hb in ipairs(hbTargets) do
@@ -8904,7 +8927,7 @@ local BossEngine = {
             if BossEngine.tweenStartPos ~= nil then
                 local root = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
                 local refPart = (tgt.hitParts and tgt.hitParts[1]) or tgt.part or tgt.head
-                if not (root and refPart and refPart.Parent and (refPart.Position - root.Position).Magnitude <= 75) then
+                if not (root and refPart and refPart.Parent and (refPart.Position - root.Position).Magnitude <= 360) then
                     return
                 end
             end
@@ -9575,9 +9598,10 @@ local BossEngine = {
 
         local headPos, headHalfH, headDepth
         if headPart and headPart ~= target.part and headPart.Name:lower():find("head", 1, true) then
+            local origHeadSz = (BossEngine.hitboxBackup[headPart] and BossEngine.hitboxBackup[headPart].Size) or headPart.Size
             headPos = headPart.Position
-            headDepth = M.max(headPart.Size.X, headPart.Size.Z) * 0.5
-            headHalfH = (headPart.Size and headPart.Size.Y or 2) * 0.5
+            headDepth = M.max(origHeadSz.X, origHeadSz.Z) * 0.5
+            headHalfH = (origHeadSz and origHeadSz.Y or 2) * 0.5
         else
             local topOff = BossEngine.cachedTopOffset[target.model]
             if not topOff then
