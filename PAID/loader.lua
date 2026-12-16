@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v61 - All 6 Beach Boss Chests [Common/Rare/Epic/Legendary/Mythic/Rainbow-Admin] + 5 Christmas Boss Chests [READY TO OPEN Lock] + Gingerbread Wanderer Normal/Special Keys + Zero Repeat-TP) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v62 - Turbo Real-Damage Auto Punch [attackTime=0 + Dual-Hand + Multi-Target Touch] + 1:1 Zero-Delay Gingerbread Wanderer Speed-Match Chase + 0s Anti-Steal Normal/Special Key Instant Snatch) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & 5 Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
@@ -4794,6 +4794,9 @@ local Combat = {
     activeArm = 1, swingProgress = 1, rigType = nil, joints = {}, origC0 = {},
     cachedChar = nil, cachedRoot = nil, cachedRHand = nil, cachedLHand = nil, cachedAnimator = nil,
     lastAnimCheckT = -100, cachedNativeAnimActive = false,
+    punchToolBackup = setmetatable({}, {__mode = "k"}),
+    lastPunchNearbyScan = -100,
+    lastWandQuickScan = -100,
     rfInFlight = setmetatable({}, {__mode = "k"}),
 }
 
@@ -6574,6 +6577,48 @@ local BossEngine = {
         end
     end
 
+    function Combat.refreshPunchNearby(rootPos)
+        local now = M.clock()
+        if (now - (Combat.lastPunchNearbyScan or -100)) < 0.25 then return end
+        Combat.lastPunchNearbyScan = now
+        local players = {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= Player and plr.Character then
+                local ch = plr.Character
+                local hrp = ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("Torso") or ch:FindFirstChild("UpperTorso")
+                local hum = ch:FindFirstChildOfClass("Humanoid")
+                if hrp and hum and hum.Health > 0 then
+                    local dist = (hrp.Position - rootPos).Magnitude
+                    if dist <= 32 then
+                        players[#players + 1] = {
+                            char = ch, part = hrp,
+                            torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"),
+                            head = ch:FindFirstChild("Head"),
+                            hum = hum, dist = dist,
+                        }
+                    end
+                end
+            end
+        end
+        table.sort(players, function(a, b) return a.dist < b.dist end)
+        Combat.playerTargets = players
+        local rocks = Combat.rockTargets
+        if rocks and #rocks > 0 then
+            for i = 1, #rocks do
+                local r = rocks[i]
+                if r.part and r.part.Parent then r.dist = (r.part.Position - rootPos).Magnitude else r.dist = 9e9 end
+            end
+            table.sort(rocks, function(a, b) return a.dist < b.dist end)
+        end
+        local bosses = Combat.bossTargets
+        if bosses and #bosses > 0 then
+            for i = 1, #bosses do
+                local b = bosses[i]
+                if b.part and b.part.Parent then b.dist = (b.part.Position - rootPos).Magnitude else b.dist = 9e9 end
+            end
+        end
+    end
+
     function Combat.refreshTargets(rootPos, force)
         local now = M.clock()
         local hasLockedBoss = (Config.AutoKillBoss and BossEngine.currentBossModel ~= nil and BossEngine.currentBossModel.Parent ~= nil)
@@ -6583,8 +6628,14 @@ local BossEngine = {
                     and Config.SelectedChristmasBosses["Gingerbread Wanderer"] == true))
             and not (BossEngine.currentTargetObj and BossEngine.currentTargetObj.isWanderer == true)
         local onlyAutoPunch = (Config.AutoPunch and not Config.AutoKillBoss and not force)
+        if onlyAutoPunch then
+            Combat.refreshPunchNearby(rootPos)
+        elseif watchWandererSpawn and (now - (Combat.lastWandQuickScan or -100)) >= 1.0 then
+            Combat.lastWandQuickScan = now
+            scanWandererOnlyFast()
+        end
         -- DescendantAdded catches newly spawned Wanderer/Boss models in O(1)! Keep polling ultra-light!
-        local scanMinInt = onlyAutoPunch and 4.5 or (hasLockedBoss and 6.5 or (Config.AutoKillBoss and 2.8 or 4.5))
+        local scanMinInt = onlyAutoPunch and 2.5 or (hasLockedBoss and 6.5 or (Config.AutoKillBoss and 2.2 or 4.0))
         if not force and (now - Combat.lastTargetScan < scanMinInt) then return end
         Combat.lastTargetScan = now
 
@@ -6851,6 +6902,45 @@ local BossEngine = {
         Combat.lastDeepScan = -100
     end
 
+    function Combat.applyFastPunchTool(tool)
+        if not (tool and tool.Parent and tool:IsA("Tool")) then return end
+        for _, ch in ipairs(tool:GetChildren()) do
+            if ch:IsA("NumberValue") or ch:IsA("IntValue") then
+                local nl = ch.Name:lower()
+                if nl == "attacktime" or nl == "cooldown" or nl == "punchcooldown" or nl == "debounce" then
+                    if Combat.punchToolBackup[ch] == nil then
+                        Combat.punchToolBackup[ch] = ch.Value
+                    end
+                    if ch.Value ~= 0 then pcall(function() ch.Value = 0 end) end
+                end
+            end
+        end
+        for ak, av in pairs(tool:GetAttributes()) do
+            if type(av) == "number" and av > 0 then
+                local al = tostring(ak):lower()
+                if al == "attacktime" or al == "cooldown" or al == "punchcooldown" then
+                    local bk = Combat.punchToolBackup[tool]
+                    if type(bk) ~= "table" then bk = {}; Combat.punchToolBackup[tool] = bk end
+                    if bk[ak] == nil then bk[ak] = av end
+                    pcall(tool.SetAttribute, tool, ak, 0)
+                end
+            end
+        end
+    end
+
+    function Combat.restorePunchTool()
+        for inst, origVal in pairs(Combat.punchToolBackup) do
+            if inst and inst.Parent then
+                if type(origVal) == "table" and inst:IsA("Tool") then
+                    for ak, av in pairs(origVal) do pcall(inst.SetAttribute, inst, ak, av) end
+                elseif inst:IsA("NumberValue") or inst:IsA("IntValue") then
+                    pcall(function() inst.Value = origVal end)
+                end
+            end
+            Combat.punchToolBackup[inst] = nil
+        end
+    end
+
     function Combat.executeStrike(isRightHand, touchCount, skipAnim, focusBoss)
         local char = Player.Character
         if not char then return false end
@@ -6863,6 +6953,7 @@ local BossEngine = {
         if not (hum and hum.Health > 0 and root) then return false end
 
         local handArg = isRightHand and "rightHand" or "leftHand"
+        local otherHandArg = isRightHand and "leftHand" or "rightHand"
         if Remotes.lastScan < 0 then Remotes.refresh(false) end
         if not (cachedDirectMe and cachedDirectMe.Parent == Player) then
             local dm = Player:FindFirstChild("muscleEvent")
@@ -6872,14 +6963,14 @@ local BossEngine = {
 
         local tool = getCachedPunchTool()
         if tool then
+            Combat.applyFastPunchTool(tool)
             if tool.Parent ~= char then
                 pcall(function() hum:EquipTool(tool) end)
                 if tool.Parent ~= char then pcall(function() tool.Parent = char end) end
             end
             local now = M.clock()
-            -- Keep 0.08s active swing window on Bosses (proven v38 hit registration for Event & Beach bosses),
-            -- while keeping AutoPunch at 0.30s so client Punch LocalScript doesn't flood VFX/audio!
-            local actCd = focusBoss and 0.08 or (m and 0.30 or 0.14)
+            -- Zero-cooldown real punch activation (0.04s on AutoPunch/Wanderer -> server active punch hitbox stays open nonstop!)
+            local actCd = (not focusBoss or (focusBoss and focusBoss.isWanderer == true)) and 0.04 or 0.07
             if now - lastActivate >= actCd then
                 lastActivate = now
                 pcall(tool.Activate, tool)
@@ -6894,26 +6985,27 @@ local BossEngine = {
             end
         end
         if not skipAnim then
-            triggerVisualSwing(char, hum, tool, focusBoss and 180 or 140)
+            triggerVisualSwing(char, hum, tool, focusBoss and 190 or 200)
         end
 
-        local dualRealBoss = focusBoss and focusBoss.hasDamageHitbox == true
+        -- Dual-hand real server punch fire (rightHand + leftHand) for AutoPunch, Wanderer, and Real Bosses!
+        local dualStrike = (not focusBoss) or (focusBoss.hasDamageHitbox == true) or (focusBoss.isWanderer == true)
         if m then
             if m:IsA("RemoteFunction") then
                 if Combat.rfInFlight[m] == nil then
                     Combat.rfInFlight[m] = true
                     task.spawn(function()
                         pcall(m.InvokeServer, m, "punch", handArg)
-                        if dualRealBoss then
-                            pcall(m.InvokeServer, m, "punch", isRightHand and "leftHand" or "rightHand")
+                        if dualStrike then
+                            pcall(m.InvokeServer, m, "punch", otherHandArg)
                         end
                         Combat.rfInFlight[m] = nil
                     end)
                 end
             else
                 pcall(m.FireServer, m, "punch", handArg)
-                if dualRealBoss then
-                    pcall(m.FireServer, m, "punch", isRightHand and "leftHand" or "rightHand")
+                if dualStrike then
+                    pcall(m.FireServer, m, "punch", otherHandArg)
                 end
             end
         end
@@ -6926,11 +7018,13 @@ local BossEngine = {
                             Combat.rfInFlight[prem] = true
                             task.spawn(function()
                                 pcall(prem.InvokeServer, prem, handArg)
+                                if dualStrike then pcall(prem.InvokeServer, prem, otherHandArg) end
                                 Combat.rfInFlight[prem] = nil
                             end)
                         end
                     else
                         pcall(prem.FireServer, prem, handArg)
+                        if dualStrike then pcall(prem.FireServer, prem, otherHandArg) end
                     end
                 end
             end
@@ -7043,15 +7137,44 @@ local BossEngine = {
                     end
                 end
                 if not focusBoss then
-                    local rock = Combat.rockTargets[1]
-                    if rock and rock.part and rock.part.Parent and (rock.part.Position - root.Position).Magnitude <= 22 then
-                        pcall(firetouchinterest, hitter, rock.part, 0)
-                        pcall(firetouchinterest, hitter, rock.part, 1)
+                    local handleP = (tool and tool.Parent == char) and tool:FindFirstChild("Handle") or nil
+                    local otherH = isRightHand and leftLimb or rightLimb
+                    local function touchReal(tgtP)
+                        if not (tgtP and tgtP.Parent) then return end
+                        pcall(firetouchinterest, hitter, tgtP, 0)
+                        pcall(firetouchinterest, tgtP, hitter, 0)
+                        pcall(firetouchinterest, hitter, tgtP, 1)
+                        pcall(firetouchinterest, tgtP, hitter, 1)
+                        if otherH and otherH ~= hitter and otherH.Parent then
+                            pcall(firetouchinterest, otherH, tgtP, 0)
+                            pcall(firetouchinterest, tgtP, otherH, 0)
+                            pcall(firetouchinterest, otherH, tgtP, 1)
+                            pcall(firetouchinterest, tgtP, otherH, 1)
+                        end
+                        if handleP and handleP:IsA("BasePart") and handleP.Parent then
+                            pcall(firetouchinterest, handleP, tgtP, 0)
+                            pcall(firetouchinterest, tgtP, handleP, 0)
+                            pcall(firetouchinterest, handleP, tgtP, 1)
+                            pcall(firetouchinterest, tgtP, handleP, 1)
+                        end
                     end
-                    local plrTgt = Combat.playerTargets[1]
-                    if plrTgt and plrTgt.dist <= 22 and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
-                        pcall(firetouchinterest, hitter, plrTgt.part, 0)
-                        pcall(firetouchinterest, hitter, plrTgt.part, 1)
+                    -- Real damage on ALL nearby rocks within 24 studs
+                    for ri = 1, M.min(#Combat.rockTargets, 2) do
+                        local rock = Combat.rockTargets[ri]
+                        if rock and rock.part and rock.part.Parent and (rock.part.Position - root.Position).Magnitude <= 24 then
+                            touchReal(rock.part)
+                        end
+                    end
+                    -- Real damage on ALL nearby alive players within 24 studs (both hands + torso/HRP/head!)
+                    for pi = 1, M.min(#Combat.playerTargets, 6) do
+                        local plrTgt = Combat.playerTargets[pi]
+                        if plrTgt and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
+                            if (plrTgt.part.Position - root.Position).Magnitude <= 24 then
+                                touchReal(plrTgt.part)
+                                if plrTgt.torso and plrTgt.torso.Parent then touchReal(plrTgt.torso) end
+                                if plrTgt.head and plrTgt.head.Parent then touchReal(plrTgt.head) end
+                            end
+                        end
                     end
                 end
             end
@@ -9141,14 +9264,20 @@ local BossEngine = {
             pingHeadroom = Telemetry.livePing - Telemetry.baselinePing
         end
         local lowFps = (Telemetry and (Telemetry.liveFrameMs or 16.6) > 20.0)
-        -- High-DPS boss burst pacing: 18/sec steady (12/sec under FPS/ping load)!
-        local punchRate = (lowFps or pingHeadroom > 95) and 12.0 or 18.0
-        bossPunchAcc = M.min(bossPunchAcc + punchRate * M.min(dt, 0.05), 2.0)
-        if bossPunchAcc >= 1.0 then
+        local isWandBurst = (target.isWanderer == true)
+        -- High-DPS boss burst pacing: 28/sec on Gingerbread Wanderer, 18/sec on arena bosses!
+        local punchRate = isWandBurst
+            and ((lowFps or pingHeadroom > 95) and 18.0 or 28.0)
+            or ((lowFps or pingHeadroom > 95) and 12.0 or 18.0)
+        bossPunchAcc = M.min(bossPunchAcc + punchRate * M.min(dt, 0.05), isWandBurst and 2.5 or 2.0)
+        local maxPerFrame = isWandBurst and 2 or 1
+        local fired = 0
+        while bossPunchAcc >= 1.0 and fired < maxPerFrame do
             bossPunchAcc -= 1.0
+            fired += 1
             bossHandRight = not bossHandRight
             BossEngine.dealtDamageToTracked = true
-            Combat.executeStrike(bossHandRight, 1, lowFps, target)
+            Combat.executeStrike(bossHandRight, 1, lowFps or (fired > 1), target)
             if Telemetry then
                 Telemetry.punchesTotal += 1
                 Telemetry.recordEvent(Telemetry.punchTracker, 1)
@@ -9907,11 +10036,27 @@ local BossEngine = {
             return
         end
         local prev = BossChestClaim.liveKeyDrops[host]
+        local finalPp = (pp and pp.Parent) and pp or (prev and prev.prompt) or host:FindFirstChildWhichIsA("ProximityPrompt", true)
+        local nowK = M.clock()
         BossChestClaim.liveKeyDrops[host] = {
             part = part,
-            prompt = (pp and pp.Parent) and pp or (prev and prev.prompt) or host:FindFirstChildWhichIsA("ProximityPrompt", true),
-            t = M.clock(),
+            prompt = finalPp,
+            t = nowK,
         }
+        BossChestClaim.lastScanT = -100
+        -- 0-SECOND ANTI-STEAL EVENT SNATCH: Fire IMMEDIATELY in the exact millisecond the key spawns (even before [E] UI renders!)
+        if Config.Active and Config.AutoKillBoss and BossChestClaim.wantWandererKeys(nowK) then
+            local char = Player.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if root and hum and hum.Health > 0 then
+                if BossEngine.atOrigin or not BossEngine.savedOriginCF then
+                    BossEngine.savedOriginCF = root.CFrame
+                    BossEngine.atOrigin = false
+                end
+                BossChestClaim.instantSnatchKey(root, hum, host, part, finalPp, nowK)
+            end
+        end
     end
 
     function BossChestClaim.isKeyDropHidden(host)
@@ -9930,7 +10075,69 @@ local BossEngine = {
         return false
     end
 
-    function BossChestClaim.findActiveWandererKey(refPos, now)
+    -- 0-SECOND ANTI-STEAL INSTANT KEY SNATCHER:
+    -- Teleports directly onto the Normal/Special Key, forces HoldDuration = 0, and fires ALL pickup paths in 0.00s
+    -- (fireproximityprompt + InputHoldBegin/End + Triggered signals + [E] key + Mobile tap + firetouchinterest + ClickDetector + Remotes)
+    function BossChestClaim.instantSnatchKey(root, hum, host, part, pp, now)
+        if not (root and root.Parent and host and host.Parent and part and part.Parent) then return end
+        local pPos = part.Position
+        if pp and pp.Parent then
+            local _, _, prPos = BossChestClaim.getPromptPosAndHost(pp)
+            if prPos then pPos = prPos end
+        end
+        local hipStand = M.clamp(getCharHipOffset(hum, root), 1.8, 3.6)
+        local snapPos = Vector3.new(pPos.X, pPos.Y + hipStand * 0.30, pPos.Z)
+        local snapCF = CFrame.new(snapPos)
+        BossEngine.lastHoverCF = snapCF
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = snapCF
+
+        -- 1. Zero-hold instant ProximityPrompt fire (works EVEN BEFORE the [E] UI renders on screen!)
+        local activePps = {}
+        if pp and pp.Parent and pp.Enabled ~= false then activePps[1] = pp end
+        for _, d in ipairs(host:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d ~= pp and d.Enabled ~= false then
+                activePps[#activePps + 1] = d
+            end
+        end
+        for i = 1, #activePps do
+            local pr = activePps[i]
+            pcall(function()
+                pr.HoldDuration = 0
+                pr.RequiresLineOfSight = false
+                if (tonumber(pr.MaxActivationDistance) or 0) < 40 then pr.MaxActivationDistance = 40 end
+            end)
+            if fireproximityprompt then
+                pcall(fireproximityprompt, pr)
+                pcall(fireproximityprompt, pr, 1)
+                pcall(fireproximityprompt, pr, 0)
+                pcall(fireproximityprompt, pr, 1, true)
+            end
+            pcall(function()
+                pr:InputHoldBegin()
+                pr:InputHoldEnd()
+            end)
+            pcall(function()
+                BossChestClaim.firePromptSignals(pr.PromptButtonHoldBegan, Player)
+                BossChestClaim.firePromptSignals(pr.Triggered, Player)
+                BossChestClaim.firePromptSignals(pr.PromptButtonHoldEnded, Player)
+            end)
+            -- Real [E] tap / Mobile button tap backup
+            local isMobile = UIS.TouchEnabled and (not UIS.KeyboardEnabled)
+            if isMobile then
+                BossChestClaim.holdMobile(pr, pPos, 0.08)
+            else
+                BossChestClaim.holdPcKey(pr, 0.08)
+            end
+        end
+
+        -- 2. Simultaneous touch + ClickDetector + keyDropRemotes burst (catches touch-pickup & click keys in 0.00s!)
+        BossChestClaim.touchCount = (BossChestClaim.touchCount or 0) + 1
+        BossChestClaim.pulseKeyTouchAndRemote(root, host, part)
+    end
+
+    function BossChestClaim.findActiveWandererKey(refPos, now, deathSpotPos)
         if not refPos then return nil, nil, nil end
         local bestH, bestP, bestPr, bestD = nil, nil, nil, 1e9
         local function isIgn(inst)
@@ -9969,7 +10176,35 @@ local BossEngine = {
                 if h and p then considerKey(h, p, pp) end
             end
         end
-        if not bestH and (now - BossChestClaim.lastKeyWorldScanT) >= 1.5 then
+
+        -- Fast C++ spatial radius catch right around Wanderer's death spot (finds keys BEFORE [E] UI renders!)
+        if (not bestH) and deathSpotPos then
+            local okR, parts = pcall(workspace.GetPartBoundsInRadius, workspace, deathSpotPos, 90)
+            if okR and type(parts) == "table" then
+                for i = 1, #parts do
+                    local p = parts[i]
+                    if p and p.Parent then
+                        local pp = p:FindFirstChildOfClass("ProximityPrompt")
+                        if pp and pp.Enabled ~= false and not isIgn(pp) then
+                            local h, prt = BossChestClaim.getPromptPosAndHost(pp)
+                            if h and prt and (BossChestClaim.isKeyText(tostring(pp.ObjectText or "")) or BossChestClaim.isKeyText(tostring(pp.ActionText or "")) or BossChestClaim.isKeyDropObj(h)) then
+                                considerKey(h, prt, pp)
+                            end
+                        else
+                            local mAnc = p:FindFirstAncestorOfClass("Model")
+                            local candH = (mAnc and mAnc ~= workspace and BossChestClaim.isKeyDropObj(mAnc)) and mAnc or (BossChestClaim.isKeyDropObj(p) and p or nil)
+                            if candH then
+                                local cPp = candH:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                considerKey(candH, p, (cPp and cPp.Enabled ~= false) and cPp or nil)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        local worldScanInt = (BossChestClaim.active and BossChestClaim.mode == "wanderer_key") and 0.25 or 1.2
+        if not bestH and (now - BossChestClaim.lastKeyWorldScanT) >= worldScanInt then
             BossChestClaim.lastKeyWorldScanT = now
             local scanRoots = {workspace}
             for _, fn in ipairs({"Drops", "Keys", "Pickups", "Loot", "Rewards", "ChristmasEvent", "Christmas", "ChristmasIsland", "Events", "Wanderers", "ChristmasWanderers"}) do
@@ -9981,11 +10216,11 @@ local BossEngine = {
                     if ch ~= Player.Character and not Players:GetPlayerFromCharacter(ch) and not Combat.candidateBossModels[ch] then
                         if ch:IsA("ProximityPrompt") and ch.Enabled ~= false and BossChestClaim.isKeyText(tostring(ch.ObjectText or "")) then
                             local h, p = BossChestClaim.getPromptPosAndHost(ch)
-                            if h and p then BossChestClaim.recordKeyCandidate(h, ch); considerKey(h, p, ch) end
+                            if h and p then considerKey(h, p, ch) end
                         elseif (ch:IsA("Model") or ch:IsA("BasePart")) and BossChestClaim.isKeyDropObj(ch) then
                             local pp = ch:FindFirstChildWhichIsA("ProximityPrompt", true)
                             local prt = ch:IsA("BasePart") and ch or (ch.PrimaryPart or ch:FindFirstChildWhichIsA("BasePart", true))
-                            if prt then BossChestClaim.recordKeyCandidate(ch, pp); considerKey(ch, prt, pp) end
+                            if prt then considerKey(ch, prt, (pp and pp.Enabled ~= false) and pp or nil) end
                         end
                     end
                 end
@@ -10412,6 +10647,9 @@ local BossEngine = {
         BossEngine.collectingChest = true
         if foundHost and foundPart and root and hum then
             BossChestClaim.lockKeyForClaim(foundHost, foundPart, foundPrompt, root, hum, now)
+            BossChestClaim.claimDeadline = now + 2.5
+            BossChestClaim.instantSnatchKey(root, hum, foundHost, foundPart, foundPrompt, now)
+            BossChestClaim.lastTouchT = now
         end
     end
 
@@ -10595,22 +10833,24 @@ local BossEngine = {
         end
 
         -- ============================================================
-        -- MODE 2: GINGERBREAD WANDERER NORMAL KEY & SPECIAL KEY COLLECT
+        -- MODE 2: 0-SECOND ANTI-STEAL WANDERER NORMAL & SPECIAL KEY COLLECT
         -- ============================================================
         if BossChestClaim.mode == "wanderer_key" then
             if not BossChestClaim.keyHost then
-                if (now - BossChestClaim.lastScanT) >= 0.18 then
-                    BossChestClaim.lastScanT = now
-                    local kh, kp, kpr = BossChestClaim.findActiveWandererKey(BossChestClaim.deathPos or root.Position, now)
-                    if kh and kp then
-                        BossChestClaim.postKeyCheckUntil = 0
-                        BossChestClaim.lockKeyForClaim(kh, kp, kpr, root, hum, now)
-                    end
+                -- Scan EVERY frame (0.00s delay!) so nobody can steal the Normal/Special Key!
+                local kh, kp, kpr = BossChestClaim.findActiveWandererKey(BossChestClaim.deathPos or root.Position, now, BossChestClaim.deathPos)
+                if kh and kp then
+                    BossChestClaim.postKeyCheckUntil = 0
+                    BossChestClaim.lockKeyForClaim(kh, kp, kpr, root, hum, now)
+                    BossChestClaim.claimDeadline = now + 2.5
+                    -- Snatch IMMEDIATELY on Frame 0 before [E] UI even finishes appearing!
+                    BossChestClaim.instantSnatchKey(root, hum, kh, kp, kpr, now)
+                    BossChestClaim.lastTouchT = now
                 end
                 if not BossChestClaim.keyHost then
-                    -- Hold right at Wanderer's death spot so touch-pickup keys auto-collect immediately!
+                    -- Hold right on top of Wanderer's death spot so any touch-pickup or prompt key is claimed in 0ms!
                     if BossChestClaim.deathPos then
-                        local hCF = CFrame.new(BossChestClaim.deathPos + Vector3.new(0, 1.8, 0))
+                        local hCF = CFrame.new(BossChestClaim.deathPos + Vector3.new(0, 1.5, 0))
                         BossEngine.lastHoverCF = hCF
                         root.AssemblyLinearVelocity = Vector3.zero
                         root.AssemblyAngularVelocity = Vector3.zero
@@ -10621,18 +10861,25 @@ local BossEngine = {
                     else
                         BossEngine.statusText = (BossChestClaim.postKeyCheckUntil > 0)
                             and "Action: Checking Extra Wanderer Key..."
-                            or "Action: Waiting for Wanderer Key Drop..."
+                            or "Action: Waiting for Wanderer Key Drop (0s Snatch Armed)..."
                     end
                     return true
                 end
             end
 
             local kh, kp, kpr = BossChestClaim.keyHost, BossChestClaim.keyPart, BossChestClaim.keyPrompt
+            if (not kpr or not kpr.Parent) and kh and kh.Parent then
+                local latePp = kh:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if latePp and latePp.Enabled ~= false then
+                    kpr = latePp
+                    BossChestClaim.keyPrompt = latePp
+                end
+            end
             local trigT = kpr and BossChestClaim.triggeredAt[kpr] or nil
             local keyCollected = (not (kh and kh.Parent and kp and kp.Parent))
                 or (kpr ~= nil and (not kpr.Parent or kpr.Enabled == false))
                 or (kpr == nil and BossChestClaim.isKeyDropHidden(kh))
-                or (trigT ~= nil and trigT >= BossChestClaim.arrivedAt and (now - trigT) >= 0.35)
+                or (trigT ~= nil and trigT >= BossChestClaim.arrivedAt and (now - trigT) >= 0.18)
                 or (now >= BossChestClaim.claimDeadline)
 
             if keyCollected then
@@ -10645,43 +10892,31 @@ local BossEngine = {
                 BossChestClaim.keyPart = nil
                 BossChestClaim.keyPrompt = nil
                 -- Check immediately for another Normal/Special Key drop (e.g. double key drop) before leaving!
-                local nkh, nkp, nkpr = BossChestClaim.findActiveWandererKey(BossChestClaim.deathPos or root.Position, now)
+                local nkh, nkp, nkpr = BossChestClaim.findActiveWandererKey(BossChestClaim.deathPos or root.Position, now, BossChestClaim.deathPos)
                 if nkh and nkp then
                     BossChestClaim.lockKeyForClaim(nkh, nkp, nkpr, root, hum, now)
-                    BossEngine.statusText = "Action: Picking Up Next Wanderer Key..."
+                    BossChestClaim.claimDeadline = now + 2.5
+                    BossChestClaim.instantSnatchKey(root, hum, nkh, nkp, nkpr, now)
+                    BossChestClaim.lastTouchT = now
+                    BossEngine.statusText = "Action: [0s] Snatching Next Wanderer Key..."
                     return true
                 end
                 if BossChestClaim.deathPos and BossChestClaim.postKeyCheckUntil <= 0 then
-                    BossChestClaim.postKeyCheckUntil = now + 0.85
-                    BossChestClaim.waitUntil = M.max(BossChestClaim.waitUntil, now + 0.95)
-                    BossEngine.statusText = "Action: Wanderer Key Collected — Checking Extra..."
+                    BossChestClaim.postKeyCheckUntil = now + 0.45
+                    BossChestClaim.waitUntil = M.max(BossChestClaim.waitUntil, now + 0.55)
+                    BossEngine.statusText = "Action: Wanderer Key Claimed — Checking Extra..."
                     return true
                 end
-                BossChestClaim.finishAndContinue(now, "Action: Wanderer Key Collected", root)
+                BossChestClaim.finishAndContinue(now, "Action: Wanderer Key Claimed", root)
                 return true
             end
 
-            local standCF = BossChestClaim.standCF
-            BossEngine.lastHoverCF = standCF
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-            if kpr then
-                if (root.Position - BossChestClaim.anchorPos).Magnitude > (BossChestClaim.standDist + 2.0) then
-                    root.CFrame = standCF
-                end
-                BossChestClaim.triggerPromptStep(kpr, BossChestClaim.origHold, BossChestClaim.anchorPos, kh, now)
-            else
-                local jitter = ((BossChestClaim.touchCount % 2) == 1) and 0.35 or -0.35
-                local mCF = standCF * CFrame.new(jitter, 0, 0)
-                BossEngine.lastHoverCF = mCF
-                root.CFrame = mCF
-            end
-            if (now - BossChestClaim.lastTouchT) >= 0.22 then
+            -- 0-Second Rapid Anti-Steal Claim Loop (every 0.04s until claimed — zero hold delay!)
+            if (now - BossChestClaim.lastTouchT) >= 0.04 then
                 BossChestClaim.lastTouchT = now
-                BossChestClaim.touchCount += 1
-                BossChestClaim.pulseKeyTouchAndRemote(root, kh, kp)
+                BossChestClaim.instantSnatchKey(root, hum, kh, kp, kpr, now)
             end
-            BossEngine.statusText = "Action: Picking Up Wanderer Key..."
+            BossEngine.statusText = "Action: [0s] Instant-Claiming Wanderer Key..."
             return true
         end
 
@@ -10708,7 +10943,55 @@ local BossEngine = {
         end
     end
 
-    function BossEngine.maintainHold()
+    function BossEngine.computeWandererChaseCF(root, tgt, dt)
+        local wPart = tgt.part
+        local wPos = wPart.Position
+        BossEngine.lastBossDeathPos = wPos
+        local vx, vz = 0, 0
+        local okV, wVel = pcall(function() return wPart.AssemblyLinearVelocity end)
+        if okV and wVel then
+            vx = M.clamp(wVel.X, -240, 240)
+            vz = M.clamp(wVel.Z, -240, 240)
+        end
+        -- Fallback to Humanoid MoveDirection * WalkSpeed if Velocity hasn't updated on frame 1 of a sprint!
+        if (vx * vx + vz * vz) < 4 and tgt.hum and tgt.hum.Parent then
+            local md = tgt.hum.MoveDirection
+            local ws = tonumber(tgt.hum.WalkSpeed) or 0
+            if md and md.Magnitude > 0.1 and ws > 1 then
+                vx = M.clamp(md.X * ws, -240, 240)
+                vz = M.clamp(md.Z * ws, -240, 240)
+            end
+        end
+        local predPos = Vector3.new(wPos.X + vx * 0.03, wPos.Y, wPos.Z + vz * 0.03)
+        local backDir
+        local moveFlat = Vector3.new(vx, 0, vz)
+        if moveFlat.Magnitude > 2.0 then
+            -- Glue strictly behind the Wanderer's live sprint vector at its EXACT speed!
+            backDir = -moveFlat.Unit
+        else
+            local wFwd = (wPart.CFrame.LookVector * Vector3.new(1, 0, 1))
+            backDir = (wFwd.Magnitude > 0.05) and (-wFwd.Unit) or Vector3.new(0, 0, 1)
+        end
+        local goalPos = Vector3.new(predPos.X + backDir.X * 1.6, M.max(predPos.Y, -40), predPos.Z + backDir.Z * 1.6)
+        local curPos = root.Position
+        local delta = goalPos - curPos
+        local dist = delta.Magnitude
+        local safeDt = M.clamp(tonumber(dt) or 0.016, 0.004, 0.05)
+        local stepPos
+        if dist <= 14 or dist > 240 then
+            -- Within 14 studs: 1:1 EXACT speed match (ZERO trailing delay!); >240 studs: instant snap!
+            stepPos = goalPos
+        else
+            -- Mid-range intercept: ultra-fast 1000..1800 studs/s glide (closes 150 studs in ~0.09s!)
+            local spd = M.clamp(dist * 28.0, 1000, 1800)
+            stepPos = curPos + (delta / dist) * M.min(dist, spd * safeDt)
+        end
+        local lp = Vector3.new(wPos.X, stepPos.Y, wPos.Z)
+        local nextCF = ((lp - stepPos).Magnitude > 0.12) and CFrame.new(stepPos, lp) or CFrame.new(stepPos)
+        return nextCF, stepPos, dist, goalPos
+    end
+
+    function BossEngine.maintainHold(stepDt)
         if not (Config.Active and Config.AutoKillBoss) then return end
         local char = Player.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -10720,32 +11003,7 @@ local BossEngine = {
             and tgt and tgt.isWanderer == true and tgt.part and tgt.part.Parent
 
         if isLiveWanderer then
-            -- Advance chase-tween smoothly on Stepped too so there is ZERO 1-frame rubberband behind a sprinting Wanderer!
-            local wPos = tgt.part.Position
-            local okV, wVel = pcall(function() return tgt.part.AssemblyLinearVelocity end)
-            local predPos = wPos
-            if okV and wVel then
-                local vx = M.clamp(wVel.X, -180, 180)
-                local vz = M.clamp(wVel.Z, -180, 180)
-                predPos = Vector3.new(wPos.X + vx * 0.05, wPos.Y, wPos.Z + vz * 0.05)
-            end
-            local curPos = root.Position
-            local flatVec = Vector3.new(curPos.X - predPos.X, 0, curPos.Z - predPos.Z)
-            local backDir = (flatVec.Magnitude > 0.30) and flatVec.Unit or Vector3.new(0, 0, 1)
-            local goalPos = Vector3.new(predPos.X + backDir.X * 2.0, M.max(predPos.Y, -40), predPos.Z + backDir.Z * 2.0)
-            local delta = goalPos - curPos
-            local dist = delta.Magnitude
-            local stepPos
-            if dist <= 22 then
-                stepPos = curPos + delta * 0.65
-            elseif dist <= 420 then
-                local spd = M.clamp(dist * 20.0, 340, 720)
-                stepPos = curPos + (delta / dist) * M.min(dist, spd * 0.016)
-            else
-                stepPos = goalPos
-            end
-            local lp = Vector3.new(wPos.X, stepPos.Y, wPos.Z)
-            local nextCF = ((lp - stepPos).Magnitude > 0.15) and CFrame.new(stepPos, lp) or CFrame.new(stepPos)
+            local nextCF = BossEngine.computeWandererChaseCF(root, tgt, stepDt)
             BossEngine.lastHoverCF = nextCF
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
@@ -11411,57 +11669,15 @@ local BossEngine = {
         -- GINGERBREAD WANDERER: Ground/torso-level continuous smooth chase-tween (NO hovering on top of head!)
         -- Follows every sprint/direction change when hit so punches land nonstop until defeat + key drop.
         if isWandererTgt then
-            local wPos = target.part.Position
-            -- Velocity-lead prediction so when the Wanderer sprints/dashes on hit, our chase-tween stays glued to it!
-            local okWV, wVel = pcall(function() return target.part.AssemblyLinearVelocity end)
-            local predPos = wPos
-            if okWV and wVel then
-                local vx = M.clamp(wVel.X, -180, 180)
-                local vz = M.clamp(wVel.Z, -180, 180)
-                predPos = Vector3.new(wPos.X + vx * 0.06, wPos.Y, wPos.Z + vz * 0.06)
-            end
-            local curPos = root.Position
-            local flatVec = Vector3.new(curPos.X - predPos.X, 0, curPos.Z - predPos.Z)
-            local chaseBackDir
-            if flatVec.Magnitude > 0.30 then
-                chaseBackDir = flatVec.Unit
-            else
-                local wFwd = (target.part.CFrame.LookVector * Vector3.new(1, 0, 1))
-                chaseBackDir = (wFwd.Magnitude > 0.05) and (-wFwd.Unit) or Vector3.new(0, 0, 1)
-            end
-            -- Stay tightly glued right behind the Wanderer at ground/body height (NO head hover, NEVER left behind!)
-            local goalY = M.max(predPos.Y, -40)
-            local goalPos = Vector3.new(predPos.X + chaseBackDir.X * 2.0, goalY, predPos.Z + chaseBackDir.Z * 2.0)
-            local deltaVec = goalPos - curPos
-            local distW = deltaVec.Magnitude
-
-            local stepPos
-            if distW > 420 then
-                -- Stream-snap only if Wanderer is across the entire map (>420 studs)
-                BossEngine.streamSettleUntil = M.max(BossEngine.streamSettleUntil or 0, now + 0.40)
+            local nextWandCF, stepPos, distW, goalPos = BossEngine.computeWandererChaseCF(root, target, dt)
+            if distW > 360 then
+                BossEngine.streamSettleUntil = M.max(BossEngine.streamSettleUntil or 0, now + 0.35)
                 task.spawn(function()
                     pcall(function()
                         if Player.RequestStreamAroundAsync then Player:RequestStreamAroundAsync(goalPos) end
                     end)
                 end)
-                stepPos = goalPos
-            elseif distW <= 22 then
-                -- Tight high-response glide when close so sudden sprint bursts on hit can NEVER pull away!
-                local safeDtW = M.clamp(tonumber(dt) or 0.016, 0.004, 0.05)
-                local tightAlpha = M.clamp(safeDtW * 34, 0.55, 0.96)
-                stepPos = curPos + deltaVec * tightAlpha
-            else
-                -- High-speed smooth chase-tween (340..720 studs/s) catches any dash/leap almost instantly!
-                local safeDtW = M.clamp(tonumber(dt) or 0.016, 0.004, 0.05)
-                local chaseSpeed = M.clamp(distW * 20.0, 340, 720)
-                local stepLen = M.min(distW, chaseSpeed * safeDtW)
-                stepPos = curPos + (deltaVec / distW) * stepLen
             end
-
-            local lookTarget = Vector3.new(wPos.X, stepPos.Y, wPos.Z)
-            local nextWandCF = ((lookTarget - stepPos).Magnitude > 0.20)
-                and CFrame.new(stepPos, lookTarget)
-                or CFrame.new(stepPos)
 
             BossEngine.tweenStartPos = nil
             BossEngine.hasLandedOnHead = true
@@ -11472,8 +11688,8 @@ local BossEngine = {
             root.CFrame = nextWandCF
 
             BossEngine.statusText = curPending
-                and M.fmtStr("Action: Chasing %s (Tweening)...", target.name)
-                or M.fmtStr("Action: Chasing %s | HP: %s / %s", target.name, Core.fmtCompact(curHP), Core.fmtCompact(curMax))
+                and M.fmtStr("Action: Locking %s (1:1 Speed)...", target.name)
+                or M.fmtStr("Action: Killing %s | HP: %s / %s", target.name, Core.fmtCompact(curHP), Core.fmtCompact(curMax))
             return
         end
 
@@ -16695,6 +16911,7 @@ local UIBuilders = {}
             else
                 Telemetry.punchTracker = Telemetry.newTracker()
                 for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
+                if not Config.AutoKillBoss then Combat.restorePunchTool() end
                 Combat.restoreJoints()
             end
         end
@@ -16909,6 +17126,7 @@ local UIBuilders = {}
                 if root then
                     pcall(function() root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero end)
                 end
+                if not Config.AutoPunch then Combat.restorePunchTool() end
                 Combat.restoreJoints()
             end
         end)
@@ -17640,7 +17858,19 @@ local function startLoops()
             if Config.AutoKillBoss then
                 local checkPp = function()
                     if d and d.Parent and Config.AutoKillBoss then
-                        if BossEngine.ChestClaim.isKeyText(tostring(d.ObjectText or "")) or BossEngine.ChestClaim.isKeyText(tostring(d.ActionText or "")) or BossEngine.ChestClaim.isKeyText(d.Name) then
+                        local isKeyPp = BossEngine.ChestClaim.isKeyText(tostring(d.ObjectText or ""))
+                            or BossEngine.ChestClaim.isKeyText(tostring(d.ActionText or ""))
+                            or BossEngine.ChestClaim.isKeyText(d.Name)
+                        -- Also catch a Wanderer key prompt right at Wanderer's death spot BEFORE its ObjectText finishes replicating!
+                        if (not isKeyPp) and BossEngine.ChestClaim.active and BossEngine.ChestClaim.mode == "wanderer_key" and BossEngine.ChestClaim.deathPos then
+                            local h, _, pPos = BossEngine.ChestClaim.getPromptPosAndHost(d)
+                            if h and pPos and (pPos - BossEngine.ChestClaim.deathPos).Magnitude <= 55
+                                and BossEngine.ChestClaim.detectFiveChestId(h.Name) == nil
+                                and not BossEngine.ChestClaim.isForbiddenNonBossChest(h.Name) then
+                                isKeyPp = true
+                            end
+                        end
+                        if isKeyPp then
                             BossEngine.ChestClaim.recordKeyCandidate(d, d)
                         else
                             BossEngine.ChestClaim.registerBeachPrompt(d)
@@ -17754,12 +17984,15 @@ local function startLoops()
             end
             return
         elseif d:IsA("Model") then
+            local dlM = d.Name:lower()
             if Config.AutoKillBoss and BossEngine.ChestClaim.isKeyText(d.Name) then
+                BossEngine.ChestClaim.recordKeyCandidate(d, nil)
                 task.defer(BossEngine.ChestClaim.recordKeyCandidate, d, nil)
             end
             local p = d.Parent
             local pl = p and p.Name:lower() or ""
-            if p == workspace or pl:find("boss") or pl:find("arena") or pl:find("wanderer") or pl:find("christmas") or pl:find("event") then
+            if p == workspace or dlM:find("wanderer", 1, true) or dlM:find("gingerbread", 1, true)
+                or pl:find("boss") or pl:find("arena") or pl:find("wanderer") or pl:find("christmas") or pl:find("event") then
                 Combat.registerCandidateModel(d)
             end
         elseif d:IsA("Humanoid") or d:IsA("AnimationController") then
@@ -18687,7 +18920,7 @@ local function startLoops()
             if Config.FlyEnabled or CharPhysics.flyNoClipChar then CharPhysics.stepFlyNoClip() end
             if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
             if Config.AntiFling then CharPhysics.stepAntiFling() end
-            if Config.AutoKillBoss then BossEngine.maintainHold() end
+            if Config.AutoKillBoss then BossEngine.maintainHold(stepDt) end
             if CharPhysics.freezeEnabled and not Config.AutoKillBoss then CharPhysics.stepFreeze() end
             if Config.AutoPunch or Config.AutoKillBoss or Combat.swingProgress < 1 then
                 Combat.stepKinematics(stepDt)
@@ -19006,13 +19239,15 @@ local function startLoops()
                     end
                     local pingDelta = (Telemetry.livePing or 0) - (Telemetry.baselinePing or 65)
                     local lowFps = (Telemetry.liveFrameMs or 16.6) > 20.0
-                    -- Adaptive smooth Auto Punch (16/s steady, 10/s under FPS/ping load, max 1 strike/frame -> zero stutter!)
-                    local punchRate = (lowFps or pingDelta > 95) and 10.0 or 16.0
-                    punchAcc = M.min(punchAcc + punchRate * M.min(dt, 0.05), 1.5)
-                    if punchAcc >= 1.0 then
+                    -- Turbo Real-Damage Auto Punch (42/s steady dual-hand, 24/s under FPS/ping load, up to 2 strikes/frame!)
+                    local punchRate = (lowFps or pingDelta > 95) and 24.0 or 42.0
+                    punchAcc = M.min(punchAcc + punchRate * M.min(dt, 0.05), 2.5)
+                    local firedP = 0
+                    while punchAcc >= 1.0 and firedP < 2 do
                         punchAcc -= 1.0
+                        firedP += 1
                         rightHandNext = not rightHandNext
-                        if Combat.executeStrike(rightHandNext, 1, lowFps, nil) then
+                        if Combat.executeStrike(rightHandNext, 1, lowFps or (firedP > 1), nil) then
                             Telemetry.punchesTotal += 1; Telemetry.recordEvent(Telemetry.punchTracker, 1)
                         end
                     end
