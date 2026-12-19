@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v63 - Strict Whitelist-Only Boss Chests [6 Beach Boss Chests + 5 Christmas Boss Chests + Wanderer Normal/Special Keys ONLY · Zero Interact/SkipTimer/UpdateBoard TP] + Turbo Real-Damage Auto Punch) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v66 - Settings Server Hop Popup [4 Modes: Lowest Ping / Lowest Public Players / High Players+Good Ping / Random] + Integrated Reload Script w/ AI Scanner + Clean Perf Stats + Strict Single-Instance Lock) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & 5 Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
@@ -13,70 +13,220 @@
 ]]
 
 ----------------------------------------------------------------
--- Strict Single-Instance Execution Guard (Prevents Duplicate Execution)
+-- Strict Atomic Zero-Yield Single-Instance Execution Guard
+-- Checks getgenv, _G, shared, LocalPlayer attribute, legacy YuiHubEA,
+-- AND an engine-level mutex Instance in gethui()/CoreGui with ZERO yields
+-- so lagging or spamming Execute can never launch a duplicate instance!
 ----------------------------------------------------------------
-local _YUI_SINGLETON_ENV = (type(getgenv) == "function" and getgenv()) or _G
-local _YUI_SINGLETON_PLR = nil
-pcall(function()
-    local ps = game:GetService("Players")
-    _YUI_SINGLETON_PLR = ps.LocalPlayer or ps.PlayerAdded:Wait()
-end)
+local _YUI_LOCK_KEY = "__YUI_ML_PAID_LOCK"
+local _YUI_ATTR_KEY = "__YUI_ML_PAID_ACTIVE"
+local _YUI_MUTEX_NAME = "__YuiHub_ML_Paid_Mutex_v1"
 
-local function _yuiIsAlreadyRunning()
-    local rec = (type(_YUI_SINGLETON_ENV.__YUI_ML_PAID_LOCK) == "table" and _YUI_SINGLETON_ENV.__YUI_ML_PAID_LOCK)
-        or (type(_G.__YUI_ML_PAID_LOCK) == "table" and _G.__YUI_ML_PAID_LOCK)
-        or nil
-    if rec and rec.active == true then
-        return true, rec
+local function _yuiCollectLockStores()
+    local stores, seen = {}, {}
+    local function add(tbl)
+        if type(tbl) == "table" and not seen[tbl] then
+            seen[tbl] = true
+            stores[#stores + 1] = tbl
+        end
+    end
+    if type(getgenv) == "function" then
+        local ok, gv = pcall(getgenv)
+        if ok then add(gv) end
+    end
+    add(_G)
+    add(shared)
+    return stores
+end
+
+local function _yuiCollectMutexParents()
+    local roots, seen = {}, {}
+    local function add(inst)
+        if typeof(inst) == "Instance" and not seen[inst] then
+            seen[inst] = true
+            roots[#roots + 1] = inst
+        end
+    end
+    if type(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok then add(hui) end
+    end
+    if type(get_hidden_gui) == "function" then
+        local ok, hgui = pcall(get_hidden_gui)
+        if ok then add(hgui) end
+    end
+    local okCore, cg = pcall(game.GetService, game, "CoreGui")
+    if okCore and cg then
+        add(cg)
+        local rg = cg:FindFirstChild("RobloxGui")
+        if rg then add(rg) end
+    end
+    return roots
+end
+
+local function _yuiGetLocalPlayerNoYield()
+    local okP, ps = pcall(game.GetService, game, "Players")
+    if okP and ps then
+        local okL, lp = pcall(function() return ps.LocalPlayer end)
+        if okL and lp then return lp, ps end
+        return nil, ps
+    end
+    return nil, nil
+end
+
+local _YUI_LOCK_STORES = _yuiCollectLockStores()
+local _YUI_MUTEX_PARENTS = _yuiCollectMutexParents()
+local _YUI_SINGLETON_PLR, _YUI_SINGLETON_PS = _yuiGetLocalPlayerNoYield()
+
+local function _yuiFindActiveLock()
+    local foundRec = nil
+    for i = 1, #_YUI_LOCK_STORES do
+        local st = _YUI_LOCK_STORES[i]
+        local rec = rawget(st, _YUI_LOCK_KEY)
+        if type(rec) == "table" and rec.active == true then
+            return true, rec
+        end
+        if type(rawget(st, "YuiHubEA")) == "function" then
+            return true, foundRec
+        end
     end
     if _YUI_SINGLETON_PLR then
-        local okA, locked = pcall(_YUI_SINGLETON_PLR.GetAttribute, _YUI_SINGLETON_PLR, "__YUI_ML_PAID_ACTIVE")
-        if okA and locked == true then
-            return true, rec
+        local okA, locked = pcall(_YUI_SINGLETON_PLR.GetAttribute, _YUI_SINGLETON_PLR, _YUI_ATTR_KEY)
+        if okA and (locked == true or (type(locked) == "string" and locked ~= "")) then
+            return true, foundRec
+        end
+    end
+    for i = 1, #_YUI_MUTEX_PARENTS do
+        local root = _YUI_MUTEX_PARENTS[i]
+        local okF, m = pcall(root.FindFirstChild, root, _YUI_MUTEX_NAME)
+        if okF and m and m:IsA("StringValue") and m.Value ~= "" then
+            return true, foundRec
         end
     end
     return false, nil
 end
 
 do
-    local alreadyRunning, existingRec = _yuiIsAlreadyRunning()
+    local alreadyRunning, existingRec = _yuiFindActiveLock()
     if alreadyRunning then
-        if existingRec and type(existingRec.focus) == "function" then
-            pcall(existingRec.focus)
+        local nowT = os.clock()
+        local canNotify = true
+        if existingRec then
+            if type(existingRec.lastDupWarn) == "number" and (nowT - existingRec.lastDupWarn) < 1.5 then
+                canNotify = false
+            else
+                existingRec.lastDupWarn = nowT
+            end
+            if type(existingRec.focus) == "function" then
+                pcall(existingRec.focus)
+            end
         end
-        pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification", {
-                Title = "Yui Hub",
-                Text = "Script is already running! Use Kill Switch before executing again.",
-                Duration = 3,
-            })
-        end)
-        pcall(warn, "[Yui Hub] Already running (single-instance guard blocked duplicate execution).")
+        if canNotify then
+            pcall(function()
+                game:GetService("StarterGui"):SetCore("SendNotification", {
+                    Title = "Yui Hub",
+                    Text = "Already running! Use Kill Switch before executing again.",
+                    Duration = 3,
+                })
+            end)
+            pcall(warn, "[Yui Hub] Already running (strict single-instance lock blocked duplicate execution).")
+        end
         return
     end
 end
 
+-- Atomic synchronous claim (zero yields between check and all lock writes!)
+local _YUI_LOCK_ID = tostring(os.clock()) .. "_" .. tostring(math.random(100000, 999999))
+pcall(function()
+    local hs = game:GetService("HttpService")
+    _YUI_LOCK_ID = _YUI_LOCK_ID .. "_" .. hs:GenerateGUID(false)
+end)
+
 local _YUI_LOCK_TOKEN = {
     active = true,
+    id = _YUI_LOCK_ID,
     startedAt = os.clock(),
+    lastDupWarn = 0,
     focus = nil,
 }
-_YUI_SINGLETON_ENV.__YUI_ML_PAID_LOCK = _YUI_LOCK_TOKEN
-_G.__YUI_ML_PAID_LOCK = _YUI_LOCK_TOKEN
+for i = 1, #_YUI_LOCK_STORES do
+    rawset(_YUI_LOCK_STORES[i], _YUI_LOCK_KEY, _YUI_LOCK_TOKEN)
+end
+
+local _YUI_MUTEX_INST = nil
+if _YUI_MUTEX_PARENTS[1] then
+    pcall(function()
+        local mv = Instance.new("StringValue")
+        mv.Name = _YUI_MUTEX_NAME
+        mv.Value = _YUI_LOCK_ID
+        mv.Parent = _YUI_MUTEX_PARENTS[1]
+        _YUI_MUTEX_INST = mv
+    end)
+end
+
+-- Verify engine-level mutex ownership in case two threads raced simultaneously
+if _YUI_MUTEX_PARENTS[1] and _YUI_MUTEX_INST then
+    local okC, children = pcall(_YUI_MUTEX_PARENTS[1].GetChildren, _YUI_MUTEX_PARENTS[1])
+    if okC and type(children) == "table" then
+        local firstMutex = nil
+        for i = 1, #children do
+            local ch = children[i]
+            if ch.Name == _YUI_MUTEX_NAME and ch:IsA("StringValue") then
+                firstMutex = ch
+                break
+            end
+        end
+        if firstMutex and firstMutex ~= _YUI_MUTEX_INST then
+            pcall(function() _YUI_MUTEX_INST:Destroy() end)
+            return
+        end
+    end
+end
+
+local _YUI_LP_LOCK_CONN = nil
 if _YUI_SINGLETON_PLR then
-    pcall(_YUI_SINGLETON_PLR.SetAttribute, _YUI_SINGLETON_PLR, "__YUI_ML_PAID_ACTIVE", true)
+    pcall(_YUI_SINGLETON_PLR.SetAttribute, _YUI_SINGLETON_PLR, _YUI_ATTR_KEY, true)
+elseif _YUI_SINGLETON_PS then
+    pcall(function()
+        _YUI_LP_LOCK_CONN = _YUI_SINGLETON_PS:GetPropertyChangedSignal("LocalPlayer"):Connect(function()
+            local lp = _YUI_SINGLETON_PS.LocalPlayer
+            if lp and _YUI_LOCK_TOKEN.active then
+                _YUI_SINGLETON_PLR = lp
+                pcall(lp.SetAttribute, lp, _YUI_ATTR_KEY, true)
+            end
+        end)
+    end)
 end
 
 local function _yuiReleaseSingletonLock()
     _YUI_LOCK_TOKEN.active = false
-    if _YUI_SINGLETON_ENV.__YUI_ML_PAID_LOCK == _YUI_LOCK_TOKEN then
-        _YUI_SINGLETON_ENV.__YUI_ML_PAID_LOCK = nil
+    if _YUI_LP_LOCK_CONN then
+        pcall(function() _YUI_LP_LOCK_CONN:Disconnect() end)
+        _YUI_LP_LOCK_CONN = nil
     end
-    if _G.__YUI_ML_PAID_LOCK == _YUI_LOCK_TOKEN then
-        _G.__YUI_ML_PAID_LOCK = nil
+    for i = 1, #_YUI_LOCK_STORES do
+        local st = _YUI_LOCK_STORES[i]
+        if rawget(st, _YUI_LOCK_KEY) == _YUI_LOCK_TOKEN then
+            rawset(st, _YUI_LOCK_KEY, nil)
+        end
+        if rawget(st, "YuiHubEA") == _YUI_LOCK_TOKEN.destroy then
+            rawset(st, "YuiHubEA", nil)
+        end
     end
-    if _YUI_SINGLETON_PLR then
-        pcall(_YUI_SINGLETON_PLR.SetAttribute, _YUI_SINGLETON_PLR, "__YUI_ML_PAID_ACTIVE", nil)
+    if _YUI_MUTEX_INST then
+        pcall(function() _YUI_MUTEX_INST:Destroy() end)
+        _YUI_MUTEX_INST = nil
+    end
+    for i = 1, #_YUI_MUTEX_PARENTS do
+        local root = _YUI_MUTEX_PARENTS[i]
+        local okF, m = pcall(root.FindFirstChild, root, _YUI_MUTEX_NAME)
+        if okF and m and m:IsA("StringValue") and m.Value == _YUI_LOCK_ID then
+            pcall(function() m:Destroy() end)
+        end
+    end
+    local lp = _YUI_SINGLETON_PLR or (select(1, _yuiGetLocalPlayerNoYield()))
+    if lp then
+        pcall(lp.SetAttribute, lp, _YUI_ATTR_KEY, nil)
     end
 end
 
@@ -276,7 +426,7 @@ pcall(installYuiAvatar)
 ----------------------------------------------------------------
 local Env = (getgenv and getgenv()) or _G
 for _, oldKey in ipairs({
-    "YuiHubEA", "YuiHubV75", "YuiHubV74", "YuiHubV73", "YuiHubV72",
+    "YuiHubV75", "YuiHubV74", "YuiHubV73", "YuiHubV72",
     "YuiHubV71", "YuiHubV70", "YuiHubV69", "YuiHubV68", "YuiHubV67",
     "YuiHubV66", "YuiHubV65"
 }) do
@@ -392,6 +542,9 @@ local DefaultConfig = {
 
     AutoPunch = false,
     FreezeCharacter = false,
+    AutoKillAllPlayers = false,
+    KillAuraEnabled = false,
+    KillAuraRangePct = 35,
 
     AutoKillBoss = false,
     SelectedBoss = "Common Boss",
@@ -407,22 +560,20 @@ local DefaultConfig = {
     Headless = false,
     AmbientLightEnabled = false,
     AmbientPreset = "Golden",
-    AmbientBrightness = 3.2,
-    AmbientDiffuse = 1.35,
-    AmbientContrast = 0.16,
-    AmbientSaturation = 0.22,
-    AmbientExposure = 0.18,
+    AmbientBrightness = 3.15,
+    AmbientDiffuse = 1.40,
+    AmbientContrast = 0.18,
+    AmbientSaturation = 0.24,
+    AmbientExposure = 0.16,
+    AmbientShadowSoft = 0.22,
     SunRaysEnabled = false,
     SunRaysPreset = "Golden",
-    SunRaysIntensity = 0.42,
-    SunRaysSpread = 0.92,
-    SunRaysClockTime = 17.15,
-    SunRaysGlare = 0.65,
-    BloomEnabled = false,
-    BloomPreset = "Cinematic",
-    BloomIntensity = 1.35,
-    BloomSize = 40,
-    BloomThreshold = 0.68,
+    SunRaysIntensity = 0.52,
+    SunRaysSpread = 0.94,
+    SunRaysClockTime = 17.18,
+    SunRaysGeoLat = 26,
+    SunRaysSunSize = 22,
+    SunRaysGlare = 0.85,
 
     ScriptZeroLag = true,
     AIPerfMode = false,
@@ -697,7 +848,7 @@ local Runtime = {
         end)
         for _, child in ipairs(Lighting:GetChildren()) do
             if child:IsA("Atmosphere") then
-                OriginalState.Atmospheres[child] = {Density = child.Density, Haze = child.Haze, Offset = child.Offset, Glare = child.Glare}
+                OriginalState.Atmospheres[child] = {Density = child.Density, Haze = child.Haze, Offset = child.Offset, Glare = child.Glare, Color = child.Color, Decay = child.Decay}
             end
         end
     end
@@ -1002,7 +1153,7 @@ local UILib = {}
         pcall(function() guiSvc = SafeService("GuiService") end)
 
         _YUI_LOCK_TOKEN.focus = function()
-            if UI.Main and UI.Main.Parent then
+            if UI.Main and UI.Main.Parent and not UI.Main.Visible then
                 UI.Main.Visible = true
             end
         end
@@ -1285,7 +1436,100 @@ local UILib = {}
             return input
         end
 
-        return createStatusLabel, createSmallBtn, createToggle, createNumberInput
+        local function createSlider(parent, pageTag, labelText, key, minV, maxV, formatFn, onChange, stepVal)
+            local ord = nextOrder()
+            local row = UILib.new("Frame", {
+                Size = UDim2.new(1, -6, 0, 44), BackgroundColor3 = Theme.Card,
+                BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0, BorderSizePixel = 0,
+                LayoutOrder = ord, ZIndex = 4,
+            }, parent)
+            UILib.corner(row, UDim.new(0, 6))
+            local rowRgb = UILib.attachRGBLightning(row, 1.25, 0.40, 0.06, ord * 41, pageTag)
+
+            local titleLbl = UILib.new("TextLabel", {
+                Size = UDim2.new(0.54, 0, 0, 18), Position = UDim2.fromOffset(9, 3), BackgroundTransparency = 1,
+                Text = labelText, TextColor3 = Theme.Text, Font = Enum.Font.GothamSemibold, TextSize = 9,
+                TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5,
+            }, row)
+            local initVal = M.clamp(tonumber(Config[key]) or minV, minV, maxV)
+            Config[key] = initVal
+            local valLbl = UILib.new("TextLabel", {
+                Size = UDim2.new(0.46, -12, 0, 18), Position = UDim2.new(0.54, 0, 0, 3), BackgroundTransparency = 1,
+                Text = formatFn and formatFn(initVal) or (tostring(initVal) .. "%"),
+                TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 9,
+                TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 5,
+            }, row)
+
+            local hitArea = UILib.new("TextButton", {
+                Size = UDim2.new(1, -18, 0, 22), Position = UDim2.fromOffset(9, 20),
+                BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Active = true, ZIndex = 6,
+            }, row)
+            local track = UILib.new("Frame", {
+                Size = UDim2.new(1, 0, 0, 6), Position = UDim2.new(0, 0, 0.5, -3),
+                BackgroundColor3 = Theme.SwitchOff, BorderSizePixel = 0, ZIndex = 6,
+            }, hitArea)
+            UILib.corner(track, UDim.new(1, 0))
+            local alpha0 = (maxV > minV) and ((initVal - minV) / (maxV - minV)) or 0
+            local fill = UILib.new("Frame", {
+                Size = UDim2.new(alpha0, 0, 1, 0), BackgroundColor3 = Theme.SwitchOn, BorderSizePixel = 0, ZIndex = 7,
+            }, track)
+            UILib.corner(fill, UDim.new(1, 0))
+            UILib.gradient(fill, Theme.HeaderAccent, Theme.CyberCyan, 0)
+            local knob = UILib.new("Frame", {
+                Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(alpha0, 0, 0.5, 0), BackgroundColor3 = Theme.Text, BorderSizePixel = 0, ZIndex = 8,
+            }, track)
+            UILib.corner(knob, UDim.new(1, 0))
+            UILib.stroke(knob, Theme.CyberCyan, 1.5, 0.05)
+
+            local dragging, dragInput = false, nil
+            local function applyAlpha(a, notify)
+                local ca = M.clamp(a, 0, 1)
+                local step = (type(stepVal) == "number" and stepVal > 0) and stepVal or 1
+                local rawVal = minV + ca * (maxV - minV)
+                local val = M.clamp(M.floor((rawVal - minV) / step + 0.5) * step + minV, minV, maxV)
+                if step < 1 then
+                    val = tonumber(M.fmtStr("%.4f", val)) or val
+                end
+                local normA = (maxV > minV) and ((val - minV) / (maxV - minV)) or 0
+                Config[key] = val
+                fill.Size = UDim2.new(normA, 0, 1, 0)
+                knob.Position = UDim2.new(normA, 0, 0.5, 0)
+                valLbl.Text = formatFn and formatFn(val) or (tostring(val) .. "%")
+                if notify and onChange then onChange(val, dragging) end
+            end
+            local function updateFromX(posX)
+                local w = track.AbsoluteSize.X
+                if w <= 1 then return end
+                applyAlpha((posX - track.AbsolutePosition.X) / w, true)
+            end
+
+            hitArea.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true; dragInput = input; rowRgb.isActive = true
+                    if parent and parent:IsA("ScrollingFrame") then parent.ScrollingEnabled = false end
+                    TweenService:Create(knob, TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(17, 17)}):Play()
+                    updateFromX(input.Position.X)
+                end
+            end)
+            Core.track(UIS.InputChanged:Connect(function(input)
+                if not dragging or not track.Parent then return end
+                if input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                    updateFromX(input.Position.X)
+                end
+            end))
+            Core.track(UIS.InputEnded:Connect(function(input)
+                if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                    dragging = false; dragInput = nil; rowRgb.isActive = false
+                    if parent and parent:IsA("ScrollingFrame") then parent.ScrollingEnabled = true end
+                    TweenService:Create(knob, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(14, 14)}):Play()
+                    if onChange then onChange(Config[key], false) end
+                end
+            end))
+            return {row = row, title = titleLbl, value = valLbl, set = function(v) applyAlpha((maxV > minV) and ((v - minV) / (maxV - minV)) or 0, false) end}
+        end
+
+        return createStatusLabel, createSmallBtn, createToggle, createNumberInput, createSlider
     end
 
     function UILib.createMainChrome(UI, myGen, fullW, fullH, minH)
@@ -1459,6 +1703,7 @@ local UILib = {}
                 UI.TabBar.Visible = false; UI.Content.Visible = false; CyberAccentLine.Visible = false
                 if UI.KillConfirmTab then UI.KillConfirmTab.Visible = false end
                 if UI.RejoinConfirmTab then UI.RejoinConfirmTab.Visible = false end
+                if UI.ServerHopTab then UI.ServerHopTab.Visible = false end
                 if UI.HeaderTitleConstraint then UI.HeaderTitleConstraint.MaxSize = Vector2.new(210, 34) end
                 if UI.MinPerfLabel then
                     local okF, txt = pcall(formatMinPerfRichText)
@@ -6375,7 +6620,7 @@ local BossEngine = {
     end
 
     function Combat.stepKinematics(dt)
-        local isPunching = Config.Active and (Config.AutoPunch or (Config.AutoKillBoss and not BossEngine.evadingAOE and not BossEngine.collectingChest))
+        local isPunching = Config.Active and (Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and Combat.PvP.auraAttacking) or (Config.AutoKillBoss and not BossEngine.evadingAOE and not BossEngine.collectingChest))
         local char = Player.Character
         if not isPunching or not char then
             if jointsModified or Combat.swingProgress < 1 then Combat.restoreJoints() end
@@ -6591,7 +6836,7 @@ local BossEngine = {
                     local dist = (hrp.Position - rootPos).Magnitude
                     if dist <= 32 then
                         players[#players + 1] = {
-                            char = ch, part = hrp,
+                            plr = plr, char = ch, part = hrp,
                             torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"),
                             head = ch:FindFirstChild("Head"),
                             hum = hum, dist = dist,
@@ -6941,7 +7186,7 @@ local BossEngine = {
         end
     end
 
-    function Combat.executeStrike(isRightHand, touchCount, skipAnim, focusBoss)
+    function Combat.executeStrike(isRightHand, touchCount, skipAnim, focusBoss, pvpTargetList)
         local char = Player.Character
         if not char then return false end
         if cachedStrikeChar ~= char or not (cachedStrikeHum and cachedStrikeHum.Parent == char and cachedStrikeRoot and cachedStrikeRoot.Parent == char) then
@@ -7165,11 +7410,15 @@ local BossEngine = {
                             touchReal(rock.part)
                         end
                     end
-                    -- Real damage on ALL nearby alive players within 24 studs (both hands + torso/HRP/head!)
-                    for pi = 1, M.min(#Combat.playerTargets, 6) do
-                        local plrTgt = Combat.playerTargets[pi]
+                    -- Real damage on verified enemy targets (pvpTargetList strictly excludes friends & clan members!)
+                    local pList = pvpTargetList or Combat.playerTargets
+                    local maxPlrHits = pvpTargetList and M.min(#pList, 10) or M.min(#pList, 6)
+                    local maxReachPlr = pvpTargetList and 28 or 24
+                    for pi = 1, maxPlrHits do
+                        local plrTgt = pList[pi]
                         if plrTgt and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
-                            if (plrTgt.part.Position - root.Position).Magnitude <= 24 then
+                            local skipProt = (not pvpTargetList) and (Config.AutoKillAllPlayers or Config.KillAuraEnabled) and Combat.PvP and plrTgt.plr and Combat.PvP.isProtected(plrTgt.plr)
+                            if (not skipProt) and (plrTgt.part.Position - root.Position).Magnitude <= maxReachPlr then
                                 touchReal(plrTgt.part)
                                 if plrTgt.torso and plrTgt.torso.Parent then touchReal(plrTgt.torso) end
                                 if plrTgt.head and plrTgt.head.Parent then touchReal(plrTgt.head) end
@@ -11934,6 +12183,806 @@ local BossEngine = {
 end)()
 
 ----------------------------------------------------------------
+-- PvP Kills Engine (Combat.PvP):
+--   * Strict Friends / Friend List & Clans Protection (fail-safe)
+--   * Auto Kill All Players (brings enemy hitboxes right to user's fists + turbo real-damage punches)
+--   * Kill Aura (0-100% range -> 0..200 studs, visible glowing circle at user's feet,
+--     fast teleport to enemy in range -> kill -> instant teleport back to previous place)
+----------------------------------------------------------------
+;(function()
+    local PvP = {
+        kills = 0,
+        protectedCount = 0,
+        activeEnemyCount = 0,
+        statusText = "Idle",
+        -- Friend & Clan caches
+        friendCache = {},          -- [userId] = true (friend) | false (verified non-friend)
+        friendChecking = {},       -- [userId] = true
+        friendsListLoaded = false,
+        friendsListLoading = false,
+        clanCache = {},            -- [userId] = { [clanKey] = true }
+        lastClanRefreshT = -100,
+        -- Auto Kill All Players hitbox pull backups
+        pulledBackup = setmetatable({}, {__mode = "k"}),
+        pulledParts = {},
+        lastHitEnemies = setmetatable({}, {__mode = "k"}),  -- [hum] = lastAttackT
+        countedDead = setmetatable({}, {__mode = "k"}),
+        -- Kill Aura state
+        MAX_AURA_STUDS = 200,
+        auraAttacking = false,
+        auraOriginCF = nil,
+        auraTargetPlr = nil,
+        auraTargetStartT = 0,
+        auraLastHp = 0,
+        auraLastDmgT = 0,
+        wasFrozenBeforeAura = false,
+        tempIgnore = setmetatable({}, {__mode = "k"}),      -- [plr] = untilT
+        previewUntil = 0,
+        -- Visible feet aura ring (28 neon segments + subtle ground disc in CurrentCamera)
+        RING_SEGMENTS = 28,
+        ringModel = nil,
+        ringSegs = {},
+        ringDisc = nil,
+        ringCos = {},
+        ringSin = {},
+        ringAng = {},
+        lastRingRad = -1,
+        lastRingColorMode = -1,
+        -- Strike pacing
+        pvpPunchAcc = 1.0,
+        pvpRightHand = true,
+        lastStrikeT = 0,
+    }
+    Combat.PvP = PvP
+
+    for i = 1, PvP.RING_SEGMENTS do
+        local a0 = ((i - 1) / PvP.RING_SEGMENTS) * (M.pi * 2)
+        local a1 = (i / PvP.RING_SEGMENTS) * (M.pi * 2)
+        local am = (a0 + a1) * 0.5
+        PvP.ringCos[i] = M.cos(am)
+        PvP.ringSin[i] = M.sin(am)
+        PvP.ringAng[i] = -am
+    end
+
+    local IGNORED_CLAN_VALS = {
+        [""] = true, none = true, ["nil"] = true, ["null"] = true, ["false"] = true, ["0"] = true,
+        ["-"] = true, ["n/a"] = true, noclan = true, ["no clan"] = true,
+        vip = true, pro = true, mvp = true, owner = true, admin = true, mod = true, dev = true,
+        staff = true, tester = true, creator = true, youtube = true, yt = true,
+    }
+
+    local function normClanKey(v)
+        if v == nil or v == false then return nil end
+        local s = tostring(v):gsub("<[^>]+>", " "):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+        if s == "" or #s > 40 or IGNORED_CLAN_VALS[s] then return nil end
+        if tonumber(s) and tonumber(s) <= 0 then return nil end
+        return s
+    end
+
+    local function isClanKeyName(nl)
+        return (nl == "clan" or nl == "clanname" or nl == "clanid" or nl == "clantag"
+            or nl == "guild" or nl == "guildname" or nl == "guildid"
+            or nl == "crew" or nl == "crewname" or nl == "gang" or nl == "faction"
+            or nl == "club" or nl == "squad" or nl:find("clan", 1, true) ~= nil)
+    end
+
+    function PvP.loadFullFriendListAsync()
+        if PvP.friendsListLoaded or PvP.friendsListLoading then return end
+        PvP.friendsListLoading = true
+        task.spawn(function()
+            pcall(function()
+                if type(Players.GetFriendsAsync) == "function" then
+                    local okP, pages = pcall(Players.GetFriendsAsync, Players, Player.UserId)
+                    if okP and pages then
+                        for _ = 1, 25 do
+                            local okC, page = pcall(pages.GetCurrentPage, pages)
+                            if okC and type(page) == "table" then
+                                for _, item in ipairs(page) do
+                                    if type(item) == "table" and tonumber(item.Id) then
+                                        PvP.friendCache[tonumber(item.Id)] = true
+                                    end
+                                end
+                            end
+                            if pages.IsFinished then break end
+                            local okN = pcall(pages.AdvanceToNextPageAsync, pages)
+                            if not okN then break end
+                        end
+                        PvP.friendsListLoaded = true
+                    end
+                end
+            end)
+            PvP.friendsListLoading = false
+        end)
+    end
+
+    function PvP.queueFriendCheck(plr)
+        if not plr or plr == Player then return end
+        local uid = plr.UserId
+        if not uid or uid <= 0 then return end
+        if PvP.friendCache[uid] ~= nil or PvP.friendChecking[uid] then return end
+        PvP.friendChecking[uid] = true
+        task.spawn(function()
+            local ok, res = pcall(Player.IsFriendsWith, Player, uid)
+            if ok and type(res) == "boolean" then
+                PvP.friendCache[uid] = res
+            else
+                -- Retry once after short delay; while unknown, player stays protected!
+                task.wait(1.0)
+                local ok2, res2 = pcall(Player.IsFriendsWith, Player, uid)
+                if ok2 and type(res2) == "boolean" then
+                    PvP.friendCache[uid] = res2
+                end
+            end
+            PvP.friendChecking[uid] = nil
+        end)
+    end
+
+    function PvP.isFriend(plr)
+        if not plr or plr == Player then return true end
+        local uid = plr.UserId
+        if not uid or uid <= 0 then return false end
+        local cached = PvP.friendCache[uid]
+        if cached == true then return true end
+        if cached == false then return false end
+        -- Fail-safe: while async friend check is in flight, NEVER kill this player!
+        PvP.queueFriendCheck(plr)
+        return true
+    end
+
+    local function readPlayerClanSet(plr)
+        local set = {}
+        if not (plr and plr.Parent) then return set end
+        local function addKey(raw)
+            local k = normClanKey(raw)
+            if k then set[k] = true end
+        end
+        -- 1. Attributes on Player
+        for ak, av in pairs(plr:GetAttributes()) do
+            if isClanKeyName(tostring(ak):lower()) then addKey(av) end
+        end
+        -- 2. Direct children & standard data folders on Player
+        local boxes = {plr}
+        for _, fn in ipairs({"Data", "Stats", "PlayerData", "leaderstats", "HiddenStats", "Profile", "ClanData", "Clan", "Clans", "Info"}) do
+            local f = plr:FindFirstChild(fn)
+            if f then boxes[#boxes + 1] = f end
+        end
+        for _, box in ipairs(boxes) do
+            if box:IsA("ValueBase") and isClanKeyName(box.Name:lower()) then
+                local okV, val = pcall(function() return box.Value end)
+                if okV then addKey(typeof(val) == "Instance" and val.Name or val) end
+            else
+                for _, ch in ipairs(box:GetChildren()) do
+                    local cl = ch.Name:lower()
+                    if ch:IsA("ValueBase") and (isClanKeyName(cl) or box.Name:lower():find("clan", 1, true)) then
+                        local okV, val = pcall(function() return ch.Value end)
+                        if okV then addKey(typeof(val) == "Instance" and val.Name or val) end
+                    end
+                end
+            end
+        end
+        -- 3. Overhead BillboardGui clan tag (e.g. "[AVTTT]" in Muscle Legends!) & DisplayName prefix
+        local char = plr.Character
+        if char then
+            for _, pName in ipairs({"Head", "HumanoidRootPart", "UpperTorso"}) do
+                local bp = char:FindFirstChild(pName)
+                if bp then
+                    for _, d in ipairs(bp:GetDescendants()) do
+                        if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" and d:FindFirstAncestorOfClass("BillboardGui") then
+                            local plain = d.Text:gsub("<[^>]+>", " ")
+                            local dl = d.Name:lower()
+                            if dl:find("clan", 1, true) or dl:find("guild", 1, true) or dl:find("crew", 1, true) then
+                                local stripped = plain:gsub("^%s*%[?", ""):gsub("%]?%s*$", "")
+                                addKey(stripped)
+                            else
+                                local brTag = plain:match("%[([%w_%-%s]+)%]")
+                                if brTag and #brTag >= 2 and #brTag <= 24 then
+                                    addKey("tag:" .. brTag)
+                                    addKey(brTag)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and type(hum.DisplayName) == "string" then
+                local brTag = hum.DisplayName:match("%[([%w_%-%s]+)%]")
+                if brTag and #brTag >= 2 and #brTag <= 24 then
+                    addKey("tag:" .. brTag)
+                    addKey(brTag)
+                end
+            end
+        end
+        return set
+    end
+
+    function PvP.refreshClanCache(force)
+        local now = M.clock()
+        if (not force) and (now - PvP.lastClanRefreshT) < 2.2 then return end
+        PvP.lastClanRefreshT = now
+        local map = {}
+        local plrByName, plrByUid = {}, {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            map[plr.UserId] = readPlayerClanSet(plr)
+            plrByName[plr.Name:lower()] = plr.UserId
+            plrByUid[tostring(plr.UserId)] = plr.UserId
+        end
+        -- Also scan ReplicatedStorage / Workspace Clans folders so members of the same clan folder are ALWAYS linked!
+        for _, root in ipairs({ReplicatedStorage, workspace}) do
+            for _, fn in ipairs({"Clans", "clans", "ClanData", "Guilds", "Crews"}) do
+                local cf = root:FindFirstChild(fn)
+                if cf then
+                    for _, clanNode in ipairs(cf:GetChildren()) do
+                        local cKey = normClanKey("folder:" .. clanNode.Name)
+                        if cKey then
+                            for _, d in ipairs(clanNode:GetDescendants()) do
+                                local matchUid = plrByName[d.Name:lower()] or plrByUid[d.Name]
+                                if (not matchUid) and d:IsA("ValueBase") then
+                                    local okV, v = pcall(function() return d.Value end)
+                                    if okV and v ~= nil then
+                                        local vs = tostring(v)
+                                        matchUid = plrByName[vs:lower()] or plrByUid[vs]
+                                    end
+                                end
+                                if matchUid and map[matchUid] then
+                                    map[matchUid][cKey] = true
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        PvP.clanCache = map
+    end
+
+    function PvP.isSameClan(plr)
+        if not plr or plr == Player then return true end
+        local mySet = PvP.clanCache[Player.UserId]
+        local otherSet = PvP.clanCache[plr.UserId]
+        if mySet and otherSet then
+            for k in pairs(mySet) do
+                if otherSet[k] then return true end
+            end
+        end
+        return false
+    end
+
+    function PvP.isProtected(plr)
+        if not plr or plr == Player then return true end
+        if PvP.isFriend(plr) then return true end
+        if PvP.isSameClan(plr) then return true end
+        return false
+    end
+
+    function PvP.refreshSocialCaches()
+        PvP.loadFullFriendListAsync()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= Player then PvP.queueFriendCheck(plr) end
+        end
+        PvP.refreshClanCache(true)
+    end
+
+    function PvP.getValidEnemyInfo(plr)
+        if not (plr and plr.Parent and plr ~= Player) then return nil end
+        if PvP.isProtected(plr) then return nil end
+        local ch = plr.Character
+        if not (ch and ch.Parent) then return nil end
+        if ch:FindFirstChildOfClass("ForceField") then return nil end
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        if not (hum and hum.Health > 0) then return nil end
+        local hrp = ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso")
+        if not (hrp and hrp.Parent and hrp:IsA("BasePart")) then return nil end
+        if hrp.Position.Y < -140 then return nil end
+        return {
+            plr = plr, char = ch, hum = hum, part = hrp,
+            torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"),
+            head = ch:FindFirstChild("Head"),
+        }
+    end
+
+    function PvP.checkConfirmedKills(now)
+        for hum, atkT in pairs(PvP.lastHitEnemies) do
+            if (not hum) or (now - atkT) > 6.0 then
+                PvP.lastHitEnemies[hum] = nil
+            elseif (not hum.Parent) or hum.Health <= 0 then
+                if not PvP.countedDead[hum] then
+                    PvP.countedDead[hum] = true
+                    PvP.kills += 1
+                end
+                PvP.lastHitEnemies[hum] = nil
+            end
+        end
+    end
+
+    function PvP.restorePulledHitboxes()
+        for p, orig in pairs(PvP.pulledBackup) do
+            if p and p.Parent and p:IsA("BasePart") then
+                pcall(function()
+                    if orig.Size then p.Size = orig.Size end
+                    if orig.CanCollide ~= nil then p.CanCollide = orig.CanCollide end
+                    if orig.Massless ~= nil then p.Massless = orig.Massless end
+                end)
+            end
+            PvP.pulledBackup[p] = nil
+        end
+        PvP.pulledParts = {}
+    end
+
+    function PvP.restoreSingleEnemyChar(ch)
+        if not ch then return end
+        for p, orig in pairs(PvP.pulledBackup) do
+            if p and (not p.Parent or p:IsDescendantOf(ch)) then
+                if p.Parent and p:IsA("BasePart") then
+                    pcall(function()
+                        if orig.Size then p.Size = orig.Size end
+                        if orig.CanCollide ~= nil then p.CanCollide = orig.CanCollide end
+                        if orig.Massless ~= nil then p.Massless = orig.Massless end
+                    end)
+                end
+                PvP.pulledBackup[p] = nil
+            end
+        end
+    end
+
+    function PvP.pullEnemyHitboxToUser(enemy, myRoot)
+        if not (enemy and enemy.part and enemy.part.Parent and myRoot and myRoot.Parent) then return end
+        local eRoot = enemy.part
+        if not PvP.pulledBackup[eRoot] then
+            PvP.pulledBackup[eRoot] = {
+                Size = eRoot.Size,
+                CanCollide = eRoot.CanCollide,
+                Massless = eRoot.Massless,
+            }
+        end
+        local frontCF = myRoot.CFrame * CFrame.new(0, 0, -2.5)
+        pcall(function()
+            eRoot.CanCollide = false
+            eRoot.Massless = true
+            if eRoot.Size.X < 6.0 then eRoot.Size = Vector3.new(6.5, 6.5, 6.5) end
+            eRoot.AssemblyLinearVelocity = Vector3.zero
+            eRoot.AssemblyAngularVelocity = Vector3.zero
+            eRoot.CFrame = frontCF
+        end)
+        for _, p in ipairs({enemy.torso, enemy.head}) do
+            if p and p.Parent and p ~= eRoot and p:IsA("BasePart") then
+                if not PvP.pulledBackup[p] then
+                    PvP.pulledBackup[p] = {CanCollide = p.CanCollide, Massless = p.Massless}
+                end
+                if p.CanCollide then pcall(function() p.CanCollide = false; p.Massless = true end) end
+            end
+        end
+    end
+
+    ----------------------------------------------------------------
+    -- Visible Feet Aura Circle (Zero-Lag 28-Segment Neon Ring + Disc)
+    ----------------------------------------------------------------
+    function PvP.getAuraRadius()
+        local pct = M.clamp(tonumber(Config.KillAuraRangePct) or 0, 0, 100)
+        return (pct / 100) * PvP.MAX_AURA_STUDS
+    end
+
+    function PvP.destroyAuraVisual()
+        if PvP.ringModel then
+            pcall(PvP.ringModel.Destroy, PvP.ringModel)
+            PvP.ringModel = nil
+        end
+        PvP.ringSegs = {}
+        PvP.ringDisc = nil
+        PvP.lastRingRad = -1
+        PvP.lastRingColorMode = -1
+    end
+
+    local function ensureAuraVisual()
+        local cam = workspace.CurrentCamera
+        if not cam then return false end
+        if PvP.ringModel and PvP.ringModel.Parent == cam and #PvP.ringSegs == PvP.RING_SEGMENTS then
+            return true
+        end
+        PvP.destroyAuraVisual()
+        local mdl = Instance.new("Model")
+        mdl.Name = Core.randomGuidName()
+        local segs = {}
+        for i = 1, PvP.RING_SEGMENTS do
+            local p = Instance.new("Part")
+            p.Name = "S" .. tostring(i)
+            p.Anchored = true
+            p.CanCollide = false
+            p.CanQuery = false
+            p.CanTouch = false
+            p.CastShadow = false
+            p.Material = Enum.Material.Neon
+            p.Color = Theme.CyberCyan
+            p.Transparency = 0.14
+            p.TopSurface = Enum.SurfaceType.Smooth
+            p.BottomSurface = Enum.SurfaceType.Smooth
+            p.Parent = mdl
+            segs[i] = p
+        end
+        local disc = Instance.new("Part")
+        disc.Name = "D"
+        disc.Shape = Enum.PartType.Cylinder
+        disc.Anchored = true
+        disc.CanCollide = false
+        disc.CanQuery = false
+        disc.CanTouch = false
+        disc.CastShadow = false
+        disc.Material = Enum.Material.Neon
+        disc.Color = Theme.HeaderAccent
+        disc.Transparency = 0.90
+        disc.Parent = mdl
+        mdl.Parent = cam
+        PvP.ringModel = mdl
+        PvP.ringSegs = segs
+        PvP.ringDisc = disc
+        PvP.lastRingRad = -1
+        PvP.lastRingColorMode = -1
+        return true
+    end
+
+    function PvP.updateAuraVisual(now)
+        local rad = PvP.getAuraRadius()
+        local wantShow = Config.Active and (not Config.AutoKillBoss) and (rad > 0.25)
+            and (Config.KillAuraEnabled or (now < (PvP.previewUntil or 0)))
+        if not wantShow then
+            if PvP.ringModel then PvP.destroyAuraVisual() end
+            return
+        end
+        local char = Player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (root and root.Parent) then
+            if PvP.ringModel then PvP.destroyAuraVisual() end
+            return
+        end
+        if not ensureAuraVisual() then return end
+
+        local hip = (hum and hum.HipHeight and hum.HipHeight > 0) and hum.HipHeight or 2.0
+        local halfH = (root.Size and root.Size.Y or 2.0) * 0.5
+        local anchorPos = (PvP.auraAttacking and PvP.auraOriginCF) and PvP.auraOriginCF.Position or root.Position
+        local cx, cz = anchorPos.X, anchorPos.Z
+        local feetY = anchorPos.Y - (hip + halfH) + 0.14
+
+        local colorMode = PvP.auraAttacking and 2 or (Config.KillAuraEnabled and 1 or 0)
+        local radChanged = M.abs(rad - PvP.lastRingRad) >= 0.05
+        local colChanged = (colorMode ~= PvP.lastRingColorMode)
+        if radChanged or colChanged then
+            PvP.lastRingRad = rad
+            PvP.lastRingColorMode = colorMode
+            local segLen = 2 * rad * M.sin(M.pi / PvP.RING_SEGMENTS) + 0.20
+            local thick = M.clamp(0.18 + rad * 0.0022, 0.20, 0.58)
+            local segCol = (colorMode == 2) and Color3.fromRGB(255, 58, 118)
+                or ((colorMode == 1) and Theme.CyberCyan or Theme.SakuraPink)
+            local discCol = (colorMode == 2) and Color3.fromRGB(255, 45, 95) or Theme.HeaderAccent
+            for i = 1, PvP.RING_SEGMENTS do
+                local seg = PvP.ringSegs[i]
+                if seg then
+                    if radChanged then seg.Size = Vector3.new(thick, 0.16, segLen) end
+                    if colChanged then seg.Color = segCol end
+                end
+            end
+            if PvP.ringDisc then
+                if radChanged then PvP.ringDisc.Size = Vector3.new(0.06, rad * 2, rad * 2) end
+                if colChanged then
+                    PvP.ringDisc.Color = discCol
+                    PvP.ringDisc.Transparency = (colorMode == 2) and 0.84 or 0.91
+                end
+            end
+        end
+
+        for i = 1, PvP.RING_SEGMENTS do
+            local seg = PvP.ringSegs[i]
+            if seg then
+                local sx = cx + PvP.ringCos[i] * rad
+                local sz = cz + PvP.ringSin[i] * rad
+                seg.CFrame = CFrame.new(sx, feetY, sz) * CFrame.Angles(0, PvP.ringAng[i], 0)
+            end
+        end
+        if PvP.ringDisc then
+            PvP.ringDisc.CFrame = CFrame.new(cx, feetY - 0.05, cz) * CFrame.Angles(0, 0, M.pi * 0.5)
+        end
+    end
+
+    ----------------------------------------------------------------
+    -- Kill Aura Blink Return & Enemy Targeting
+    ----------------------------------------------------------------
+    function PvP.returnFromAura()
+        local originCF = PvP.auraOriginCF
+        PvP.auraAttacking = false
+        PvP.auraTargetPlr = nil
+        PvP.auraOriginCF = nil
+        local char = Player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if originCF and root and root.Parent then
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                root.CFrame = originCF
+            end)
+        end
+        if PvP.wasFrozenBeforeAura or CharPhysics.freezeEnabled then
+            PvP.wasFrozenBeforeAura = false
+            if CharPhysics.freezeEnabled and originCF then
+                CharPhysics.freezeCF = originCF
+                if root and root.Parent then pcall(function() root.Anchored = true end) end
+            end
+        end
+    end
+
+    local function findNearestAuraEnemy(centerPos, radius, now)
+        if radius <= 0.25 or not centerPos then return nil end
+        local best, bestD = nil, radius
+        local protCnt = 0
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= Player then
+                if PvP.isProtected(plr) then
+                    protCnt += 1
+                else
+                    local ignU = PvP.tempIgnore[plr]
+                    if not (ignU and now < ignU) then
+                        local info = PvP.getValidEnemyInfo(plr)
+                        if info then
+                            local d = (info.part.Position - centerPos).Magnitude
+                            if d <= bestD then
+                                bestD = d
+                                best = info
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        PvP.protectedCount = protCnt
+        return best
+    end
+
+    local function snapBehindEnemy(myRoot, enemyRoot)
+        local backCF = enemyRoot.CFrame * CFrame.new(0, 0, 2.0)
+        local goalPos = Vector3.new(backCF.Position.X, M.max(enemyRoot.Position.Y, -40), backCF.Position.Z)
+        local lookPt = Vector3.new(enemyRoot.Position.X, goalPos.Y, enemyRoot.Position.Z)
+        local cf = ((lookPt - goalPos).Magnitude > 0.15) and CFrame.new(goalPos, lookPt) or CFrame.new(goalPos)
+        myRoot.AssemblyLinearVelocity = Vector3.zero
+        myRoot.AssemblyAngularVelocity = Vector3.zero
+        myRoot.CFrame = cf
+    end
+
+    local function firePvPStrikes(dt, enemyList, rateSteady, rateLow)
+        local pingDelta = (Telemetry.livePing or 0) - (Telemetry.baselinePing or 65)
+        local lowFps = (Telemetry.liveFrameMs or 16.6) > 20.0
+        local rate = (lowFps or pingDelta > 95) and rateLow or rateSteady
+        PvP.pvpPunchAcc = M.min(PvP.pvpPunchAcc + rate * M.min(dt, 0.05), 2.5)
+        local now = M.clock()
+        local fired = 0
+        while PvP.pvpPunchAcc >= 1.0 and fired < 2 do
+            PvP.pvpPunchAcc -= 1.0
+            fired += 1
+            PvP.pvpRightHand = not PvP.pvpRightHand
+            if Combat.executeStrike(PvP.pvpRightHand, 1, lowFps or (fired > 1), nil, enemyList) then
+                PvP.lastStrikeT = now
+                Telemetry.punchesTotal += 1
+                Telemetry.recordEvent(Telemetry.punchTracker, 1)
+                for i = 1, #enemyList do
+                    local e = enemyList[i]
+                    if e and e.hum then PvP.lastHitEnemies[e.hum] = now end
+                end
+            end
+        end
+    end
+
+    -- Stepped physics hold (keeps pulled hitboxes glued & Kill Aura glued with zero rubberband!)
+    function PvP.stepPhysics(stepDt)
+        if not Config.Active or Config.AutoKillBoss then return end
+        local char = Player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not (root and root.Parent) then return end
+
+        if Config.KillAuraEnabled and PvP.auraAttacking and PvP.auraTargetPlr then
+            local info = PvP.getValidEnemyInfo(PvP.auraTargetPlr)
+            if info then
+                if root.Anchored then pcall(function() root.Anchored = false end) end
+                snapBehindEnemy(root, info.part)
+            end
+        elseif Config.AutoKillAllPlayers then
+            local frontCF = root.CFrame * CFrame.new(0, 0, -2.5)
+            for i = 1, #PvP.pulledParts do
+                local p = PvP.pulledParts[i]
+                if p and p.Parent then
+                    pcall(function()
+                        p.CanCollide = false
+                        p.AssemblyLinearVelocity = Vector3.zero
+                        p.AssemblyAngularVelocity = Vector3.zero
+                        p.CFrame = frontCF
+                    end)
+                end
+            end
+        end
+    end
+
+    -- Main Heartbeat step for Auto Kill All Players & Kill Aura
+    function PvP.step(dt)
+        local now = M.clock()
+        PvP.checkConfirmedKills(now)
+        if not Config.Active or Config.AutoKillBoss then
+            if PvP.auraAttacking then PvP.returnFromAura() end
+            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
+            return
+        end
+        if not (Config.AutoKillAllPlayers or Config.KillAuraEnabled) then
+            if PvP.auraAttacking then PvP.returnFromAura() end
+            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
+            return
+        end
+
+        PvP.refreshClanCache(false)
+        local char = Player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (root and root.Parent and hum and hum.Health > 0) then
+            if PvP.auraAttacking then PvP.returnFromAura() end
+            PvP.statusText = "Waiting for Character..."
+            return
+        end
+
+        -- MODE A: KILL AURA (Blink TP to enemy in circle -> Fast Kill -> Instant Return to Previous Place!)
+        if Config.KillAuraEnabled then
+            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
+            local rad = PvP.getAuraRadius()
+            if rad <= 0.25 then
+                if PvP.auraAttacking then PvP.returnFromAura() end
+                PvP.activeEnemyCount = 0
+                PvP.statusText = "Kill Aura: 0% (Slide Range > 0%)"
+                return
+            end
+
+            if PvP.auraAttacking then
+                local curInfo = PvP.auraTargetPlr and PvP.getValidEnemyInfo(PvP.auraTargetPlr) or nil
+                local originPos = PvP.auraOriginCF and PvP.auraOriginCF.Position or root.Position
+                local dropTarget = false
+                if not curInfo then
+                    dropTarget = true
+                elseif (curInfo.part.Position - originPos).Magnitude > (rad + 25) then
+                    dropTarget = true
+                else
+                    local hpNow = curInfo.hum.Health
+                    if hpNow < (PvP.auraLastHp - 0.1) then
+                        PvP.auraLastHp = hpNow
+                        PvP.auraLastDmgT = now
+                    elseif (now - PvP.auraLastDmgT) >= 2.2 or (now - PvP.auraTargetStartT) >= 12.0 then
+                        -- SafeZone / invincible guard -> ignore briefly & return cleanly!
+                        PvP.tempIgnore[PvP.auraTargetPlr] = now + 5.0
+                        dropTarget = true
+                    end
+                end
+
+                if dropTarget then
+                    -- Check if another valid enemy is still inside the aura circle before teleporting back!
+                    local nextInfo = findNearestAuraEnemy(originPos, rad, now)
+                    if nextInfo then
+                        PvP.auraTargetPlr = nextInfo.plr
+                        PvP.auraTargetStartT = now
+                        PvP.auraLastHp = nextInfo.hum.Health
+                        PvP.auraLastDmgT = now
+                        curInfo = nextInfo
+                    else
+                        PvP.returnFromAura()
+                        PvP.activeEnemyCount = 0
+                        PvP.statusText = M.fmtStr("Kill Aura Armed (%d%% · %dst)", M.floor((tonumber(Config.KillAuraRangePct) or 0) + 0.5), M.floor(rad + 0.5))
+                        return
+                    end
+                end
+
+                -- Keep glued behind enemy & burst kill!
+                if root.Anchored then pcall(function() root.Anchored = false end) end
+                snapBehindEnemy(root, curInfo.part)
+                PvP.activeEnemyCount = 1
+                firePvPStrikes(dt, {curInfo}, 48.0, 28.0)
+                PvP.statusText = M.fmtStr("Kill Aura -> %s (HP: %s)", curInfo.plr.Name, Core.fmtCompact(curInfo.hum.Health))
+                return
+            end
+
+            -- Idle armed: watch for any enemy entering the visible feet circle!
+            local targetInfo = findNearestAuraEnemy(root.Position, rad, now)
+            if targetInfo then
+                PvP.auraOriginCF = (CharPhysics.freezeEnabled and CharPhysics.freezeCF) or root.CFrame
+                PvP.wasFrozenBeforeAura = (CharPhysics.freezeEnabled == true)
+                if root.Anchored then pcall(function() root.Anchored = false end) end
+                PvP.auraAttacking = true
+                PvP.auraTargetPlr = targetInfo.plr
+                PvP.auraTargetStartT = now
+                PvP.auraLastHp = targetInfo.hum.Health
+                PvP.auraLastDmgT = now
+                PvP.pvpPunchAcc = 1.0
+                snapBehindEnemy(root, targetInfo.part)
+                PvP.activeEnemyCount = 1
+                firePvPStrikes(dt, {targetInfo}, 48.0, 28.0)
+                PvP.statusText = M.fmtStr("Kill Aura -> %s", targetInfo.plr.Name)
+            else
+                PvP.activeEnemyCount = 0
+                PvP.statusText = M.fmtStr("Kill Aura Armed (%d%% · %dst)", M.floor((tonumber(Config.KillAuraRangePct) or 0) + 0.5), M.floor(rad + 0.5))
+            end
+            return
+        end
+
+        -- MODE B: AUTO KILL ALL PLAYERS (Bring all non-friend/non-clan enemy hitboxes onto user + Turbo Punch!)
+        if Config.AutoKillAllPlayers then
+            if PvP.auraAttacking then PvP.returnFromAura() end
+            local enemies, pulledList = {}, {}
+            local protCnt = 0
+            local activeRoots = {}
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= Player then
+                    if PvP.isProtected(plr) then
+                        protCnt += 1
+                    else
+                        local info = PvP.getValidEnemyInfo(plr)
+                        if info then
+                            enemies[#enemies + 1] = info
+                            pulledList[#pulledList + 1] = info.part
+                            activeRoots[info.part] = true
+                            PvP.pullEnemyHitboxToUser(info, root)
+                        end
+                    end
+                end
+            end
+            -- Cleanly restore any part whose owner died / got ForceField / became protected
+            for p, orig in pairs(PvP.pulledBackup) do
+                if not p or not p.Parent then
+                    PvP.pulledBackup[p] = nil
+                elseif (not activeRoots[p]) and p.Name == "HumanoidRootPart" then
+                    pcall(function()
+                        if orig.Size then p.Size = orig.Size end
+                        if orig.CanCollide ~= nil then p.CanCollide = orig.CanCollide end
+                        if orig.Massless ~= nil then p.Massless = orig.Massless end
+                    end)
+                    PvP.pulledBackup[p] = nil
+                end
+            end
+            PvP.pulledParts = pulledList
+            PvP.protectedCount = protCnt
+            PvP.activeEnemyCount = #enemies
+            if #enemies > 0 then
+                firePvPStrikes(dt, enemies, 46.0, 26.0)
+                PvP.statusText = M.fmtStr("Killing All (%d Enemies · Safe: %d)", #enemies, protCnt)
+            else
+                PvP.statusText = M.fmtStr("Kill All: No Enemies (Safe: %d)", protCnt)
+            end
+        end
+    end
+
+    function PvP.onPlayerAdded(plr)
+        if plr and plr ~= Player then
+            PvP.queueFriendCheck(plr)
+            PvP.lastClanRefreshT = -100
+        end
+    end
+
+    function PvP.onPlayerRemoving(plr)
+        if not plr then return end
+        if PvP.auraTargetPlr == plr then
+            PvP.returnFromAura()
+        end
+        if plr.Character then PvP.restoreSingleEnemyChar(plr.Character) end
+        PvP.clanCache[plr.UserId] = nil
+    end
+
+    function PvP.onLocalRespawn()
+        PvP.auraAttacking = false
+        PvP.auraTargetPlr = nil
+        PvP.auraOriginCF = nil
+        PvP.wasFrozenBeforeAura = false
+        PvP.lastClanRefreshT = -100
+    end
+
+    function PvP.cleanupAll()
+        if PvP.auraAttacking then PvP.returnFromAura() end
+        PvP.restorePulledHitboxes()
+        PvP.destroyAuraVisual()
+        PvP.activeEnemyCount = 0
+        PvP.statusText = "Idle"
+    end
+end)()
+
+----------------------------------------------------------------
 -- Misc Character Physics (Fly, Walk on Water, Walk Speed, Size)
 ----------------------------------------------------------------
 local CharPhysics = {
@@ -12802,91 +13851,91 @@ local Visuals = {}
     end
 
     -- ============================================================
-    -- Pro Studio Shader-Grade Lighting Suite (Upgraded Ambient Light, Volumetric Sun Rays & HDR Bloom)
+    -- Enhanced Studio Shader Lighting Suite (Ambient Light & Volumetric Sun Rays)
+    --   * Unified master ColorCorrectionEffect (zero double-CC white clipping!)
+    --   * Backs up & temporarily disables conflicting map ColorCorrection / SunRays
+    --   * Full Atmosphere Color/Decay/Density/Offset/Glare/Haze backup & restore
+    --   * Sky.SunAngularSize tuning for wide, dramatic volumetric god-rays
+    --   * Crisp clarity, rich warm-vs-cool shadows, zero mobile lag
     -- ============================================================
     Visuals.AMBIENT_PRESETS = {
         {
             name = "Golden",
-            ambient = Color3.fromRGB(118, 88, 68), outdoor = Color3.fromRGB(204, 156, 114),
-            shiftTop = Color3.fromRGB(255, 224, 174), shiftBot = Color3.fromRGB(84, 58, 52),
-            tint = Color3.fromRGB(255, 245, 232), brightness = 3.25, diffuse = 1.38, spec = 1.32,
-            contrast = 0.16, saturation = 0.22, exposure = 0.18, shadowSoft = 0.22, ccBright = 0.03,
+            ambient = Color3.fromRGB(112, 82, 66), outdoor = Color3.fromRGB(214, 162, 114),
+            shiftTop = Color3.fromRGB(255, 224, 168), shiftBot = Color3.fromRGB(76, 52, 64),
+            tint = Color3.fromRGB(255, 246, 234), brightness = 3.15, diffuse = 1.40, spec = 1.42,
+            contrast = 0.18, saturation = 0.24, exposure = 0.16, shadowSoft = 0.22, ccBright = 0.03,
         },
         {
             name = "Daylight",
-            ambient = Color3.fromRGB(134, 154, 184), outdoor = Color3.fromRGB(196, 214, 238),
-            shiftTop = Color3.fromRGB(246, 251, 255), shiftBot = Color3.fromRGB(98, 122, 156),
-            tint = Color3.fromRGB(250, 254, 255), brightness = 3.45, diffuse = 1.45, spec = 1.35,
-            contrast = 0.12, saturation = 0.18, exposure = 0.16, shadowSoft = 0.18, ccBright = 0.03,
+            ambient = Color3.fromRGB(128, 148, 184), outdoor = Color3.fromRGB(204, 222, 246),
+            shiftTop = Color3.fromRGB(250, 253, 255), shiftBot = Color3.fromRGB(88, 118, 164),
+            tint = Color3.fromRGB(252, 254, 255), brightness = 3.45, diffuse = 1.50, spec = 1.45,
+            contrast = 0.15, saturation = 0.20, exposure = 0.14, shadowSoft = 0.16, ccBright = 0.03,
         },
         {
             name = "Sakura",
-            ambient = Color3.fromRGB(164, 108, 148), outdoor = Color3.fromRGB(232, 162, 206),
-            shiftTop = Color3.fromRGB(255, 208, 236), shiftBot = Color3.fromRGB(94, 58, 118),
-            tint = Color3.fromRGB(255, 236, 248), brightness = 3.05, diffuse = 1.32, spec = 1.25,
-            contrast = 0.14, saturation = 0.26, exposure = 0.18, shadowSoft = 0.26, ccBright = 0.03,
+            ambient = Color3.fromRGB(156, 102, 146), outdoor = Color3.fromRGB(238, 168, 214),
+            shiftTop = Color3.fromRGB(255, 212, 240), shiftBot = Color3.fromRGB(88, 54, 122),
+            tint = Color3.fromRGB(255, 238, 249), brightness = 3.05, diffuse = 1.38, spec = 1.36,
+            contrast = 0.16, saturation = 0.28, exposure = 0.16, shadowSoft = 0.26, ccBright = 0.03,
         },
         {
             name = "Cyber",
-            ambient = Color3.fromRGB(64, 134, 174), outdoor = Color3.fromRGB(102, 206, 242),
-            shiftTop = Color3.fromRGB(166, 246, 255), shiftBot = Color3.fromRGB(66, 42, 136),
-            tint = Color3.fromRGB(232, 248, 255), brightness = 2.95, diffuse = 1.48, spec = 1.55,
-            contrast = 0.20, saturation = 0.30, exposure = 0.14, shadowSoft = 0.15, ccBright = 0.02,
+            ambient = Color3.fromRGB(58, 126, 174), outdoor = Color3.fromRGB(98, 212, 248),
+            shiftTop = Color3.fromRGB(168, 248, 255), shiftBot = Color3.fromRGB(72, 38, 148),
+            tint = Color3.fromRGB(234, 249, 255), brightness = 2.95, diffuse = 1.55, spec = 1.72,
+            contrast = 0.22, saturation = 0.34, exposure = 0.14, shadowSoft = 0.14, ccBright = 0.02,
         },
         {
             name = "Sunset",
-            ambient = Color3.fromRGB(152, 82, 74), outdoor = Color3.fromRGB(238, 132, 92),
-            shiftTop = Color3.fromRGB(255, 182, 122), shiftBot = Color3.fromRGB(108, 48, 88),
-            tint = Color3.fromRGB(255, 230, 214), brightness = 3.15, diffuse = 1.38, spec = 1.30,
-            contrast = 0.18, saturation = 0.28, exposure = 0.20, shadowSoft = 0.24, ccBright = 0.03,
+            ambient = Color3.fromRGB(142, 74, 72), outdoor = Color3.fromRGB(244, 128, 86),
+            shiftTop = Color3.fromRGB(255, 180, 118), shiftBot = Color3.fromRGB(96, 42, 92),
+            tint = Color3.fromRGB(255, 232, 214), brightness = 3.10, diffuse = 1.44, spec = 1.42,
+            contrast = 0.20, saturation = 0.30, exposure = 0.18, shadowSoft = 0.24, ccBright = 0.03,
         },
         {
             name = "Arctic",
-            ambient = Color3.fromRGB(124, 158, 202), outdoor = Color3.fromRGB(186, 222, 255),
-            shiftTop = Color3.fromRGB(232, 248, 255), shiftBot = Color3.fromRGB(82, 114, 162),
-            tint = Color3.fromRGB(240, 250, 255), brightness = 3.10, diffuse = 1.42, spec = 1.48,
-            contrast = 0.15, saturation = 0.20, exposure = 0.12, shadowSoft = 0.20, ccBright = 0.02,
+            ambient = Color3.fromRGB(118, 154, 204), outdoor = Color3.fromRGB(190, 226, 255),
+            shiftTop = Color3.fromRGB(234, 250, 255), shiftBot = Color3.fromRGB(74, 108, 162),
+            tint = Color3.fromRGB(242, 251, 255), brightness = 3.15, diffuse = 1.48, spec = 1.60,
+            contrast = 0.17, saturation = 0.22, exposure = 0.12, shadowSoft = 0.18, ccBright = 0.02,
         },
         {
             name = "Emerald",
-            ambient = Color3.fromRGB(88, 138, 126), outdoor = Color3.fromRGB(142, 214, 196),
-            shiftTop = Color3.fromRGB(234, 255, 238), shiftBot = Color3.fromRGB(54, 96, 108),
-            tint = Color3.fromRGB(242, 255, 248), brightness = 3.20, diffuse = 1.36, spec = 1.30,
-            contrast = 0.14, saturation = 0.24, exposure = 0.16, shadowSoft = 0.22, ccBright = 0.03,
+            ambient = Color3.fromRGB(82, 134, 122), outdoor = Color3.fromRGB(142, 222, 198),
+            shiftTop = Color3.fromRGB(234, 255, 238), shiftBot = Color3.fromRGB(48, 92, 106),
+            tint = Color3.fromRGB(242, 255, 248), brightness = 3.20, diffuse = 1.42, spec = 1.38,
+            contrast = 0.16, saturation = 0.26, exposure = 0.15, shadowSoft = 0.22, ccBright = 0.03,
         },
         {
             name = "Midnight",
-            ambient = Color3.fromRGB(56, 78, 136), outdoor = Color3.fromRGB(92, 124, 192),
-            shiftTop = Color3.fromRGB(158, 198, 255), shiftBot = Color3.fromRGB(28, 36, 68),
-            tint = Color3.fromRGB(224, 238, 255), brightness = 2.40, diffuse = 1.18, spec = 1.28,
-            contrast = 0.18, saturation = 0.16, exposure = 0.12, shadowSoft = 0.28, ccBright = 0.01,
+            ambient = Color3.fromRGB(48, 72, 134), outdoor = Color3.fromRGB(88, 126, 202),
+            shiftTop = Color3.fromRGB(160, 204, 255), shiftBot = Color3.fromRGB(24, 30, 66),
+            tint = Color3.fromRGB(224, 238, 255), brightness = 2.45, diffuse = 1.24, spec = 1.42,
+            contrast = 0.20, saturation = 0.20, exposure = 0.14, shadowSoft = 0.28, ccBright = 0.02,
         },
     }
     Visuals.SUNRAY_PRESETS = {
-        {name = "Soft",    intensity = 0.24, spread = 0.78, clock = 16.40, geoLat = 34, glare = 0.38, haze = 0.95, density = 0.18, col = Color3.fromRGB(255, 236, 206), decay = Color3.fromRGB(178, 146, 118)},
-        {name = "Golden",  intensity = 0.42, spread = 0.92, clock = 17.15, geoLat = 26, glare = 0.65, haze = 1.35, density = 0.24, col = Color3.fromRGB(255, 218, 168), decay = Color3.fromRGB(184, 114, 78)},
-        {name = "GodRay",  intensity = 0.62, spread = 0.98, clock = 17.42, geoLat = 20, glare = 0.95, haze = 1.75, density = 0.28, col = Color3.fromRGB(255, 204, 142), decay = Color3.fromRGB(172, 92, 64)},
-        {name = "Morning", intensity = 0.36, spread = 0.86, clock = 7.15,  geoLat = 32, glare = 0.54, haze = 1.18, density = 0.20, col = Color3.fromRGB(255, 232, 208), decay = Color3.fromRGB(142, 166, 202)},
-        {name = "Arctic",  intensity = 0.45, spread = 0.94, clock = 16.85, geoLat = 16, glare = 0.72, haze = 1.45, density = 0.22, col = Color3.fromRGB(216, 240, 255), decay = Color3.fromRGB(118, 152, 204)},
-    }
-    Visuals.BLOOM_PRESETS = {
-        {name = "Soft",      intensity = 0.85, size = 30, threshold = 0.80, ccBright = 0.02, ccSat = 0.08, ccCon = 0.04, tint = Color3.fromRGB(255, 252, 248)},
-        {name = "Cinematic", intensity = 1.35, size = 40, threshold = 0.68, ccBright = 0.04, ccSat = 0.14, ccCon = 0.07, tint = Color3.fromRGB(255, 246, 236)},
-        {name = "Neon",      intensity = 2.15, size = 48, threshold = 0.54, ccBright = 0.05, ccSat = 0.22, ccCon = 0.10, tint = Color3.fromRGB(244, 250, 255)},
-        {name = "Dreamy",    intensity = 1.65, size = 56, threshold = 0.60, ccBright = 0.06, ccSat = 0.16, ccCon = 0.05, tint = Color3.fromRGB(255, 240, 248)},
-        {name = "UltraHDR",  intensity = 2.60, size = 52, threshold = 0.48, ccBright = 0.06, ccSat = 0.24, ccCon = 0.12, tint = Color3.fromRGB(255, 250, 242)},
+        {name = "Soft",    intensity = 0.30, spread = 0.82, clock = 16.45, geoLat = 34, sunSize = 18, glare = 0.50, haze = 1.05, density = 0.18, offset = 0.20, col = Color3.fromRGB(255, 238, 212), decay = Color3.fromRGB(182, 148, 122), sunTint = Color3.fromRGB(255, 250, 242)},
+        {name = "Golden",  intensity = 0.52, spread = 0.94, clock = 17.18, geoLat = 26, sunSize = 22, glare = 0.85, haze = 1.50, density = 0.24, offset = 0.24, col = Color3.fromRGB(255, 216, 162), decay = Color3.fromRGB(186, 108, 72),  sunTint = Color3.fromRGB(255, 243, 226)},
+        {name = "GodRay",  intensity = 0.78, spread = 1.00, clock = 17.46, geoLat = 20, sunSize = 28, glare = 1.25, haze = 1.95, density = 0.29, offset = 0.28, col = Color3.fromRGB(255, 198, 132), decay = Color3.fromRGB(172, 86, 56),   sunTint = Color3.fromRGB(255, 236, 212)},
+        {name = "Sunset",  intensity = 0.68, spread = 0.96, clock = 17.78, geoLat = 18, sunSize = 30, glare = 1.40, haze = 2.05, density = 0.30, offset = 0.30, col = Color3.fromRGB(255, 168, 118), decay = Color3.fromRGB(154, 68, 86),   sunTint = Color3.fromRGB(255, 224, 206)},
+        {name = "Morning", intensity = 0.44, spread = 0.88, clock = 7.12,  geoLat = 32, sunSize = 20, glare = 0.72, haze = 1.28, density = 0.20, offset = 0.22, col = Color3.fromRGB(255, 234, 210), decay = Color3.fromRGB(138, 164, 206), sunTint = Color3.fromRGB(255, 246, 236)},
+        {name = "Sakura",  intensity = 0.56, spread = 0.95, clock = 17.28, geoLat = 24, sunSize = 25, glare = 0.95, haze = 1.62, density = 0.25, offset = 0.26, col = Color3.fromRGB(255, 208, 232), decay = Color3.fromRGB(156, 98, 164),  sunTint = Color3.fromRGB(255, 238, 248)},
+        {name = "Arctic",  intensity = 0.55, spread = 0.96, clock = 16.82, geoLat = 16, sunSize = 22, glare = 0.92, haze = 1.55, density = 0.22, offset = 0.22, col = Color3.fromRGB(214, 240, 255), decay = Color3.fromRGB(108, 148, 204), sunTint = Color3.fromRGB(238, 248, 255)},
     }
 
     Visuals.managedSunRays = nil
     Visuals.managedSunAtmo = nil
-    Visuals.managedBloom = nil
     Visuals.managedAmbientCC = nil
-    Visuals.managedBloomCC = nil
 
     local lightingGuardConn = nil
     local writingLighting = false
+    local lastGuardWriteT = 0
     local origSunRaysBackup = {}
-    local origBloomBackup = {}
+    local origCCBackup = {}
+    local origSkyBackup = {}
 
     local function getAmbientPresetObj()
         local want = tostring(Config.AmbientPreset or "Golden")
@@ -12904,30 +13953,124 @@ local Visuals = {}
         return Visuals.SUNRAY_PRESETS[2]
     end
 
-    local function getBloomPresetObj()
-        local want = tostring(Config.BloomPreset or "Cinematic")
-        for _, p in ipairs(Visuals.BLOOM_PRESETS) do
-            if p.name == want then return p end
+    local function blendColor3(a, b, alpha)
+        return Color3.new(
+            a.R + (b.R - a.R) * alpha,
+            a.G + (b.G - a.G) * alpha,
+            a.B + (b.B - a.B) * alpha
+        )
+    end
+
+    local function backupAndDisableMapCCs()
+        for _, ch in ipairs(Lighting:GetChildren()) do
+            if ch:IsA("ColorCorrectionEffect") and ch ~= Visuals.managedAmbientCC then
+                if origCCBackup[ch] == nil then
+                    origCCBackup[ch] = {Enabled = ch.Enabled}
+                end
+                ch.Enabled = false
+            end
         end
-        return Visuals.BLOOM_PRESETS[2]
+    end
+
+    local function restoreMapCCs()
+        for ch, orig in pairs(origCCBackup) do
+            pcall(function()
+                if ch and ch.Parent then
+                    ch.Enabled = Config.FPSBoost and false or orig.Enabled
+                end
+            end)
+            origCCBackup[ch] = nil
+        end
+    end
+
+    local function backupAtmosphere(atmo)
+        if atmo and not OriginalState.Atmospheres[atmo] then
+            OriginalState.Atmospheres[atmo] = {
+                Density = atmo.Density, Haze = atmo.Haze, Offset = atmo.Offset,
+                Glare = atmo.Glare, Color = atmo.Color, Decay = atmo.Decay,
+            }
+        end
+    end
+
+    local function restoreMapAtmospheres()
+        for atmo, d in pairs(OriginalState.Atmospheres) do
+            pcall(function()
+                if atmo and atmo.Parent then
+                    atmo.Density = d.Density
+                    atmo.Haze = d.Haze
+                    atmo.Offset = d.Offset
+                    atmo.Glare = d.Glare
+                    if d.Color then atmo.Color = d.Color end
+                    if d.Decay then atmo.Decay = d.Decay end
+                end
+            end)
+        end
+    end
+
+    local function syncMasterColorCorrection()
+        local ambOn = Config.Active and Config.AmbientLightEnabled
+        local sunOn = Config.Active and Config.SunRaysEnabled
+        if not (ambOn or sunOn) then
+            if Visuals.managedAmbientCC then
+                pcall(function() Visuals.managedAmbientCC:Destroy() end)
+                Visuals.managedAmbientCC = nil
+            end
+            restoreMapCCs()
+            return
+        end
+        pcall(function()
+            backupAndDisableMapCCs()
+            local cc = Visuals.managedAmbientCC
+            if not (cc and cc.Parent == Lighting) then
+                if cc then pcall(function() cc:Destroy() end) end
+                cc = Instance.new("ColorCorrectionEffect")
+                cc.Name = "YuiLightCC"
+                cc.Parent = Lighting
+                Visuals.managedAmbientCC = cc
+            end
+            if ambOn and sunOn then
+                local p = getAmbientPresetObj()
+                local sp = getSunPresetObj()
+                cc.TintColor = blendColor3(p.tint, sp.sunTint or p.tint, 0.35)
+                cc.Contrast = M.clamp(tonumber(Config.AmbientContrast) or p.contrast, -1, 1)
+                cc.Saturation = M.clamp(tonumber(Config.AmbientSaturation) or p.saturation, -1, 1)
+                cc.Brightness = M.clamp((p.ccBright or 0.03) + 0.01, -0.5, 0.5)
+            elseif ambOn then
+                local p = getAmbientPresetObj()
+                cc.TintColor = p.tint
+                cc.Contrast = M.clamp(tonumber(Config.AmbientContrast) or p.contrast, -1, 1)
+                cc.Saturation = M.clamp(tonumber(Config.AmbientSaturation) or p.saturation, -1, 1)
+                cc.Brightness = p.ccBright or 0.03
+            else
+                -- Sun Rays standalone: subtle warm/crisp highlight lift so rays look rich & luminous!
+                local sp = getSunPresetObj()
+                cc.TintColor = sp.sunTint or Color3.fromRGB(255, 246, 234)
+                cc.Contrast = 0.10
+                cc.Saturation = 0.12
+                cc.Brightness = 0.02
+            end
+            cc.Enabled = true
+        end)
     end
 
     local function writeManagedLightingPropsNow()
         if writingLighting then return end
         writingLighting = true
+        lastGuardWriteT = M.clock()
         pcall(function()
             if Config.AmbientLightEnabled then
                 local p = getAmbientPresetObj()
                 local br = M.clamp(tonumber(Config.AmbientBrightness) or p.brightness, 0, 10)
                 local diff = M.clamp(tonumber(Config.AmbientDiffuse) or p.diffuse, 0, 2)
                 local expC = M.clamp(tonumber(Config.AmbientExposure) or p.exposure, -3, 3)
+                local shSoft = M.clamp(tonumber(Config.AmbientShadowSoft) or p.shadowSoft, 0, 1)
                 Lighting.Ambient = p.ambient
                 Lighting.OutdoorAmbient = p.outdoor
                 Lighting.ColorShift_Top = p.shiftTop
                 Lighting.ColorShift_Bottom = p.shiftBot
                 Lighting.Brightness = br
                 Lighting.ExposureCompensation = expC
-                Lighting.ShadowSoftness = p.shadowSoft
+                Lighting.ShadowSoftness = shSoft
                 Lighting.EnvironmentDiffuseScale = diff
                 Lighting.EnvironmentSpecularScale = M.clamp((p.spec or diff) * (diff / M.max(p.diffuse, 0.1)), 0, 2)
                 if not Config.FPSBoost then
@@ -12940,7 +14083,10 @@ local Visuals = {}
                 if clk ~= nil and clk > 0 then
                     Lighting.ClockTime = M.clamp(clk, 0.05, 23.95)
                 end
-                if sp and sp.geoLat then
+                local lat = tonumber(Config.SunRaysGeoLat)
+                if lat ~= nil then
+                    Lighting.GeographicLatitude = M.clamp(lat, -60, 60)
+                elseif sp and sp.geoLat then
                     Lighting.GeographicLatitude = sp.geoLat
                 end
             end
@@ -12953,11 +14099,13 @@ local Visuals = {}
         if Config.Active and (Config.AmbientLightEnabled or Config.SunRaysEnabled) then
             lightingGuardConn = Lighting.Changed:Connect(function(prop)
                 if writingLighting or not Config.Active then return end
+                if (M.clock() - lastGuardWriteT) < 0.05 then return end
                 if Config.AmbientLightEnabled and (prop == "Ambient" or prop == "OutdoorAmbient" or prop == "Brightness"
                     or prop == "ColorShift_Top" or prop == "ColorShift_Bottom" or prop == "ExposureCompensation"
-                    or prop == "ShadowSoftness" or prop == "EnvironmentDiffuseScale" or prop == "EnvironmentSpecularScale") then
+                    or prop == "ShadowSoftness" or prop == "EnvironmentDiffuseScale" or prop == "EnvironmentSpecularScale"
+                    or (prop == "GlobalShadows" and not Config.FPSBoost)) then
                     writeManagedLightingPropsNow()
-                elseif Config.SunRaysEnabled and (prop == "ClockTime" or prop == "GeographicLatitude") and (tonumber(Config.SunRaysClockTime) or 0) > 0 then
+                elseif Config.SunRaysEnabled and ((prop == "ClockTime" and (tonumber(Config.SunRaysClockTime) or 0) > 0) or prop == "GeographicLatitude") then
                     writeManagedLightingPropsNow()
                 end
             end)
@@ -12967,28 +14115,10 @@ local Visuals = {}
     function Visuals.applyAmbientLight(on)
         local enable = (on == true) and Config.Active
         if enable then
-            local p = getAmbientPresetObj()
             writeManagedLightingPropsNow()
-            pcall(function()
-                local cc = Visuals.managedAmbientCC
-                if not (cc and cc.Parent == Lighting) then
-                    if cc then pcall(function() cc:Destroy() end) end
-                    cc = Instance.new("ColorCorrectionEffect")
-                    cc.Name = "YuiAmbientCC"
-                    cc.Parent = Lighting
-                    Visuals.managedAmbientCC = cc
-                end
-                cc.TintColor = p.tint
-                cc.Contrast = M.clamp(tonumber(Config.AmbientContrast) or p.contrast, -1, 1)
-                cc.Saturation = M.clamp(tonumber(Config.AmbientSaturation) or p.saturation, -1, 1)
-                cc.Brightness = p.ccBright or 0.03
-                cc.Enabled = true
-            end)
+            syncMasterColorCorrection()
         else
-            if Visuals.managedAmbientCC then
-                pcall(function() Visuals.managedAmbientCC:Destroy() end)
-                Visuals.managedAmbientCC = nil
-            end
+            syncMasterColorCorrection()
             writingLighting = true
             pcall(function()
                 Lighting.Ambient = OriginalState.Ambient
@@ -13014,6 +14144,7 @@ local Visuals = {}
         if enable then
             local sp = getSunPresetObj()
             pcall(function()
+                -- Back up & mute conflicting map SunRays so our volumetric rays render cleanly
                 for _, ch in ipairs(Lighting:GetChildren()) do
                     if ch:IsA("SunRaysEffect") and ch ~= Visuals.managedSunRays then
                         if origSunRaysBackup[ch] == nil then
@@ -13034,41 +14165,55 @@ local Visuals = {}
                 sr.Spread = M.clamp(tonumber(Config.SunRaysSpread) or sp.spread, 0, 1)
                 sr.Enabled = true
 
-                -- Volumetric Atmospheric Scattering + Glare matched to preset so God-Rays shimmer across the map!
-                if not Config.RemoveFog then
-                    local glareVal = M.clamp(tonumber(Config.SunRaysGlare) or sp.glare, 0, 2)
-                    local existingAtmo = Lighting:FindFirstChildOfClass("Atmosphere")
-                    if existingAtmo and existingAtmo ~= Visuals.managedSunAtmo then
-                        if not OriginalState.Atmospheres[existingAtmo] then
-                            OriginalState.Atmospheres[existingAtmo] = {
-                                Density = existingAtmo.Density, Haze = existingAtmo.Haze,
-                                Offset = existingAtmo.Offset, Glare = existingAtmo.Glare,
-                            }
-                        end
-                        existingAtmo.Glare = M.max(existingAtmo.Glare, glareVal)
-                        existingAtmo.Haze = M.max(existingAtmo.Haze, sp.haze)
-                        existingAtmo.Density = M.clamp(sp.density or 0.24, 0.12, 0.45)
-                        if sp.col then existingAtmo.Color = sp.col end
-                        if sp.decay then existingAtmo.Decay = sp.decay end
-                    else
-                        local sa = Visuals.managedSunAtmo
-                        if not (sa and sa.Parent == Lighting) then
-                            if sa then pcall(function() sa:Destroy() end) end
-                            sa = Instance.new("Atmosphere")
-                            sa.Name = "YuiSunAtmo"
-                            sa.Parent = Lighting
-                            Visuals.managedSunAtmo = sa
-                        end
-                        sa.Density = sp.density or 0.24
-                        sa.Offset = 0.22
-                        sa.Color = sp.col or Color3.fromRGB(255, 224, 186)
-                        sa.Decay = sp.decay or Color3.fromRGB(168, 118, 92)
-                        sa.Glare = glareVal
-                        sa.Haze = sp.haze
+                -- Tune Sky.SunAngularSize so rays fan widely & crisply behind characters, roofs, and trees!
+                local sky = Lighting:FindFirstChildOfClass("Sky")
+                if sky then
+                    if origSkyBackup[sky] == nil then
+                        origSkyBackup[sky] = {SunAngularSize = sky.SunAngularSize, CelestialBodiesShown = sky.CelestialBodiesShown}
                     end
+                    sky.CelestialBodiesShown = true
+                    sky.SunAngularSize = M.clamp(tonumber(Config.SunRaysSunSize) or sp.sunSize or 22, 5, 45)
+                end
+
+                -- Volumetric Atmospheric Scattering + Glare (keeps light sheen even when RemoveFog is ON!)
+                local glareVal = M.clamp(tonumber(Config.SunRaysGlare) or sp.glare, 0, 2)
+                local targetDensity = Config.RemoveFog and 0.08 or M.clamp(sp.density or 0.24, 0.10, 0.45)
+                local targetHaze = Config.RemoveFog and 0.35 or M.clamp(sp.haze or 1.4, 0.2, 2.5)
+                local targetOffset = Config.RemoveFog and 0.18 or M.clamp(sp.offset or 0.24, 0, 1)
+                local existingAtmo = nil
+                for _, ch in ipairs(Lighting:GetChildren()) do
+                    if ch:IsA("Atmosphere") and ch ~= Visuals.managedSunAtmo then
+                        existingAtmo = ch
+                        break
+                    end
+                end
+                if existingAtmo then
+                    backupAtmosphere(existingAtmo)
+                    existingAtmo.Glare = glareVal
+                    existingAtmo.Haze = targetHaze
+                    existingAtmo.Density = targetDensity
+                    existingAtmo.Offset = targetOffset
+                    if sp.col then existingAtmo.Color = sp.col end
+                    if sp.decay then existingAtmo.Decay = sp.decay end
+                else
+                    local sa = Visuals.managedSunAtmo
+                    if not (sa and sa.Parent == Lighting) then
+                        if sa then pcall(function() sa:Destroy() end) end
+                        sa = Instance.new("Atmosphere")
+                        sa.Name = "YuiSunAtmo"
+                        sa.Parent = Lighting
+                        Visuals.managedSunAtmo = sa
+                    end
+                    sa.Density = targetDensity
+                    sa.Offset = targetOffset
+                    sa.Color = sp.col or Color3.fromRGB(255, 224, 186)
+                    sa.Decay = sp.decay or Color3.fromRGB(168, 118, 92)
+                    sa.Glare = glareVal
+                    sa.Haze = targetHaze
                 end
             end)
             writeManagedLightingPropsNow()
+            syncMasterColorCorrection()
         else
             if Visuals.managedSunRays then
                 pcall(function() Visuals.managedSunRays:Destroy() end)
@@ -13078,16 +14223,21 @@ local Visuals = {}
                 pcall(function() Visuals.managedSunAtmo:Destroy() end)
                 Visuals.managedSunAtmo = nil
             end
+            for sky, orig in pairs(origSkyBackup) do
+                pcall(function()
+                    if sky and sky.Parent then
+                        sky.SunAngularSize = orig.SunAngularSize
+                        sky.CelestialBodiesShown = orig.CelestialBodiesShown
+                    end
+                end)
+                origSkyBackup[sky] = nil
+            end
             writingLighting = true
             pcall(function()
                 Lighting.ClockTime = OriginalState.ClockTime
                 Lighting.GeographicLatitude = OriginalState.GeographicLatitude
                 if not Config.RemoveFog and not Config.FPSBoost then
-                    for atmo, d in pairs(OriginalState.Atmospheres) do
-                        if atmo and atmo.Parent then
-                            atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare
-                        end
-                    end
+                    restoreMapAtmospheres()
                 end
             end)
             writingLighting = false
@@ -13101,72 +14251,18 @@ local Visuals = {}
                 end)
                 origSunRaysBackup[ch] = nil
             end
+            syncMasterColorCorrection()
         end
         syncLightingGuardConn()
     end
 
-    function Visuals.applyBloom(on)
-        local enable = (on == true) and Config.Active
-        if enable then
-            local bp = getBloomPresetObj()
-            pcall(function()
-                for _, ch in ipairs(Lighting:GetChildren()) do
-                    if ch:IsA("BloomEffect") and ch ~= Visuals.managedBloom then
-                        if origBloomBackup[ch] == nil then
-                            origBloomBackup[ch] = {Enabled = ch.Enabled, Intensity = ch.Intensity, Size = ch.Size, Threshold = ch.Threshold}
-                        end
-                        ch.Enabled = false
-                    end
-                end
-                local bl = Visuals.managedBloom
-                if not (bl and bl.Parent == Lighting) then
-                    if bl then pcall(function() bl:Destroy() end) end
-                    bl = Instance.new("BloomEffect")
-                    bl.Name = "YuiBloom"
-                    bl.Parent = Lighting
-                    Visuals.managedBloom = bl
-                end
-                bl.Intensity = M.clamp(tonumber(Config.BloomIntensity) or bp.intensity, 0, 5)
-                bl.Size = M.clamp(tonumber(Config.BloomSize) or bp.size, 0, 56)
-                bl.Threshold = M.clamp(tonumber(Config.BloomThreshold) or bp.threshold, 0, 4)
-                bl.Enabled = true
-
-                -- Companion HDR Highlight + Tint Grade so studio bloom feels lush, velvety & vivid!
-                local bcc = Visuals.managedBloomCC
-                if not (bcc and bcc.Parent == Lighting) then
-                    if bcc then pcall(function() bcc:Destroy() end) end
-                    bcc = Instance.new("ColorCorrectionEffect")
-                    bcc.Name = "YuiBloomCC"
-                    bcc.Parent = Lighting
-                    Visuals.managedBloomCC = bcc
-                end
-                bcc.Brightness = bp.ccBright or 0.04
-                bcc.Saturation = bp.ccSat or 0.14
-                bcc.Contrast = bp.ccCon or 0.07
-                bcc.TintColor = bp.tint or Color3.fromRGB(255, 250, 244)
-                bcc.Enabled = true
-            end)
-        else
-            if Visuals.managedBloom then
-                pcall(function() Visuals.managedBloom:Destroy() end)
-                Visuals.managedBloom = nil
-            end
-            if Visuals.managedBloomCC then
-                pcall(function() Visuals.managedBloomCC:Destroy() end)
-                Visuals.managedBloomCC = nil
-            end
-            for ch, orig in pairs(origBloomBackup) do
-                pcall(function()
-                    if ch and ch.Parent then
-                        ch.Intensity = orig.Intensity
-                        ch.Size = orig.Size
-                        ch.Threshold = orig.Threshold
-                        ch.Enabled = Config.FPSBoost and false or orig.Enabled
-                    end
-                end)
-                origBloomBackup[ch] = nil
-            end
-        end
+    function Visuals.resetLighting()
+        Config.AmbientLightEnabled = false
+        Config.SunRaysEnabled = false
+        if Runtime.Setters.AmbientLightEnabled then Runtime.Setters.AmbientLightEnabled(false, true) end
+        if Runtime.Setters.SunRaysEnabled then Runtime.Setters.SunRaysEnabled(false, true) end
+        Visuals.applyAmbientLight(false)
+        Visuals.applySunRays(false)
     end
 end)()
 
@@ -13371,7 +14467,7 @@ end)()
                 for _, ch in ipairs(Lighting:GetChildren()) do
                     if ch:IsA("Atmosphere") then
                         if not OriginalState.Atmospheres[ch] then
-                            OriginalState.Atmospheres[ch] = {Density = ch.Density, Haze = ch.Haze, Offset = ch.Offset, Glare = ch.Glare}
+                            OriginalState.Atmospheres[ch] = {Density = ch.Density, Haze = ch.Haze, Offset = ch.Offset, Glare = ch.Glare, Color = ch.Color, Decay = ch.Decay}
                         end
                         ch.Density = 0; ch.Haze = 0
                     end
@@ -13386,10 +14482,11 @@ end)()
             pcall(function()
                 Lighting.FogStart = OriginalState.FogStart; Lighting.FogEnd = OriginalState.FogEnd
                 for atmo, d in pairs(OriginalState.Atmospheres) do
-                    if atmo and atmo.Parent then atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare end
+                    if atmo and atmo.Parent then atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare; if d.Color then atmo.Color = d.Color end; if d.Decay then atmo.Decay = d.Decay end end
                 end
             end)
         end
+        if Config.SunRaysEnabled then pcall(Visuals.applySunRays, true) end
     end
 
     local POTATO_VFX_CLASSES = {
@@ -13422,8 +14519,7 @@ end)()
         local isTex = (not isVfx and not isPart) and (inst:IsA("Decal") or inst:IsA("Texture"))
         if not (isVfx or isPart or isTex) then return end
         if (Config.SunRaysEnabled and (inst == Visuals.managedSunRays or inst == Visuals.managedSunAtmo))
-            or (Config.BloomEnabled and (inst == Visuals.managedBloom or inst == Visuals.managedBloomCC))
-            or (Config.AmbientLightEnabled and inst == Visuals.managedAmbientCC) then
+            or ((Config.AmbientLightEnabled or Config.SunRaysEnabled) and inst == Visuals.managedAmbientCC) then
             return
         end
         -- ALWAYS disable ALL particles, trails, beams, sparkles, fire, smoke, lights & highlights — INCLUDING inside Player/Character Auras!
@@ -13527,7 +14623,7 @@ end)()
                 if not Config.RemoveFog then
                     Lighting.FogStart = OriginalState.FogStart; Lighting.FogEnd = OriginalState.FogEnd
                     for atmo, d in pairs(OriginalState.Atmospheres) do
-                        if atmo and atmo.Parent then atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare end
+                        if atmo and atmo.Parent then atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare; if d.Color then atmo.Color = d.Color end; if d.Decay then atmo.Decay = d.Decay end end
                     end
                 end
                 settings().Rendering.QualityLevel = OriginalState.QualityLevel
@@ -15248,14 +16344,17 @@ local ThreatScanner = {
         return score, tier, advisory
     end
 
-    function ThreatScanner.safeServerHop()
-        local tpSvc = Services.TeleportService
-        local placeId = game.PlaceId
+    local function fetchPublicServers(placeId, sortOrder, maxPages)
+        local reqFn = (syn and syn.request) or http_request or request
         local curJob = tostring(game.JobId or "")
-        local pickedId = nil
-        pcall(function()
-            local reqFn = (syn and syn.request) or http_request or request
-            local url = M.fmtStr("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=50", placeId)
+        local servers, seen = {}, {}
+        local cursor = nil
+        local pages = maxPages or 3
+        for _ = 1, pages do
+            local url = M.fmtStr("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100&excludeFullGames=true", placeId, sortOrder or "Asc")
+            if cursor and cursor ~= "" then
+                url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
+            end
             local body = nil
             if type(reqFn) == "function" then
                 local okR, resp = pcall(reqFn, {Url = url, Method = "GET"})
@@ -15264,24 +16363,123 @@ local ThreatScanner = {
                 local okG, raw = pcall(game.HttpGet, game, url)
                 if okG and type(raw) == "string" then body = raw end
             end
-            if body then
-                local okJ, decoded = pcall(HttpService.JSONDecode, HttpService, body)
-                if okJ and type(decoded) == "table" and type(decoded.data) == "table" then
-                    for _, srv in ipairs(decoded.data) do
-                        if type(srv) == "table" and srv.id and srv.id ~= curJob
-                            and (tonumber(srv.playing) or 0) < (tonumber(srv.maxPlayers) or 99) then
-                            pickedId = srv.id
-                            break
-                        end
+            if not body or body == "" then break end
+            local okJ, decoded = pcall(HttpService.JSONDecode, HttpService, body)
+            if not (okJ and type(decoded) == "table" and type(decoded.data) == "table") then break end
+            for _, srv in ipairs(decoded.data) do
+                if type(srv) == "table" and type(srv.id) == "string" and srv.id ~= "" and srv.id ~= curJob and not seen[srv.id] then
+                    -- Strictly public joinable servers only (exclude private/VIP servers & full/empty stubs)
+                    local isPrivate = (srv.accessCode ~= nil) or (srv.vipServerId ~= nil) or (srv.isPrivate == true)
+                    local playing = tonumber(srv.playing) or 0
+                    local maxP = tonumber(srv.maxPlayers) or 0
+                    local pingVal = tonumber(srv.ping)
+                    if (not isPrivate) and playing >= 1 and maxP > 1 and playing < maxP then
+                        seen[srv.id] = true
+                        servers[#servers + 1] = {
+                            id = srv.id,
+                            playing = playing,
+                            maxPlayers = maxP,
+                            ping = (pingVal and pingVal > 0) and pingVal or nil,
+                        }
                     end
                 end
             end
-        end)
-        if pickedId then
-            local okT = pcall(tpSvc.TeleportToPlaceInstance, tpSvc, placeId, pickedId, Player)
-            if okT then return true end
+            local nextCur = decoded.nextPageCursor
+            if type(nextCur) ~= "string" or nextCur == "" or #servers >= 160 then break end
+            cursor = nextCur
         end
-        return pcall(tpSvc.Teleport, tpSvc, placeId, Player)
+        return servers
+    end
+
+    function ThreatScanner.selectHopCandidates(servers, mode)
+        local list = {}
+        for i = 1, #servers do list[i] = servers[i] end
+        if #list == 0 then return list end
+
+        if mode == "lowest_ping" then
+            table.sort(list, function(a, b)
+                local pa = a.ping or 999999
+                local pb = b.ping or 999999
+                if pa ~= pb then return pa < pb end
+                return a.playing < b.playing
+            end)
+        elseif mode == "lowest_players" then
+            table.sort(list, function(a, b)
+                if a.playing ~= b.playing then return a.playing < b.playing end
+                return (a.ping or 999999) < (b.ping or 999999)
+            end)
+        elseif mode == "high_players_good_ping" then
+            local function scoreServer(s)
+                local occ = s.playing / M.max(1, s.maxPlayers)
+                local p = s.ping or 140
+                local goodPingBonus = (p <= 90 and 45) or (p <= 140 and 25) or (p <= 200 and 5) or -40
+                local fullRoomBonus = ((s.maxPlayers - s.playing) >= 2) and 8 or 0
+                return (occ * 100) + goodPingBonus + fullRoomBonus - (p * 0.35)
+            end
+            table.sort(list, function(a, b)
+                local sa, sb = scoreServer(a), scoreServer(b)
+                if sa ~= sb then return sa > sb end
+                return a.playing > b.playing
+            end)
+        else
+            -- "random": Fisher-Yates shuffle for unbiased completely random public server selection
+            for i = #list, 2, -1 do
+                local j = math.random(1, i)
+                list[i], list[j] = list[j], list[i]
+            end
+        end
+        return list
+    end
+
+    function ThreatScanner.serverHopByMode(mode, onStatus)
+        local tpSvc = Services.TeleportService
+        local placeId = game.PlaceId
+        local m = mode or "lowest_players"
+        local function notify(msg)
+            if type(onStatus) == "function" then pcall(onStatus, msg) end
+        end
+
+        notify("Scanning public servers...")
+        local servers = {}
+        pcall(function()
+            if m == "lowest_players" then
+                servers = fetchPublicServers(placeId, "Asc", 3)
+            elseif m == "high_players_good_ping" then
+                servers = fetchPublicServers(placeId, "Desc", 3)
+            elseif m == "lowest_ping" then
+                servers = fetchPublicServers(placeId, "Desc", 2)
+                if #servers < 40 then
+                    local extra = fetchPublicServers(placeId, "Asc", 2)
+                    local seen = {}
+                    for _, s in ipairs(servers) do seen[s.id] = true end
+                    for _, s in ipairs(extra) do
+                        if not seen[s.id] then seen[s.id] = true; servers[#servers + 1] = s end
+                    end
+                end
+            else
+                local sortFirst = (math.random(1, 2) == 1) and "Desc" or "Asc"
+                servers = fetchPublicServers(placeId, sortFirst, 3)
+            end
+        end)
+
+        local ranked = ThreatScanner.selectHopCandidates(servers, m)
+        local maxTry = M.min(#ranked, 4)
+        for idx = 1, maxTry do
+            local pick = ranked[idx]
+            local pingStr = pick.ping and M.fmtStr("%dms", M.floor(pick.ping + 0.5)) or "?ms"
+            notify(M.fmtStr("Hopping (%d/%d plrs · %s)...", pick.playing, pick.maxPlayers, pingStr))
+            local okT = pcall(tpSvc.TeleportToPlaceInstance, tpSvc, placeId, pick.id, Player)
+            if okT then return true, pick end
+            task.wait(0.6)
+        end
+
+        notify("Fallback: Joining public server...")
+        local okFb = pcall(tpSvc.Teleport, tpSvc, placeId, Player)
+        return okFb, nil
+    end
+
+    function ThreatScanner.safeServerHop()
+        return ThreatScanner.serverHopByMode("lowest_players")
     end
 
     function ThreatScanner.auditServerParallel(forceFresh, maxWaitSec)
@@ -15305,8 +16503,13 @@ local ThreatScanner = {
     end
 
     function ThreatScanner.runLoadingScanner(onProceed, onAbort)
+        if ThreatScanner.activeLoadGui then
+            pcall(function() ThreatScanner.activeLoadGui:Destroy() end)
+            ThreatScanner.activeLoadGui = nil
+        end
         local LoadGui = UILib.new("ScreenGui", {ResetOnSpawn = false, DisplayOrder = 500, IgnoreGuiInset = true})
         Core.protectGui(LoadGui)
+        ThreatScanner.activeLoadGui = LoadGui
 
         local Backdrop = UILib.new("Frame", {Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(7, 5, 12), BackgroundTransparency = 0.08}, LoadGui)
         UILib.gradient(Backdrop, Color3.fromRGB(20, 10, 32), Color3.fromRGB(6, 4, 11), 45)
@@ -16943,14 +18146,21 @@ local UIBuilders = {}
         end)
     end
 
-    function UIBuilders.Punch(P, ctx)
+    function UIBuilders.Kills(P, ctx)
         local UI = ctx.UI
-        local createStatusLabel, createSmallBtn, createToggle =
-            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle
+        local createStatusLabel, createSmallBtn, createToggle, createSlider =
+            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.createSlider
         UI.punStatus  = createStatusLabel(P, "Status: Inactive", Theme.Red, true, 10)
-        UI.punRuntime = createStatusLabel(P, "Runtime: 0d 0h 0m 0s", Theme.Text, false, 9)
-        UI.punValLine = createStatusLabel(P, "Punches: 0 | Rate: 0/s", Theme.Text, false, 9)
-        createSmallBtn(P, "Reset Calcs", Theme.Red, Telemetry.resetPunch)
+        UI.punRuntime = createStatusLabel(P, "Runtime: 0d 0h 0m 0s | Player Kills: 0", Theme.Text, false, 9)
+        UI.punValLine = createStatusLabel(P, "Punches: 0 | Rate: 0/s | Safe Friends/Clan: 0", Theme.Text, false, 9)
+        createSmallBtn(P, "Reset Calcs", Theme.Red, function()
+            Telemetry.resetPunch()
+            if Combat.PvP then Combat.PvP.kills = 0 end
+        end)
+
+        local function anyCombatActive()
+            return Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.AutoKillBoss
+        end
 
         local function onPunchChanged()
             Runtime.SessionTokens.pun += 1
@@ -16958,15 +18168,64 @@ local UIBuilders = {}
                 Combat.lastTargetScan = -100
             else
                 Telemetry.punchTracker = Telemetry.newTracker()
-                for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
-                if not Config.AutoKillBoss then Combat.restorePunchTool() end
-                Combat.restoreJoints()
+                if not anyCombatActive() then
+                    for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
+                    Combat.restorePunchTool()
+                    Combat.restoreJoints()
+                end
             end
         end
 
-        createToggle(P, "Punch", "Auto Punch", "AutoPunch", nil, onPunchChanged)
-        createToggle(P, "Punch", "Lock Position", "FreezeCharacter", nil, function(on)
+        createToggle(P, "Kills", "Auto Punch", "AutoPunch", nil, onPunchChanged)
+        createToggle(P, "Kills", "Lock Position", "FreezeCharacter", nil, function(on)
             CharPhysics.applyFreeze(on)
+        end)
+        createToggle(P, "Kills", "Auto Kill All Players (Safe Friends & Clan)", "AutoKillAllPlayers", {"AutoKillAllPlayers", "KillAuraEnabled"}, function(on)
+            Runtime.SessionTokens.pun += 1
+            if on then
+                Telemetry.punStartTime = M.clock()
+                Combat.PvP.refreshSocialCaches()
+                Combat.PvP.pvpPunchAcc = 1.0
+            else
+                Combat.PvP.restorePulledHitboxes()
+                Combat.PvP.activeEnemyCount = 0
+                if not anyCombatActive() then
+                    for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
+                    Combat.restorePunchTool()
+                    Combat.restoreJoints()
+                end
+            end
+        end)
+        createToggle(P, "Kills", "Kill Aura (Blink TP + Safe Friends & Clan)", "KillAuraEnabled", {"AutoKillAllPlayers", "KillAuraEnabled"}, function(on)
+            Runtime.SessionTokens.pun += 1
+            if on then
+                Telemetry.punStartTime = M.clock()
+                Combat.PvP.refreshSocialCaches()
+                Combat.PvP.pvpPunchAcc = 1.0
+                Combat.PvP.updateAuraVisual(M.clock())
+            else
+                if Combat.PvP.auraAttacking then Combat.PvP.returnFromAura() end
+                Combat.PvP.previewUntil = 0
+                Combat.PvP.destroyAuraVisual()
+                Combat.PvP.activeEnemyCount = 0
+                if not anyCombatActive() then
+                    for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
+                    Combat.restorePunchTool()
+                    Combat.restoreJoints()
+                end
+            end
+        end)
+        UI.killAuraSlider = createSlider(P, "Kills", "Kill Aura Range", "KillAuraRangePct", 0, 100, function(pct)
+            local studs = M.floor((pct / 100) * Combat.PvP.MAX_AURA_STUDS + 0.5)
+            return M.fmtStr("%d%% (%d studs)", pct, studs)
+        end, function(pct, isDragging)
+            local nowS = M.clock()
+            if isDragging then
+                Combat.PvP.previewUntil = nowS + 2.0
+            elseif not Config.KillAuraEnabled then
+                Combat.PvP.previewUntil = nowS + 1.2
+            end
+            Combat.PvP.updateAuraVisual(nowS)
         end)
     end
 
@@ -17174,7 +18433,7 @@ local UIBuilders = {}
                 if root then
                     pcall(function() root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero end)
                 end
-                if not Config.AutoPunch then Combat.restorePunchTool() end
+                if not (Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled) then Combat.restorePunchTool() end
                 Combat.restoreJoints()
             end
         end)
@@ -17216,8 +18475,8 @@ local UIBuilders = {}
     end
 
     function UIBuilders.Visual(P, ctx)
-        local createStatusLabel, createToggle, createNumberInput, nextOrder =
-            ctx.createStatusLabel, ctx.createToggle, ctx.createNumberInput, ctx.nextOrder
+        local createStatusLabel, createSmallBtn, createToggle, createSlider, nextOrder =
+            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.createSlider, ctx.nextOrder
 
         createStatusLabel(P, "Client Avatar Visuals (Korblox & Headless)", Theme.CyberCyan, true, 9)
         createToggle(P, "Visual", "Korblox Right Leg", "KorbloxRight", nil, function(on)
@@ -17229,8 +18488,9 @@ local UIBuilders = {}
             else if Player.Character then Visuals.removeHeadless(Player.Character) end end
         end)
 
-        -- Pro Studio Shader Lighting Suite (Ambient Light · Volumetric Sun Rays · HDR Bloom)
-        createStatusLabel(P, "Pro Studio Shader Lighting (Ambient Light · Sun Rays · Bloom)", Theme.SakuraSoft, true, 9)
+        -- Enhanced Studio Lighting Suite (Ambient Light & Volumetric Sun Rays)
+        createStatusLabel(P, "Enhanced Lighting (Ambient Light & Volumetric Sun Rays)", Theme.SakuraSoft, true, 9)
+        createSmallBtn(P, "Reset Lighting", Theme.Red, Visuals.resetLighting)
 
         local function makePresetStrip(presets, cfgKey, maxPerRow, onPick)
             local perRow = maxPerRow or #presets
@@ -17277,95 +18537,87 @@ local UIBuilders = {}
             return refresh
         end
 
-        createToggle(P, "Visual", "💡 Ambient Light (Pro Shader Grade)", "AmbientLightEnabled", nil, function(on)
+        createToggle(P, "Visual", "💡 Ambient Light (Unified Shader Grade)", "AmbientLightEnabled", nil, function(on)
             Visuals.applyAmbientLight(on)
         end)
-        local ambBrBox, ambDiffBox, ambConBox, ambSatBox, ambExpBox
+        local ambBrS, ambDiffS, ambConS, ambSatS, ambExpS, ambShS
         makePresetStrip(Visuals.AMBIENT_PRESETS, "AmbientPreset", 4, function(preset)
             Config.AmbientBrightness = preset.brightness
             Config.AmbientDiffuse = preset.diffuse
             Config.AmbientContrast = preset.contrast
             Config.AmbientSaturation = preset.saturation
             Config.AmbientExposure = preset.exposure
-            if ambBrBox then ambBrBox.Text = tostring(preset.brightness) end
-            if ambDiffBox then ambDiffBox.Text = tostring(preset.diffuse) end
-            if ambConBox then ambConBox.Text = tostring(preset.contrast) end
-            if ambSatBox then ambSatBox.Text = tostring(preset.saturation) end
-            if ambExpBox then ambExpBox.Text = tostring(preset.exposure) end
+            Config.AmbientShadowSoft = preset.shadowSoft
+            if ambBrS then ambBrS.set(preset.brightness) end
+            if ambDiffS then ambDiffS.set(preset.diffuse) end
+            if ambConS then ambConS.set(preset.contrast) end
+            if ambSatS then ambSatS.set(preset.saturation) end
+            if ambExpS then ambExpS.set(preset.exposure) end
+            if ambShS then ambShS.set(preset.shadowSoft) end
             if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
         end)
-        ambBrBox = createNumberInput(P, "Ambient Brightness (0-10)", "AmbientBrightness", 0, 10, false, function()
-            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
-        end)
-        ambDiffBox = createNumberInput(P, "Ambient Diffuse / Specular (0-2)", "AmbientDiffuse", 0, 2, false, function()
-            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
-        end)
-        ambConBox = createNumberInput(P, "Color Contrast (-1 to 1)", "AmbientContrast", -1, 1, false, function()
-            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
-        end)
-        ambSatBox = createNumberInput(P, "Color Saturation (-1 to 1)", "AmbientSaturation", -1, 1, false, function()
-            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
-        end)
-        ambExpBox = createNumberInput(P, "Exposure Boost (-2 to 3)", "AmbientExposure", -2, 3, false, function()
-            if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end
-        end)
+        ambBrS = createSlider(P, "Visual", "Ambient Brightness", "AmbientBrightness", 0.5, 8.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end end, 0.05)
+        ambDiffS = createSlider(P, "Visual", "Diffuse & Specular Bounce", "AmbientDiffuse", 0.0, 2.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end end, 0.05)
+        ambConS = createSlider(P, "Visual", "Color Contrast", "AmbientContrast", -0.5, 0.8, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end end, 0.02)
+        ambSatS = createSlider(P, "Visual", "Color Saturation", "AmbientSaturation", -1.0, 1.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end end, 0.02)
+        ambExpS = createSlider(P, "Visual", "Exposure Lift", "AmbientExposure", -1.5, 2.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end end, 0.02)
+        ambShS = createSlider(P, "Visual", "Shadow Softness", "AmbientShadowSoft", 0.0, 1.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end end, 0.02)
 
-        createToggle(P, "Visual", "☀️ Sun Rays (Volumetric God-Rays + Sky Glare)", "SunRaysEnabled", nil, function(on)
+        createToggle(P, "Visual", "☀️ Sun Rays (Volumetric God-Rays + Sky Sync)", "SunRaysEnabled", nil, function(on)
             Visuals.applySunRays(on)
         end)
-        local srIntBox, srSprBox, srClkBox, srGlrBox
-        makePresetStrip(Visuals.SUNRAY_PRESETS, "SunRaysPreset", 5, function(preset)
+        local srIntS, srSprS, srClkS, srLatS, srSzS, srGlrS
+        makePresetStrip(Visuals.SUNRAY_PRESETS, "SunRaysPreset", 4, function(preset)
             Config.SunRaysIntensity = preset.intensity
             Config.SunRaysSpread = preset.spread
             Config.SunRaysClockTime = preset.clock
+            Config.SunRaysGeoLat = preset.geoLat
+            Config.SunRaysSunSize = preset.sunSize
             Config.SunRaysGlare = preset.glare
-            if srIntBox then srIntBox.Text = tostring(preset.intensity) end
-            if srSprBox then srSprBox.Text = tostring(preset.spread) end
-            if srClkBox then srClkBox.Text = tostring(preset.clock) end
-            if srGlrBox then srGlrBox.Text = tostring(preset.glare) end
+            if srIntS then srIntS.set(preset.intensity) end
+            if srSprS then srSprS.set(preset.spread) end
+            if srClkS then srClkS.set(preset.clock) end
+            if srLatS then srLatS.set(preset.geoLat) end
+            if srSzS then srSzS.set(preset.sunSize) end
+            if srGlrS then srGlrS.set(preset.glare) end
             if Config.SunRaysEnabled then Visuals.applySunRays(true) end
         end)
-        srIntBox = createNumberInput(P, "Sun Rays Intensity (0-1)", "SunRaysIntensity", 0, 1, false, function()
-            if Config.SunRaysEnabled then Visuals.applySunRays(true) end
-        end)
-        srSprBox = createNumberInput(P, "Sun Rays Spread (0-1)", "SunRaysSpread", 0, 1, false, function()
-            if Config.SunRaysEnabled then Visuals.applySunRays(true) end
-        end)
-        srClkBox = createNumberInput(P, "Sun Angle ClockTime (0=Map, 17.15=Gold)", "SunRaysClockTime", 0, 24, false, function()
-            if Config.SunRaysEnabled then Visuals.applySunRays(true) end
-        end)
-        srGlrBox = createNumberInput(P, "Atmospheric Glare (0-2)", "SunRaysGlare", 0, 2, false, function()
-            if Config.SunRaysEnabled then Visuals.applySunRays(true) end
-        end)
-
-        createToggle(P, "Visual", "✨ Bloom (Studio HDR Glow + Highlight Pop)", "BloomEnabled", nil, function(on)
-            Visuals.applyBloom(on)
-        end)
-        local blIntBox, blSizeBox, blThrBox
-        makePresetStrip(Visuals.BLOOM_PRESETS, "BloomPreset", 5, function(preset)
-            Config.BloomIntensity = preset.intensity
-            Config.BloomSize = preset.size
-            Config.BloomThreshold = preset.threshold
-            if blIntBox then blIntBox.Text = tostring(preset.intensity) end
-            if blSizeBox then blSizeBox.Text = tostring(preset.size) end
-            if blThrBox then blThrBox.Text = tostring(preset.threshold) end
-            if Config.BloomEnabled then Visuals.applyBloom(true) end
-        end)
-        blIntBox = createNumberInput(P, "Bloom Intensity (0-5)", "BloomIntensity", 0, 5, false, function()
-            if Config.BloomEnabled then Visuals.applyBloom(true) end
-        end)
-        blSizeBox = createNumberInput(P, "Bloom Size (0-56)", "BloomSize", 0, 56, false, function()
-            if Config.BloomEnabled then Visuals.applyBloom(true) end
-        end)
-        blThrBox = createNumberInput(P, "Bloom Threshold (0-4 · Lower=More Glow)", "BloomThreshold", 0, 4, false, function()
-            if Config.BloomEnabled then Visuals.applyBloom(true) end
-        end)
+        srIntS = createSlider(P, "Visual", "Sun Ray Intensity", "SunRaysIntensity", 0.0, 1.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 0.02)
+        srSprS = createSlider(P, "Visual", "Sun Ray Spread", "SunRaysSpread", 0.0, 1.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 0.02)
+        srClkS = createSlider(P, "Visual", "Sun Time (0 = Map Time)", "SunRaysClockTime", 0.0, 24.0, function(v)
+            return (v <= 0.01) and "Map" or M.fmtStr("%.2fh", v)
+        end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 0.1)
+        srLatS = createSlider(P, "Visual", "Sun Direction / Latitude", "SunRaysGeoLat", -60, 60, function(v)
+            return M.fmtStr("%d°", M.floor(v + 0.5))
+        end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 1)
+        srSzS = createSlider(P, "Visual", "Sun Disc Size", "SunRaysSunSize", 5, 45, function(v)
+            return M.fmtStr("%d°", M.floor(v + 0.5))
+        end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 1)
+        srGlrS = createSlider(P, "Visual", "Atmospheric Glare", "SunRaysGlare", 0.0, 2.0, function(v)
+            return M.fmtStr("%.2f", v)
+        end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 0.05)
     end
 
     function UIBuilders.PerfStats(P, ctx)
         local UI = ctx.UI
-        local createStatusLabel, createToggle, createNumberInput, nextOrder =
-            ctx.createStatusLabel, ctx.createToggle, ctx.createNumberInput, ctx.nextOrder
+        local createStatusLabel, createToggle, createNumberInput =
+            ctx.createStatusLabel, ctx.createToggle, ctx.createNumberInput
 
         UI.miscFpsLine  = createStatusLabel(P, "FPS: 60 (1% Low: 60 · Peak: 60) | Cap: 240", Theme.Green, true, 9)
         UI.miscPingLine = createStatusLabel(P, "Ping: 0 ms (±0 ms) | Frame: 16.6 ms | Drops: 0", Theme.Text, false, 9)
@@ -17373,43 +18625,6 @@ local UIBuilders = {}
         UI.miscCpuGpuLine = createStatusLabel(P, "CPU: 0.0ms (0%) | GPU: 0.0ms (0%) · VRAM: -- MB | Cores: 4C", Theme.SakuraSoft, false, 9)
         UI.miscMemLine    = createStatusLabel(P, "RAM: -- MB (Phys -- MB) | Lua: -- MB | Freed: +0 KB", Theme.Text, false, 9)
         UI.miscHwLine     = createStatusLabel(P, "CPU Rate: 100% (4C·2W) | Slice: 0.1/1.4ms | Cap: 240 | Zero-Freeze", Theme.Yellow, false, 8)
-
-        local actRow = UILib.new("Frame", {Size = UDim2.new(1, -6, 0, 22), BackgroundTransparency = 1, LayoutOrder = nextOrder(), ZIndex = 4}, P)
-        local clearCacheBtn = UILib.new("TextButton", {
-            Size = UDim2.new(0.34, -3, 1, 0), Position = UDim2.fromScale(0, 0), BackgroundColor3 = Color3.fromRGB(22, 58, 64),
-            Text = "🗑️ Clear Cache", TextColor3 = Theme.Green, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
-        }, actRow)
-        UILib.corner(clearCacheBtn, UDim.new(0, 5)); UILib.stroke(clearCacheBtn, Theme.Green, 1, 0.45); UILib.attachPressSpring(clearCacheBtn)
-        local purgeBtn = UILib.new("TextButton", {
-            Size = UDim2.new(0.33, -3, 1, 0), Position = UDim2.new(0.34, 2, 0, 0), BackgroundColor3 = Color3.fromRGB(46, 26, 72),
-            Text = "🧹 Purge Lua", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
-        }, actRow)
-        UILib.corner(purgeBtn, UDim.new(0, 5)); UILib.stroke(purgeBtn, Theme.CyberCyan, 1, 0.45); UILib.attachPressSpring(purgeBtn)
-        local rstBtn = UILib.new("TextButton", {
-            Size = UDim2.new(0.33, -2, 1, 0), Position = UDim2.new(0.67, 2, 0, 0), BackgroundColor3 = Color3.fromRGB(58, 26, 48),
-            Text = "🔄 Reset Stats", TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 5,
-        }, actRow)
-        UILib.corner(rstBtn, UDim.new(0, 5)); UILib.stroke(rstBtn, Theme.SakuraPink, 1, 0.45); UILib.attachPressSpring(rstBtn)
-        local clearingCache = false
-        clearCacheBtn.MouseButton1Click:Connect(function()
-            if clearingCache then return end
-            clearingCache = true
-            Core.playMeowSFX()
-            clearCacheBtn.Text = "⏳ Clearing..."
-            Perf.clearAllCaches(function(freedKb)
-                if clearCacheBtn and clearCacheBtn.Parent then
-                    clearCacheBtn.Text = M.fmtStr("✅ -%s KB", Core.fmtCompact(freedKb))
-                    task.delay(2.0, function()
-                        clearingCache = false
-                        if clearCacheBtn and clearCacheBtn.Parent then clearCacheBtn.Text = "🗑️ Clear Cache" end
-                    end)
-                else
-                    clearingCache = false
-                end
-            end)
-        end)
-        purgeBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); Perf.purgeMemory() end)
-        rstBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); Perf.resetBaseline() end)
 
         createToggle(P, "Perf Stats", "⚡ Zero-Freeze Script Optimizer", "ScriptZeroLag", nil, Perf.setScriptZeroLag)
         createToggle(P, "Perf Stats", "🧠 AI Performance Mode", "AIPerfMode", nil, Perf.setAIPerfMode)
@@ -17503,35 +18718,27 @@ local UIBuilders = {}
         BtnJp.MouseButton1Click:Connect(function() Core.playMeowSFX(); Config.HideNameEnabled = true; Config.HideNameAlias = "アノニマス"; refreshHideUi(); Visuals.refreshHideNames() end)
         BtnReal.MouseButton1Click:Connect(function() Core.playMeowSFX(); Config.HideNameEnabled = false; Visuals.restoreHiddenNames(); refreshHideUi() end)
 
-        local LiveScanBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Color3.fromRGB(32, 22, 62), Text = "🧠 Re-Run AI Scanner v6 (Audit Server)", TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
-        UILib.corner(LiveScanBtn, UDim.new(0, 7)); UILib.stroke(LiveScanBtn, Theme.SakuraPink, 1.15); UILib.attachPressSpring(LiveScanBtn)
-        local liveScanBusy = false
-        LiveScanBtn.MouseButton1Click:Connect(function()
-            if liveScanBusy then return end
-            liveScanBusy = true
-            Core.playMeowSFX()
-            LiveScanBtn.Text = "🧠 Scanning Server & AC Surface..."
-            task.spawn(function()
-                pcall(ThreatScanner.auditSecuritySurface)
-                local th, plrs = ThreatScanner.auditServerParallel(true, 1.35)
-                ThreatScanner.liveThreats = th or {}
-                local sc, _, adv = ThreatScanner.computeRiskScore(ThreatScanner.liveThreats, ThreatScanner.securityAudit)
-                if UI.setSecLabel and UI.setSecLabel.Parent then
-                    UI.setSecLabel.Text = M.fmtStr("AI Scanner v6: %s (Risk %d%% · %d/%d Plrs)", adv, sc, #ThreatScanner.liveThreats, #(plrs or {}))
-                    UI.setSecLabel.TextColor3 = (#ThreatScanner.liveThreats > 0) and Theme.ThreatRed or Theme.Green
-                end
-                if LiveScanBtn and LiveScanBtn.Parent then
-                    LiveScanBtn.Text = "🧠 Re-Run AI Scanner v6 (Audit Server)"
-                end
-                liveScanBusy = false
-            end)
-        end)
-
-        local RejoinBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(22, 46, 72), Text = "🔁 Rejoin Server", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
+        -- Side-by-side Server Controls: Rejoin Server + Server Hop (4-Mode Popup)
+        local ServerRow = UILib.new("Frame", {Size = UDim2.new(1, -6, 0, 30), BackgroundTransparency = 1, LayoutOrder = nextOrder(), ZIndex = 4}, P)
+        local RejoinBtn = UILib.new("TextButton", {
+            Size = UDim2.new(0.5, -3, 1, 0), Position = UDim2.fromScale(0, 0),
+            BackgroundColor3 = Color3.fromRGB(22, 46, 72), Text = "🔁 Rejoin Server",
+            TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 5,
+        }, ServerRow)
         UILib.corner(RejoinBtn, UDim.new(0, 7)); UILib.stroke(RejoinBtn, Theme.CyberCyan, 1.15); UILib.attachPressSpring(RejoinBtn)
 
-        local RefreshBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(48, 28, 74), Text = "🔄 Refresh Script", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
-        UILib.corner(RefreshBtn, UDim.new(0, 7)); UILib.stroke(RefreshBtn, Theme.CyberCyan, 1); UILib.attachPressSpring(RefreshBtn)
+        local ServerHopBtn = UILib.new("TextButton", {
+            Size = UDim2.new(0.5, -3, 1, 0), Position = UDim2.new(0.5, 3, 0, 0),
+            BackgroundColor3 = Color3.fromRGB(30, 38, 78), Text = "🌐 Server Hop",
+            TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 5,
+        }, ServerRow)
+        UILib.corner(ServerHopBtn, UDim.new(0, 7)); UILib.stroke(ServerHopBtn, Theme.SakuraPink, 1.15); UILib.attachPressSpring(ServerHopBtn)
+
+        local ReloadBtn = UILib.new("TextButton", {
+            Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(48, 28, 74),
+            Text = "🔄 Reload Script", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
+        }, P)
+        UILib.corner(ReloadBtn, UDim.new(0, 7)); UILib.stroke(ReloadBtn, Theme.CyberCyan, 1.15); UILib.attachPressSpring(ReloadBtn)
 
         local KillBtn = UILib.new("TextButton", {Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Theme.Red, Text = "💀 Kill Switch", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4}, P)
         UILib.corner(KillBtn, UDim.new(0, 7)); UILib.attachPressSpring(KillBtn)
@@ -17624,17 +18831,190 @@ local UIBuilders = {}
         local YesBtn = UILib.new("TextButton", {Size = UDim2.fromOffset(112, 34), Position = UDim2.new(1, -126, 1, -44), BackgroundColor3 = Theme.Red, Text = "yes🙂‍↕️", TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 52}, ConfirmCard)
         UILib.corner(YesBtn, UDim.new(0, 7)); UILib.attachPressSpring(YesBtn)
 
+        -- 4-Mode Public Server Hop Popup Modal (Cancel Bottom-Left · Proceed Bottom-Right)
+        UI.ServerHopTab = UILib.new("Frame", {
+            Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(9, 7, 15),
+            BackgroundTransparency = 0.05, Visible = false, Active = true, ZIndex = 50,
+        }, UI.Main)
+        UILib.corner(UI.ServerHopTab, UDim.new(0, 12))
+
+        local HopCard = UILib.new("Frame", {
+            Size = UDim2.fromOffset(338, 252), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            BackgroundColor3 = Theme.BgGlass, BorderSizePixel = 0, ZIndex = 51,
+        }, UI.ServerHopTab)
+        UILib.corner(HopCard, UDim.new(0, 11)); UILib.stroke(HopCard, Theme.SakuraPink, 1.8)
+
+        UILib.new("TextLabel", {
+            Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(10, 8), BackgroundTransparency = 1,
+            Text = "🌐 Server Hop — Choose Server Type", TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold, TextSize = 12, ZIndex = 52,
+        }, HopCard)
+
+        local HopStatusLbl = UILib.new("TextLabel", {
+            Size = UDim2.new(1, -20, 0, 16), Position = UDim2.fromOffset(10, 30), BackgroundTransparency = 1,
+            Text = "Select one option below, then click Proceed:", TextColor3 = Theme.Muted,
+            Font = Enum.Font.GothamSemibold, TextSize = 9, ZIndex = 52,
+        }, HopCard)
+
+        local HopOptBox = UILib.new("Frame", {
+            Size = UDim2.new(1, -24, 0, 140), Position = UDim2.fromOffset(12, 50),
+            BackgroundTransparency = 1, ZIndex = 52,
+        }, HopCard)
+        UILib.new("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, HopOptBox)
+
+        local HOP_MODES = {
+            {id = "lowest_ping",            label = "⚡ Lowest Ping Server Possible"},
+            {id = "lowest_players",         label = "👤 Lowest Players (Public Only)"},
+            {id = "high_players_good_ping", label = "🔥 High Players + Good Ping"},
+            {id = "random",                 label = "🎲 Completely Random Server"},
+        }
+        local selectedHopMode = nil
+        local hopInFlight = false
+        local hopOptBtns = {}
+
+        local HopCancelBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(126, 32), Position = UDim2.new(0, 14, 1, -42),
+            BackgroundColor3 = Theme.Card, Text = "Cancel", TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 52,
+        }, HopCard)
+        UILib.corner(HopCancelBtn, UDim.new(0, 7)); UILib.stroke(HopCancelBtn, Theme.Stroke, 1.2); UILib.attachPressSpring(HopCancelBtn)
+
+        local HopProceedBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(126, 32), Position = UDim2.new(1, -140, 1, -42),
+            BackgroundColor3 = Color3.fromRGB(36, 46, 56), Text = "Proceed", TextColor3 = Theme.Muted,
+            Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 52,
+        }, HopCard)
+        UILib.corner(HopProceedBtn, UDim.new(0, 7))
+        local hopProceedStroke = UILib.stroke(HopProceedBtn, Theme.Stroke, 1.2)
+        UILib.attachPressSpring(HopProceedBtn)
+
+        local function refreshHopModeUI()
+            local pickedLabel = nil
+            for _, item in ipairs(hopOptBtns) do
+                local isSel = (selectedHopMode == item.id)
+                if isSel then pickedLabel = item.label end
+                item.btn.BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(22, 18, 34)
+                item.btn.TextColor3 = isSel and Theme.Text or Theme.SakuraSoft
+                item.stroke.Color = isSel and Theme.CyberCyan or Theme.Stroke
+                item.stroke.Thickness = isSel and 1.6 or 1.0
+            end
+            if not hopInFlight then
+                if selectedHopMode then
+                    HopProceedBtn.BackgroundColor3 = Color3.fromRGB(28, 128, 114)
+                    HopProceedBtn.TextColor3 = Theme.Text
+                    hopProceedStroke.Color = Theme.CyberCyan
+                    HopStatusLbl.Text = "Selected: " .. tostring(pickedLabel)
+                    HopStatusLbl.TextColor3 = Theme.CyberCyan
+                else
+                    HopProceedBtn.BackgroundColor3 = Color3.fromRGB(36, 46, 56)
+                    HopProceedBtn.TextColor3 = Theme.Muted
+                    hopProceedStroke.Color = Theme.Stroke
+                    HopStatusLbl.Text = "Select one option below, then click Proceed:"
+                    HopStatusLbl.TextColor3 = Theme.Muted
+                end
+            end
+        end
+
+        for idx, opt in ipairs(HOP_MODES) do
+            local ob = UILib.new("TextButton", {
+                Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Color3.fromRGB(22, 18, 34),
+                Text = opt.label, TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold,
+                TextSize = 10, LayoutOrder = idx, ZIndex = 53,
+            }, HopOptBox)
+            UILib.corner(ob, UDim.new(0, 7))
+            local ost = UILib.stroke(ob, Theme.Stroke, 1.0)
+            UILib.attachPressSpring(ob)
+            hopOptBtns[#hopOptBtns + 1] = {id = opt.id, label = opt.label, btn = ob, stroke = ost}
+            ob.MouseButton1Click:Connect(function()
+                if hopInFlight then return end
+                Core.playMeowSFX()
+                selectedHopMode = opt.id
+                refreshHopModeUI()
+            end)
+        end
+        refreshHopModeUI()
+
+        ServerHopBtn.MouseButton1Click:Connect(function()
+            if hopInFlight then return end
+            Core.playMeowSFX()
+            UI.KillConfirmTab.Visible = false
+            UI.RejoinConfirmTab.Visible = false
+            selectedHopMode = nil
+            refreshHopModeUI()
+            UI.ServerHopTab.Visible = true
+        end)
+
+        HopCancelBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            if not hopInFlight then
+                UI.ServerHopTab.Visible = false
+            end
+        end)
+
+        HopProceedBtn.MouseButton1Click:Connect(function()
+            if hopInFlight then return end
+            Core.playMeowSFX()
+            if not selectedHopMode then
+                HopStatusLbl.Text = "⚠️ Please select a server type first!"
+                HopStatusLbl.TextColor3 = Theme.Yellow
+                return
+            end
+            hopInFlight = true
+            local chosen = selectedHopMode
+            HopProceedBtn.Active = false
+            HopProceedBtn.Text = "Hopping..."
+            HopCancelBtn.Active = false
+            ServerHopBtn.Active = false
+            ServerHopBtn.Text = "🌐 Hopping..."
+            task.spawn(function()
+                local okH = ThreatScanner.serverHopByMode(chosen, function(msg)
+                    if HopStatusLbl and HopStatusLbl.Parent then
+                        HopStatusLbl.Text = tostring(msg)
+                        HopStatusLbl.TextColor3 = Theme.CyberCyan
+                    end
+                end)
+                task.delay(okH and 6.0 or 2.0, function()
+                    hopInFlight = false
+                    if HopProceedBtn and HopProceedBtn.Parent then
+                        HopProceedBtn.Active = true
+                        HopProceedBtn.Text = "Proceed"
+                    end
+                    if HopCancelBtn and HopCancelBtn.Parent then HopCancelBtn.Active = true end
+                    if ServerHopBtn and ServerHopBtn.Parent then
+                        ServerHopBtn.Active = true
+                        ServerHopBtn.Text = "🌐 Server Hop"
+                    end
+                    if HopStatusLbl and HopStatusLbl.Parent and not okH then
+                        HopStatusLbl.Text = "⚠️ Hop failed — try again or another mode."
+                        HopStatusLbl.TextColor3 = Theme.Red
+                    end
+                end)
+            end)
+        end)
+
         RejoinBtn.MouseButton1Click:Connect(function()
             if rejoinInFlight then return end
             Core.playMeowSFX()
             UI.KillConfirmTab.Visible = false
+            UI.ServerHopTab.Visible = false
             UI.RejoinConfirmTab.Visible = true
         end)
         RejoinNoBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.RejoinConfirmTab.Visible = false end)
         RejoinYesBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.RejoinConfirmTab.Visible = false; task.spawn(executeExactServerRejoin) end)
 
-        RefreshBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); task.spawn(onRefresh) end)
-        KillBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.RejoinConfirmTab.Visible = false; UI.KillConfirmTab.Visible = true end)
+        ReloadBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            UI.KillConfirmTab.Visible = false
+            UI.RejoinConfirmTab.Visible = false
+            UI.ServerHopTab.Visible = false
+            task.spawn(onRefresh)
+        end)
+        KillBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            UI.RejoinConfirmTab.Visible = false
+            UI.ServerHopTab.Visible = false
+            UI.KillConfirmTab.Visible = true
+        end)
         NoBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.KillConfirmTab.Visible = false end)
         YesBtn.MouseButton1Click:Connect(function() Core.playMeowSFX(); UI.KillConfirmTab.Visible = false; task.spawn(onKill) end)
     end
@@ -17648,13 +19028,13 @@ local function buildUI(onRefresh, onKill)
     local UI, Setters, Pages, TabButtons = Runtime.UI, Runtime.Setters, Runtime.Pages, Runtime.TabButtons
     local myGen = Runtime.Gen
 
-    local TabNames = {"Strength", "Rebirth", "Punch", "Boss", "Reward", "Visual", "Perf Stats", "Misc", "Settings"}
+    local TabNames = {"Strength", "Rebirth", "Kills", "Boss", "Reward", "Visual", "Perf Stats", "Misc", "Settings"}
     local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 478, 340, 34)
     local switchTab = UILib.createTabPages(UI, Pages, TabButtons, TabNames, TabBtnHolder, ActiveTabPill)
 
     local orderIdx = 0
     local function nextOrder() orderIdx += 1; return orderIdx end
-    local createStatusLabel, createSmallBtn, createToggle, createNumberInput = UILib.createControlFactory(Setters, nextOrder)
+    local createStatusLabel, createSmallBtn, createToggle, createNumberInput, createSlider = UILib.createControlFactory(Setters, nextOrder)
 
     switchTab("Strength")
     local ctx = {
@@ -17665,11 +19045,12 @@ local function buildUI(onRefresh, onKill)
         createSmallBtn = createSmallBtn,
         createToggle = createToggle,
         createNumberInput = createNumberInput,
+        createSlider = createSlider,
     }
     for _, spec in ipairs({
         {"Strength", UIBuilders.Strength},
         {"Rebirth", UIBuilders.Rebirth},
-        {"Punch", UIBuilders.Punch},
+        {"Kills", UIBuilders.Kills},
         {"Boss", UIBuilders.Boss},
         {"Reward", UIBuilders.Reward},
         {"Visual", UIBuilders.Visual},
@@ -17795,8 +19176,13 @@ local function startLoops()
         watchGui(cg and cg:FindFirstChild("ExperienceChat"), false)
     end)
 
+    Core.track(Players.PlayerRemoving:Connect(function(plr)
+        if myGen ~= Runtime.Gen or not Config.Active then return end
+        if Combat.PvP then Combat.PvP.onPlayerRemoving(plr) end
+    end))
     Core.track(Players.PlayerAdded:Connect(function(plr)
         if myGen ~= Runtime.Gen or not Config.Active then return end
+        if Combat.PvP then Combat.PvP.onPlayerAdded(plr) end
         task.spawn(function()
             local okI, res = pcall(ThreatScanner.inspectPlayer, plr, true)
             if okI and res and myGen == Runtime.Gen and Config.Active then
@@ -17891,7 +19277,7 @@ local function startLoops()
             end
             return
         elseif cn == "Sound" then
-            if (Config.AutoKillBoss and BossEngine.currentBossModel) or Config.AutoPunch then
+            if (Config.AutoKillBoss and BossEngine.currentBossModel) or Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and Combat.PvP.auraAttacking) then
                 local nowSnd = M.clock()
                 if (nowSnd - lastBossSoundAllowT) < 0.32 then
                     pcall(function() d.Volume = 0; if d.IsPlaying then d:Stop() end end)
@@ -18066,6 +19452,7 @@ local function startLoops()
     if Config.AntiFling then task.defer(CharPhysics.setAntiFling, true) end
 
     Core.track(Player.CharacterAdded:Connect(function(newChar)
+        if Combat.PvP then Combat.PvP.onLocalRespawn() end
         Combat.char = nil; Combat.joints = {}; Combat.origC0 = {}
         Combat.cachedChar = nil; Combat.cachedRoot = nil; Combat.cachedRHand = nil; Combat.cachedLHand = nil; Combat.cachedAnimator = nil
         Combat.rockTargets = {}; Combat.bossTargets = {}; Combat.playerTargets = {}
@@ -18792,14 +20179,20 @@ local function startLoops()
             end
         end
 
-        function HudUpdaters.Punch(UI, now, hudDt)
-            local punActive = Config.AutoPunch
-            local smoothPunchRate = Telemetry.sampleRate(Telemetry.punchTracker, hudDt, punActive)
+        function HudUpdaters.Kills(UI, now, hudDt)
+            local pvp = Combat.PvP
+            local anyKillMode = Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled
+            local smoothPunchRate = Telemetry.sampleRate(Telemetry.punchTracker, hudDt, anyKillMode)
             local punEl = M.max(0.01, now - Telemetry.punStartTime)
             local rInt = M.floor(smoothPunchRate + 0.5)
-            HudSmooth.punches = punActive and smoothNum(HudSmooth.punches, Telemetry.punchesTotal, hudDt, 16, true) or Telemetry.punchesTotal
+            HudSmooth.punches = anyKillMode and smoothNum(HudSmooth.punches, Telemetry.punchesTotal, hudDt, 16, true) or Telemetry.punchesTotal
             if UI.punStatus then
-                if punActive then
+                if Config.KillAuraEnabled then
+                    local stCol = (pvp and pvp.auraAttacking) and Theme.HeaderAccent or Theme.Green
+                    setLbl(UI.punStatus, M.fmtStr("Status: %s | %s/s", pvp and pvp.statusText or "Kill Aura", Core.fmtExactInt(rInt)), stCol)
+                elseif Config.AutoKillAllPlayers then
+                    setLbl(UI.punStatus, M.fmtStr("Status: %s | %s/s", pvp and pvp.statusText or "Killing All", Core.fmtExactInt(rInt)), Theme.Green)
+                elseif Config.AutoPunch then
                     setLbl(UI.punStatus, M.fmtStr(CharPhysics.freezeEnabled and "Status: Punching (Frozen) | %s/s | Ping: %d ms" or "Status: Punching | %s/s | Ping: %d ms", Core.fmtExactInt(rInt), Telemetry.livePing), Theme.Green)
                 elseif CharPhysics.freezeEnabled then
                     setLbl(UI.punStatus, "Status: Frozen (Movement Locked)", Theme.CyberCyan)
@@ -18807,8 +20200,8 @@ local function startLoops()
                     setLbl(UI.punStatus, "Status: Inactive", Theme.Red)
                 end
             end
-            setLbl(UI.punRuntime, "Runtime: " .. Core.fmtTime(punActive and punEl or 0))
-            setLbl(UI.punValLine, M.fmtStr("Punches: %s | Rate: %s/s", Core.fmt(M.floor((HudSmooth.punches or 0) + 0.5)), Core.fmtExactInt(rInt)))
+            setLbl(UI.punRuntime, M.fmtStr("Runtime: %s | Player Kills: %s", Core.fmtTime(anyKillMode and punEl or 0), Core.fmtExactInt(pvp and pvp.kills or 0)))
+            setLbl(UI.punValLine, M.fmtStr("Punches: %s | Rate: %s/s | Safe Friends/Clan: %d", Core.fmt(M.floor((HudSmooth.punches or 0) + 0.5)), Core.fmtExactInt(rInt), pvp and pvp.protectedCount or 0))
         end
 
         function HudUpdaters.Boss(UI, now, hudDt)
@@ -18975,8 +20368,13 @@ local function startLoops()
             if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
             if Config.AntiFling then CharPhysics.stepAntiFling() end
             if Config.AutoKillBoss then BossEngine.maintainHold(stepDt) end
-            if CharPhysics.freezeEnabled and not Config.AutoKillBoss then CharPhysics.stepFreeze() end
-            if Config.AutoPunch or Config.AutoKillBoss or Combat.swingProgress < 1 then
+            if (Config.AutoKillAllPlayers or Config.KillAuraEnabled) and not Config.AutoKillBoss then
+                Combat.PvP.stepPhysics(stepDt)
+            end
+            if CharPhysics.freezeEnabled and not Config.AutoKillBoss and not (Combat.PvP and Combat.PvP.auraAttacking) then
+                CharPhysics.stepFreeze()
+            end
+            if Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and Combat.PvP.auraAttacking) or Config.AutoKillBoss or Combat.swingProgress < 1 then
                 Combat.stepKinematics(stepDt)
             end
         end))
@@ -19099,6 +20497,9 @@ local function startLoops()
             end
 
             if Config.FlyEnabled or CharPhysics.bodyVel then CharPhysics.stepFly() end
+            if Combat.PvP and (Config.KillAuraEnabled or Combat.PvP.ringModel or now < (Combat.PvP.previewUntil or 0)) then
+                Combat.PvP.updateAuraVisual(now)
+            end
 
             if renderDt > 0 and renderDt < 0.5 then
                 local instFPS, instMs = 1 / renderDt, renderDt * 1000
@@ -19349,7 +20750,10 @@ local function startLoops()
                 if Config.AutoRebirth or Config.RebirthTargetEnabled or Telemetry.rebCooldownLeft > 0 then
                     stepRebirthEngine()
                 end
-                if Config.AutoKillBoss or Config.AutoPunch then
+                if (Config.AutoKillAllPlayers or Config.KillAuraEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or next(Combat.PvP.pulledBackup) ~= nil))) then
+                    Combat.PvP.step(dt)
+                end
+                if Config.AutoKillBoss or (Config.AutoPunch and not (Combat.PvP and (Combat.PvP.auraAttacking or (Config.AutoKillAllPlayers and (Combat.PvP.activeEnemyCount or 0) > 0)))) then
                     stepPunchEngine(dt)
                 end
 
@@ -19452,6 +20856,8 @@ local function resetAllFeaturesToNormal()
     RewardEngine.cachedSpinsLabel = nil
 
     for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
+    if Combat.PvP then pcall(Combat.PvP.cleanupAll) end
+    pcall(Combat.restorePunchTool)
     pcall(Combat.restoreJoints)
     pcall(BossEngine.restoreNoClip)
     pcall(BossEngine.returnToOrigin)
@@ -19482,7 +20888,6 @@ local function resetAllFeaturesToNormal()
     pcall(Visuals.restoreHiddenNames)
     pcall(Visuals.applyAmbientLight, false)
     pcall(Visuals.applySunRays, false)
-    pcall(Visuals.applyBloom, false)
 
     pcall(function()
         Lighting.GlobalShadows = OriginalState.GlobalShadows; Lighting.FogStart = OriginalState.FogStart
@@ -19494,7 +20899,7 @@ local function resetAllFeaturesToNormal()
         Lighting.EnvironmentDiffuseScale = OriginalState.EnvironmentDiffuseScale
         Lighting.EnvironmentSpecularScale = OriginalState.EnvironmentSpecularScale
         for atmo, d in pairs(OriginalState.Atmospheres) do
-            if atmo and atmo.Parent then atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare end
+            if atmo and atmo.Parent then atmo.Density = d.Density; atmo.Haze = d.Haze; atmo.Offset = d.Offset; atmo.Glare = d.Glare; if d.Color then atmo.Color = d.Color end; if d.Decay then atmo.Decay = d.Decay end end
         end
         settings().Rendering.QualityLevel = OriginalState.QualityLevel
         if OriginalState.EagerBulkExecution ~= nil then
@@ -19526,29 +20931,58 @@ local function teardownUIOnly()
 end
 
 local hardRefresh, destroyAll
+local _YUI_RELOADING = false
+local _YUI_DESTROYING = false
+local _YUI_STARTED = false
+
 hardRefresh = function()
+    if _YUI_RELOADING or _YUI_DESTROYING then return end
+    _YUI_RELOADING = true
     resetAllFeaturesToNormal()
     teardownUIOnly()
+    if ThreatScanner.activeLoadGui then
+        pcall(function() ThreatScanner.activeLoadGui:Destroy() end)
+        ThreatScanner.activeLoadGui = nil
+    end
     Remotes.muscleList = {}; Remotes.toolRemotes = {}; Remotes.combatRemotes = {}; Remotes.rebirthList = {}
     Remotes.autoRebirthSettingRemotes = {}
     Telemetry.rebTargetReached = false; Telemetry.gamepassAutoRebDisabled = false
     Remotes.punchRemotes = {}; Remotes.confirmedRebirthRemote = nil
     Remotes.questRemotes = {}; Remotes.dailyRemotes = {}; Remotes.chestRemotes = {}; Remotes.keyDropRemotes = {}; Remotes.genericRewardRemotes = {}
     Remotes.timeRewardRemotes = {}; Remotes.wheelRemotes = {}; Remotes.wheelChanceItems = {}
-    Remotes.activeMuscleIdx = 1; Remotes.lastScan = 0; Remotes.deepScannedOnce = false
+    Remotes.activeMuscleIdx = 1; Remotes.lastScan = -100; Remotes.deepScannedOnce = false
     Combat.candidateBossModels = {}
     Combat.adorneeGuiByModel = setmetatable({}, {__mode = "k"})
+    pcall(BossEngine.clearAllCaches)
+    ThreatScanner.playerCache = {}
+    ThreatScanner.liveThreats = {}
     Core.evaluateMuscleScope(true)
     Remotes.refresh(true)
     Config.Active = true; Config.Minimized = false
-    buildUI(hardRefresh, destroyAll)
-    startLoops()
+    Runtime.activeTabName = "Strength"
+    -- Integrated full Reload Script: re-runs Neural AI Scanner v6, then rebuilds UI & loops fresh!
+    ThreatScanner.runLoadingScanner(function()
+        if not Config.Active or _YUI_DESTROYING then
+            _YUI_RELOADING = false
+            return
+        end
+        _YUI_RELOADING = false
+        buildUI(hardRefresh, destroyAll)
+        startLoops()
+    end, function()
+        _YUI_RELOADING = false
+        destroyAll()
+    end)
 end
 
 destroyAll = function()
+    if _YUI_DESTROYING then return end
+    _YUI_DESTROYING = true
+    _YUI_RELOADING = false
     Config.Active = false
     if KeyGate.abortActive then pcall(KeyGate.abortActive) end
     if KeyGate.activeGui then pcall(function() KeyGate.activeGui:Destroy() end); KeyGate.activeGui = nil end
+    if ThreatScanner.activeLoadGui then pcall(function() ThreatScanner.activeLoadGui:Destroy() end); ThreatScanner.activeLoadGui = nil end
     resetAllFeaturesToNormal()
     teardownUIOnly()
     if Runtime.SoundContainer then pcall(function() Runtime.SoundContainer:Destroy() end) end
@@ -19557,12 +20991,17 @@ destroyAll = function()
     _yuiReleaseSingletonLock()
 end
 
+_YUI_LOCK_TOKEN.destroy = destroyAll
 Env.YuiHubEA = destroyAll
+for i = 1, #_YUI_LOCK_STORES do
+    rawset(_YUI_LOCK_STORES[i], "YuiHubEA", destroyAll)
+end
 
 KeyGate.run(function()
-    if not Config.Active then return end
+    if not Config.Active or _YUI_DESTROYING or _YUI_STARTED then return end
     ThreatScanner.runLoadingScanner(function()
-        if not Config.Active then return end
+        if not Config.Active or _YUI_DESTROYING or _YUI_STARTED then return end
+        _YUI_STARTED = true
         buildUI(hardRefresh, destroyAll)
         startLoops()
     end, destroyAll)
