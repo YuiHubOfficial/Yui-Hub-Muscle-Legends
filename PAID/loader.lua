@@ -1,11 +1,13 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v69 - Fixed All 6 Beach Boss Chests [Common/Rare/Epic/Legends/Mythic/Rainbow] + 0ms First-Claim Gingerbread Wanderer Normal/Special Key Lock + Gift Protein Eggs 2-Panel Popup [1..Inf Exact Count]) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v72 - All 6 Beach Boss Chests + 0ms Wanderer Keys + Gift Protein Eggs + Target Player & Ignore Friends) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
-  * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & 5 Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan)
-  * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
+  * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan, Gingerbread Wanderer)
+  * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded boss hitbox + reliable All-6 Beach & 5 Christmas Boss Chest + 0ms Wanderer Key auto-claim
   * Ignores the first 2 red frontal skills on all bosses; dodges ONLY yellow ultimate AOE <1s before impact (~72% charge)
-- Turbo Punch Tab:
-  * Faster Auto Punch & Boss Burst with anti-twist Animator/C0 guard + smooth boxing animations & Freeze Character
+- Kills & Turbo Punch Tab:
+  * Low-ping Auto Punch, Lock Position, Ignore Friends toggle, Auto Kill All Players, Bring Enemy Hitbox, Kill Aura (feet circle), and Target Player (inline selector + TP/tween + single-punch verify)
+- Reward Tab:
+  * Auto Collect Rewards, Auto Spin Reward, and One-Click Gift Protein Eggs (2-panel split popup with exact 1..Inf count)
 - Zero-Lag / Zero-Freeze Engine & Upgraded Perf Stats Tab:
   * 4-Layer Strength/Durability/Agility Popup Shield, OLED Pitch-Black 3D Render Battery Saver & Chunked FPSBoost
   * Full Perf Stats live dashboard: FPS + 1% Low + Peak, Ping + Jitter, Net I/O KB/s, Total & Lua Heap Memory & Purge GC
@@ -542,10 +544,13 @@ local DefaultConfig = {
 
     AutoPunch = false,
     FreezeCharacter = false,
+    IgnoreFriends = true,
     AutoKillAllPlayers = false,
     BringEnemyHitbox = false,
     KillAuraEnabled = false,
     KillAuraRangePct = 35,
+    TargetPlayerEnabled = false,
+    TargetPlayerName = "",
 
     AutoKillBoss = false,
     SelectedBoss = "Common Boss",
@@ -4968,7 +4973,7 @@ Runtime.RewardEngine = RewardEngine
 end)()
 
 ----------------------------------------------------------------
--- Gift Protein Eggs Engine (Exact Count 1..Inf + Live Inventory Verification)
+-- Gift Protein Eggs Engine (One-Click Exact Count 1..Inf · Anti-Halfway-Stop)
 ----------------------------------------------------------------
 local GiftEggEngine = {
     gifting = false,
@@ -4999,14 +5004,15 @@ Runtime.GiftEggEngine = GiftEggEngine
         return low == "proteinegg" or low == "proteineggs" or low:find("proteinegg", 1, true) ~= nil
     end
 
-    function GiftEggEngine.getInventory()
+    function GiftEggEngine.getInventory(skipMap)
         local total = 0
         local eggObjs = {}
+        local isStackMap = {}
         local seenInst = {}
         local foundInFolder = false
 
         local function inspectChild(ch)
-            if not ch or seenInst[ch] then return end
+            if not ch or not ch.Parent or seenInst[ch] then return end
             local match = isProteinEggName(ch.Name)
             if (not match) and ch:IsA("StringValue") and isProteinEggName(ch.Value) then
                 match = true
@@ -5018,10 +5024,10 @@ Runtime.GiftEggEngine = GiftEggEngine
                 if v > 0 then
                     total += v
                     eggObjs[#eggObjs + 1] = ch
+                    isStackMap[ch] = true
                     foundInFolder = true
                 end
             else
-                -- Check if the egg container has an Amount/Count/Quantity sub-value
                 local qtyVal = nil
                 for _, sub in ipairs(ch:GetChildren()) do
                     if sub:IsA("IntValue") or sub:IsA("NumberValue") then
@@ -5036,11 +5042,15 @@ Runtime.GiftEggEngine = GiftEggEngine
                     if qtyVal > 0 then
                         total += qtyVal
                         eggObjs[#eggObjs + 1] = ch
+                        isStackMap[ch] = true
                         foundInFolder = true
                     end
                 else
-                    total += 1
-                    eggObjs[#eggObjs + 1] = ch
+                    if not (skipMap and skipMap[ch]) then
+                        total += 1
+                        eggObjs[#eggObjs + 1] = ch
+                        isStackMap[ch] = false
+                    end
                     foundInFolder = true
                 end
             end
@@ -5067,7 +5077,7 @@ Runtime.GiftEggEngine = GiftEggEngine
             end
         end
 
-        if total == 0 then
+        if total == 0 and not foundInFolder then
             for ak, av in pairs(Player:GetAttributes()) do
                 if isProteinEggName(tostring(ak)) and tonumber(av) and tonumber(av) > 0 then
                     total = M.floor(tonumber(av))
@@ -5076,7 +5086,7 @@ Runtime.GiftEggEngine = GiftEggEngine
             end
         end
 
-        return total, eggObjs
+        return total, eggObjs, isStackMap
     end
 
     local function isBadGiftItemRemote(inst)
@@ -5121,7 +5131,6 @@ Runtime.GiftEggEngine = GiftEggEngine
             addR(GiftEggEngine.workingRemote, 500)
         end
 
-        -- Check standard ReplicatedStorage.rEvents & ReplicatedStorage descendants
         local rEv = ReplicatedStorage:FindFirstChild("rEvents")
         if rEv then
             for _, ch in ipairs(rEv:GetChildren()) do addR(ch, 30) end
@@ -5132,7 +5141,6 @@ Runtime.GiftEggEngine = GiftEggEngine
             end
         end
 
-        -- Also inspect PlayerGui "Gift!" / "Gift Item" button upvalues so ANY custom copy's remote is found automatically!
         pcall(function()
             local gconn = getconnections
             local gup = (debug and debug.getupvalues) or getupvalues
@@ -5188,7 +5196,6 @@ Runtime.GiftEggEngine = GiftEggEngine
     end
 
     local PAYLOAD_BUILDERS = {
-        -- Muscle Legends exact native signature: rEvents.giftRemote:InvokeServer("giftRequest", targetPlayer, eggInstance)
         function(plr, eggObj) return eggObj and {"giftRequest", plr, eggObj} or nil end,
         function(plr, eggObj) return {"giftRequest", plr, "Protein Egg"} end,
         function(plr, eggObj) return eggObj and {"giftRequest", plr, eggObj, 1} or nil end,
@@ -5212,7 +5219,7 @@ Runtime.GiftEggEngine = GiftEggEngine
             done = true
         end)
         local t0 = M.clock()
-        local cap = limitSec or 2.2
+        local cap = limitSec or 5.0
         while not done and (M.clock() - t0) < cap do
             task.wait(0.025)
         end
@@ -5223,36 +5230,51 @@ Runtime.GiftEggEngine = GiftEggEngine
         return ok, res, false
     end
 
-    local function isGiftRespSuccess(ok, res)
-        if not ok or res == false or res == nil then return false end
+    function GiftEggEngine.classifyGiftResponse(ok, res)
+        if not ok then return "retry" end
+        if res == true then return "ok" end
+        if res == false or res == nil then return "retry" end
         local t = type(res)
-        if t == "boolean" then return res == true end
         if t == "table" then
-            if res.success == false or res.ok == false or res.error ~= nil then return false end
-            return true
+            if res.success == true or res.ok == true then return "ok" end
+            local errMsg = tostring(res.error or res.message or res.reason or ""):lower()
+            if errMsg:find("full", 1, true) or errMsg:find("capacity", 1, true) or errMsg:find("max", 1, true) then return "hard_full" end
+            if errMsg:find("not enough", 1, true) or errMsg:find("no item", 1, true) then return "hard_empty" end
+            if res.success == false or res.ok == false or res.error ~= nil then return "retry" end
+            return "ok"
         end
         if t == "string" then
             local rl = res:lower()
-            if rl:find("fail", 1, true) or rl:find("error", 1, true) or rl:find("invalid", 1, true)
-                or rl:find("cannot", 1, true) or rl:find("can't", 1, true) or rl:find("not enough", 1, true)
-                or rl:find("cooldown", 1, true) or rl:find("full", 1, true) or rl:find("denied", 1, true) then
-                return false
+            if rl:find("full", 1, true) or rl:find("capacity", 1, true) or rl:find("max", 1, true) then
+                return "hard_full"
             end
-            return true
+            if rl:find("not enough", 1, true) or rl:find("don't have", 1, true) or rl:find("no item", 1, true) then
+                return "hard_empty"
+            end
+            if rl:find("fail", 1, true) or rl:find("error", 1, true) or rl:find("invalid", 1, true)
+                or rl:find("cannot", 1, true) or rl:find("can't", 1, true)
+                or rl:find("cooldown", 1, true) or rl:find("wait", 1, true) or rl:find("slow", 1, true)
+                or rl:find("limit", 1, true) or rl:find("denied", 1, true) or rl:find("busy", 1, true) then
+                return "retry"
+            end
+            return "ok"
         end
-        return true
+        return "ok"
     end
 
-    local function waitInventoryDrop(beforeCount, eggObj, maxWait)
+    local function waitInventoryDrop(beforeTotal, eggObj, isStack, maxWait)
         local t0 = M.clock()
-        local cap = maxWait or 0.28
+        local cap = maxWait or 0.45
         while (M.clock() - t0) < cap do
-            if eggObj and eggObj.Parent == nil then return true end
+            if (not isStack) and eggObj and eggObj.Parent == nil then return true, 1 end
             local nowCnt = GiftEggEngine.getInventory()
-            if nowCnt < beforeCount then return true end
+            if nowCnt < beforeTotal then return true, (beforeTotal - nowCnt) end
             task.wait(0.03)
         end
-        return (eggObj and eggObj.Parent == nil) or (GiftEggEngine.getInventory() < beforeCount)
+        local finalCnt = GiftEggEngine.getInventory()
+        if finalCnt < beforeTotal then return true, (beforeTotal - finalCnt) end
+        if (not isStack) and eggObj and eggObj.Parent == nil then return true, 1 end
+        return false, 0
     end
 
     function GiftEggEngine.parseGiftAmount(rawStr)
@@ -5278,20 +5300,21 @@ Runtime.GiftEggEngine = GiftEggEngine
         GiftEggEngine.gifting = false
     end
 
+    -- Strictly ONE-CLICK manual execution: sends the exact typed amount (1..Inf) and stops cleanly. NEVER auto-loops!
     function GiftEggEngine.startGifting(targetPlr, desiredAmount, onUpdate)
         if GiftEggEngine.gifting then return false end
         if not (targetPlr and targetPlr.Parent and targetPlr ~= Player) then
-            if onUpdate then onUpdate("⚠️ Select a valid player first!", Theme.Yellow, false) end
+            if onUpdate then onUpdate("⚠️ Select a player first!", Theme.Yellow, false) end
             return false
         end
         local wantAmt = tonumber(desiredAmount)
         if not wantAmt or wantAmt < 1 then
-            if onUpdate then onUpdate("⚠️ Enter a valid amount (1 - Inf)!", Theme.Yellow, false) end
+            if onUpdate then onUpdate("⚠️ Enter amount (1 - Inf)!", Theme.Yellow, false) end
             return false
         end
         local owned0 = GiftEggEngine.getInventory()
         if owned0 <= 0 then
-            if onUpdate then onUpdate("⚠️ You have 0 Protein Eggs in inventory!", Theme.Red, false) end
+            if onUpdate then onUpdate("⚠️ 0 Protein Eggs in inventory!", Theme.Red, false) end
             return false
         end
 
@@ -5316,40 +5339,56 @@ Runtime.GiftEggEngine = GiftEggEngine
 
         task.spawn(function()
             local okRun, errRun = pcall(function()
-                notify(M.fmtStr("Preparing to gift %s Protein Egg(s) to %s...", dispTarget, targetPlr.Name), Theme.CyberCyan, true)
+                notify(M.fmtStr("Gifting 0 / %s -> %s...", dispTarget, targetPlr.Name), Theme.CyberCyan, true)
                 local remotes = collectGiftItemRemotes()
                 if #remotes == 0 then
-                    notify("⚠️ No Gift Item remote found in this game!", Theme.Red, false)
+                    notify("⚠️ Gift remote not found!", Theme.Red, false)
                     return
                 end
 
-                local function sendOneCalibrated(rem, pIdx, eggObj, beforeCnt)
+                local consumedEggs = setmetatable({}, {__mode = "k"})
+
+                local function sendOneCalibrated(rem, pIdx, eggObj, isStack, beforeTotal)
                     local builder = PAYLOAD_BUILDERS[pIdx]
-                    if not builder then return false, false end
+                    if not builder then return "retry", false, 0 end
                     local args = builder(targetPlr, eggObj)
-                    if not args then return false, false end
+                    if not args then return "retry", false, 0 end
                     if rem:IsA("RemoteFunction") then
-                        local okI, resI, timedOut = invokeWithTimeout(rem, args, 2.5)
-                        if timedOut then return false, true end
-                        if isGiftRespSuccess(okI, resI) then
-                            return true, false
+                        local okI, resI, timedOut = invokeWithTimeout(rem, args, 5.0)
+                        if timedOut then
+                            local dropped, dCnt = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.35)
+                            if dropped then
+                                if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                                return "ok", false, M.max(1, dCnt)
+                            end
+                            return "retry", true, 0
                         end
-                        if okI and waitInventoryDrop(beforeCnt, eggObj, 0.22) then
-                            return true, false
+                        local cls = GiftEggEngine.classifyGiftResponse(okI, resI)
+                        if cls == "ok" then
+                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                            return "ok", false, 1
+                        elseif cls == "hard_full" or cls == "hard_empty" then
+                            return cls, false, 0
                         end
-                        return false, false
+                        local dropped, dCnt = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.25)
+                        if dropped then
+                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                            return "ok", false, M.max(1, dCnt)
+                        end
+                        return "retry", false, 0
                     else
                         local okF = pcall(rem.FireServer, rem, table.unpack(args, 1, #args))
-                        if not okF then return false, false end
-                        if waitInventoryDrop(beforeCnt, eggObj, 0.30) then
-                            return true, false
+                        if not okF then return "retry", false, 0 end
+                        local dropped, dCnt = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.45)
+                        if dropped then
+                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                            return "ok", false, M.max(1, dCnt)
                         end
-                        return false, false
+                        return "retry", false, 0
                     end
                 end
 
-                -- STEP 1: Calibrate on Egg #1 (locks exact remote + payload, never double-gifts!)
-                local curOwned, eggList = GiftEggEngine.getInventory()
+                local curOwned, eggList, stackMap = GiftEggEngine.getInventory(consumedEggs)
                 if curOwned <= 0 then
                     notify("⚠️ Out of Protein Eggs!", Theme.Yellow, false)
                     return
@@ -5359,10 +5398,14 @@ Runtime.GiftEggEngine = GiftEggEngine
                 local lockedRem, lockedIdx = GiftEggEngine.workingRemote, GiftEggEngine.workingPayloadIdx
                 if lockedRem and lockedRem.Parent and lockedIdx then
                     local eggObj = eggList[1]
-                    local ok1 = sendOneCalibrated(lockedRem, lockedIdx, eggObj, curOwned)
-                    if ok1 then
-                        sent = 1
-                        GiftEggEngine.sentCount = 1
+                    local rawTotal = GiftEggEngine.getInventory()
+                    local st1, _, d1 = sendOneCalibrated(lockedRem, lockedIdx, eggObj, stackMap[eggObj] == true, rawTotal)
+                    if st1 == "ok" then
+                        sent += M.max(1, d1)
+                        GiftEggEngine.sentCount = sent
+                    elseif st1 == "hard_full" then
+                        notify("⚠️ " .. targetPlr.Name .. "'s inventory is full!", Theme.Yellow, false)
+                        return
                     else
                         lockedRem = nil
                         lockedIdx = nil
@@ -5379,17 +5422,23 @@ Runtime.GiftEggEngine = GiftEggEngine
                             local remTimedOut = false
                             for pIdx = 1, #PAYLOAD_BUILDERS do
                                 if not isAlive() or remTimedOut then break end
-                                local cNow, eList = GiftEggEngine.getInventory()
+                                local cNow, eList, sMap = GiftEggEngine.getInventory(consumedEggs)
                                 if cNow <= 0 then break end
-                                local okTry, tOut = sendOneCalibrated(rem, pIdx, eList[1], cNow)
-                                if tOut then remTimedOut = true; break end
-                                if okTry then
+                                local rawTot = GiftEggEngine.getInventory()
+                                local eggObj = eList[1]
+                                local stTry, tOut, dCnt = sendOneCalibrated(rem, pIdx, eggObj, sMap[eggObj] == true, rawTot)
+                                if stTry == "hard_full" then
+                                    notify("⚠️ " .. targetPlr.Name .. "'s inventory is full!", Theme.Yellow, false)
+                                    return
+                                elseif tOut then
+                                    remTimedOut = true; break
+                                elseif stTry == "ok" then
                                     lockedRem = rem
                                     lockedIdx = pIdx
                                     GiftEggEngine.workingRemote = rem
                                     GiftEggEngine.workingPayloadIdx = pIdx
-                                    sent = 1
-                                    GiftEggEngine.sentCount = 1
+                                    sent += M.max(1, dCnt)
+                                    GiftEggEngine.sentCount = sent
                                     break
                                 end
                             end
@@ -5400,54 +5449,80 @@ Runtime.GiftEggEngine = GiftEggEngine
 
                 if sent == 0 then
                     if isAlive() then
-                        notify("⚠️ Gift rejected (check target inventory/cooldown).", Theme.Red, false)
+                        notify("⚠️ Gift rejected (target full or cooldown).", Theme.Red, false)
                     end
                     return
                 end
 
-                local leftAfter1 = GiftEggEngine.getInventory()
+                local leftAfter1 = GiftEggEngine.getInventory(consumedEggs)
                 notify(M.fmtStr("Gifting: %d / %s -> %s (Left: x%d)", sent, dispTarget, targetPlr.Name, leftAfter1), Theme.CyberCyan, true)
 
-                -- STEP 2: Exact-Count Loop for Eggs #2 .. N (1 verified call = 1 egg, exact count guaranteed!)
+                -- STEP 2: Adaptive Anti-Halfway-Stop Exact-Count Loop for Eggs #2 .. N
                 local failStreak = 0
+                local paceDelay = 0.14
                 while isAlive() and sent < wantAmt do
                     if not (targetPlr and targetPlr.Parent) then
-                        notify(M.fmtStr("⚠️ %s left server (Sent: %d / %s)", targetPlr.Name, sent, dispTarget), Theme.Yellow, false)
+                        notify(M.fmtStr("⚠️ %s left (Sent: %d / %s)", targetPlr.Name, sent, dispTarget), Theme.Yellow, false)
                         return
                     end
-                    local nowOwned, nowEggs = GiftEggEngine.getInventory()
-                    if nowOwned <= 0 then
+                    local availOwned, availEggs, sMap = GiftEggEngine.getInventory(consumedEggs)
+                    local rawTotal = GiftEggEngine.getInventory()
+                    if availOwned <= 0 or rawTotal <= 0 then
                         notify(M.fmtStr("✅ Gifted %d Protein Egg(s) to %s (0 Left)", sent, targetPlr.Name), Theme.Green, false)
                         return
                     end
                     if not (lockedRem and lockedRem.Parent) then
-                        notify(M.fmtStr("⚠️ Gift remote unloaded (Sent: %d / %s)", sent, dispTarget), Theme.Yellow, false)
+                        notify(M.fmtStr("⚠️ Remote unloaded (Sent: %d / %s)", sent, dispTarget), Theme.Yellow, false)
                         return
                     end
 
-                    -- Pace gently (0.09s) to prevent server rate-limit drops while staying snappy
-                    task.wait(0.09)
+                    task.wait(paceDelay)
                     if not isAlive() then break end
 
-                    local okNext, tOut = sendOneCalibrated(lockedRem, lockedIdx, nowEggs[1], nowOwned)
-                    if okNext then
+                    local eggObj = availEggs[1]
+                    local isStack = (eggObj ~= nil and sMap[eggObj] == true)
+                    local beforeRaw = GiftEggEngine.getInventory()
+                    local stNext, _, dCnt = sendOneCalibrated(lockedRem, lockedIdx, eggObj, isStack, beforeRaw)
+
+                    if stNext == "ok" then
                         failStreak = 0
-                        sent += 1
+                        paceDelay = M.max(0.14, paceDelay * 0.92)
+                        sent += M.max(1, dCnt)
                         GiftEggEngine.sentCount = sent
-                        local remLeft = GiftEggEngine.getInventory()
+                        local remLeft = GiftEggEngine.getInventory(consumedEggs)
                         notify(M.fmtStr("Gifting: %d / %s -> %s (Left: x%d)", sent, dispTarget, targetPlr.Name, remLeft), Theme.CyberCyan, true)
+                    elseif stNext == "hard_full" then
+                        local remLeft = GiftEggEngine.getInventory(consumedEggs)
+                        notify(M.fmtStr("⚠️ %s's inventory is full (%d / %s · Left: x%d)", targetPlr.Name, sent, dispTarget, remLeft), Theme.Yellow, false)
+                        return
+                    elseif stNext == "hard_empty" then
+                        notify(M.fmtStr("✅ Gifted %d Protein Egg(s) to %s (0 Left)", sent, targetPlr.Name), Theme.Green, false)
+                        return
                     else
                         failStreak += 1
-                        if failStreak >= 5 or tOut then
-                            local remLeft = GiftEggEngine.getInventory()
-                            notify(M.fmtStr("⚠️ Stopped at %d / %s (Server limit or target full · Left: x%d)", sent, dispTarget, remLeft), Theme.Yellow, false)
+                        if (not isStack) and eggObj and failStreak == 2 and #availEggs > 1 then
+                            consumedEggs[eggObj] = true
+                        end
+                        paceDelay = M.min(1.25, paceDelay + 0.16)
+                        local waitRetry = M.min(1.35, 0.25 + (failStreak * 0.14))
+                        notify(M.fmtStr("Waiting server CD... %d / %s -> %s", sent, dispTarget, targetPlr.Name), Theme.Yellow, true)
+                        if failStreak >= 24 then
+                            local remLeft = GiftEggEngine.getInventory(consumedEggs)
+                            notify(M.fmtStr("⚠️ Stopped at %d / %s (Server rejected · Left: x%d)", sent, dispTarget, remLeft), Theme.Yellow, false)
                             return
                         end
-                        task.wait(0.28)
+                        task.wait(waitRetry)
+                        local afterSleep = GiftEggEngine.getInventory()
+                        if afterSleep < beforeRaw then
+                            local lateDrop = beforeRaw - afterSleep
+                            sent = M.min(wantAmt, sent + lateDrop)
+                            GiftEggEngine.sentCount = sent
+                            failStreak = 0
+                        end
                     end
                 end
 
-                local finalLeft = GiftEggEngine.getInventory()
+                local finalLeft = GiftEggEngine.getInventory(consumedEggs)
                 if GiftEggEngine.stopRequested then
                     notify(M.fmtStr("⏹ Stopped — Sent %d / %s to %s (Left: x%d)", sent, dispTarget, targetPlr.Name, finalLeft), Theme.Yellow, false)
                 else
@@ -5464,7 +5539,6 @@ Runtime.GiftEggEngine = GiftEggEngine
         return true
     end
 end)()
-
 ----------------------------------------------------------------
 -- Forward-Declared Perf & Telemetry State Tables
 ----------------------------------------------------------------
@@ -7121,7 +7195,7 @@ local BossEngine = {
     end
 
     function Combat.stepKinematics(dt)
-        local isPunching = Config.Active and (Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and Combat.PvP.auraAttacking) or (Config.AutoKillBoss and not BossEngine.evadingAOE and not BossEngine.collectingChest))
+        local isPunching = Config.Active and (Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) or (Config.AutoKillBoss and not BossEngine.evadingAOE and not BossEngine.collectingChest))
         local char = Player.Character
         if not isPunching or not char then
             if jointsModified or Combat.swingProgress < 1 then Combat.restoreJoints() end
@@ -7688,7 +7762,7 @@ local BossEngine = {
     end
 
     local pvpTouchCursor = 0
-    function Combat.executeStrike(isRightHand, touchCount, skipAnim, focusBoss, pvpTargetList)
+    function Combat.executeStrike(isRightHand, touchCount, skipAnim, focusBoss, pvpTargetList, singleCleanStrike)
         local char = Player.Character
         if not char then return false end
         if cachedStrikeChar ~= char or not (cachedStrikeHum and cachedStrikeHum.Parent == char and cachedStrikeRoot and cachedStrikeRoot.Parent == char) then
@@ -7714,25 +7788,27 @@ local BossEngine = {
                 pcall(function() hum:EquipTool(tool) end)
                 if tool.Parent ~= char then pcall(function() tool.Parent = char end) end
             end
-            local now = M.clock()
-            -- Low-ping tool keep-alive: avoid duplicate RemoteEvent spam when muscleEvent is already firing!
-            local actCd = m and (focusBoss and 0.16 or 0.24) or 0.09
-            if now - lastActivate >= actCd then
-                lastActivate = now
-                pcall(tool.Activate, tool)
-                if not focusBoss and not m then
-                    for _, rem in ipairs(Remotes.toolRemotes) do
-                        if rem and rem.Parent and (rem == tool or rem:IsDescendantOf(tool)) then
-                            if rem:IsA("RemoteFunction") then task.spawn(pcall, rem.InvokeServer, rem)
-                            else pcall(rem.FireServer, rem) end
-                            break
+            -- In singleCleanStrike mode: do NOT double-fire tool:Activate() when muscleEvent already fires the punch!
+            if (not singleCleanStrike) or (not m) then
+                local now = M.clock()
+                local actCd = singleCleanStrike and 0 or (m and (focusBoss and 0.16 or 0.24) or 0.09)
+                if now - lastActivate >= actCd then
+                    lastActivate = now
+                    pcall(tool.Activate, tool)
+                    if not focusBoss and not m then
+                        for _, rem in ipairs(Remotes.toolRemotes) do
+                            if rem and rem.Parent and (rem == tool or rem:IsDescendantOf(tool)) then
+                                if rem:IsA("RemoteFunction") then task.spawn(pcall, rem.InvokeServer, rem)
+                                else pcall(rem.FireServer, rem) end
+                                break
+                            end
                         end
                     end
                 end
             end
         end
         if not skipAnim then
-            triggerVisualSwing(char, hum, tool, focusBoss and 150 or 140)
+            triggerVisualSwing(char, hum, tool, singleCleanStrike and 60 or (focusBoss and 150 or 140))
         end
 
         -- Clean single-hand alternating punch fire (1 RemoteEvent per strike — ZERO Fast-Rep style packet flood!)
@@ -7824,24 +7900,28 @@ local BossEngine = {
                 end
 
                 if not focusBoss then
-                    -- Closest rock within 20 studs (1 touch pair instead of multi-limb spam)
-                    local rock = Combat.rockTargets[1]
-                    if rock and rock.part and rock.part.Parent and (rock.part.Position - root.Position).Magnitude <= 20 then
-                        touchOnce(rock.part)
+                    if not singleCleanStrike then
+                        local rock = Combat.rockTargets[1]
+                        if rock and rock.part and rock.part.Parent and (rock.part.Position - root.Position).Magnitude <= 20 then
+                            touchOnce(rock.part)
+                        end
                     end
-                    -- Verified enemy players: round-robin up to 3 enemies per strike on HumanoidRootPart ONLY (keeps ping flat!)
                     local pList = pvpTargetList or Combat.playerTargets
                     local nPlr = #pList
                     if nPlr > 0 then
                         local maxReachPlr = pvpTargetList and 24 or 18
-                        local budget = M.min(nPlr, 3)
+                        local budget = singleCleanStrike and 1 or M.min(nPlr, 3)
                         for k = 1, budget do
-                            pvpTouchCursor = (pvpTouchCursor % nPlr) + 1
-                            local plrTgt = pList[pvpTouchCursor]
+                            local idx = singleCleanStrike and 1 or ((pvpTouchCursor % nPlr) + 1)
+                            if not singleCleanStrike then pvpTouchCursor = idx end
+                            local plrTgt = pList[idx]
                             if plrTgt and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
-                                local skipProt = (not pvpTargetList) and (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled) and Combat.PvP and plrTgt.plr and Combat.PvP.isProtected(plrTgt.plr)
+                                local skipProt = (not pvpTargetList) and (Config.IgnoreFriends == true) and Combat.PvP and plrTgt.plr and Combat.PvP.isProtected(plrTgt.plr)
                                 if (not skipProt) and (plrTgt.part.Position - root.Position).Magnitude <= maxReachPlr then
                                     touchOnce(plrTgt.part)
+                                    if singleCleanStrike and plrTgt.torso and plrTgt.torso.Parent then
+                                        touchOnce(plrTgt.torso)
+                                    end
                                 end
                             end
                         end
@@ -12995,6 +13075,14 @@ end)()
         ringAng = {},
         lastRingRad = -1,
         lastRingColorMode = -1,
+        -- Target Player state (Teleport + Smooth Moving Tween + Single-Punch Verify)
+        targetPlayerObj = nil,
+        targetAttacking = false,
+        targetArrived = false,
+        targetEngagedHum = nil,
+        targetNextPunchAt = 0,
+        targetLastStrikeT = 0,
+        targetHoldCF = nil,
         -- Strike pacing
         pvpPunchAcc = 1.0,
         pvpRightHand = true,
@@ -13296,6 +13384,7 @@ end)()
 
     function PvP.getProtectionReason(plr)
         if not plr or plr == Player then return "self" end
+        if not Config.IgnoreFriends then return nil end
         if PvP.isFriend(plr) then return "friend" end
         if PvP.isSameClan(plr) then return "clan" end
         return nil
@@ -13770,14 +13859,143 @@ end)()
         end
     end
 
-    -- Stepped physics hold (keeps decoupled hitboxes glued & Kill Aura glued with ZERO rubberband!)
+    function PvP.findPlayerByQuery(rawQuery)
+        local q = tostring(rawQuery or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        if q == "" then return nil end
+        local exactMatch, prefixMatch, subMatch = nil, nil, nil
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= Player then
+                local un = plr.Name:lower()
+                local dn = (plr.DisplayName or plr.Name):lower()
+                if un == q or dn == q then
+                    exactMatch = plr; break
+                elseif (not prefixMatch) and (un:sub(1, #q) == q or dn:sub(1, #q) == q) then
+                    prefixMatch = plr
+                elseif (not subMatch) and (un:find(q, 1, true) or dn:find(q, 1, true)) then
+                    subMatch = plr
+                end
+            end
+        end
+        return exactMatch or prefixMatch or subMatch
+    end
+
+    function PvP.setTargetPlayer(plr)
+        if plr and plr ~= Player and plr.Parent == Players then
+            PvP.targetPlayerObj = plr
+            Config.TargetPlayerName = plr.Name
+        else
+            PvP.targetPlayerObj = nil
+            Config.TargetPlayerName = ""
+        end
+        PvP.targetArrived = false
+        PvP.targetEngagedHum = nil
+        PvP.targetNextPunchAt = 0
+        PvP.targetHoldCF = nil
+    end
+
+    function PvP.resolveTargetPlayer()
+        if PvP.targetPlayerObj and PvP.targetPlayerObj.Parent == Players and PvP.targetPlayerObj ~= Player then
+            return PvP.targetPlayerObj
+        end
+        local q = tostring(Config.TargetPlayerName or "")
+        if q ~= "" then
+            local found = PvP.findPlayerByQuery(q)
+            if found then
+                PvP.targetPlayerObj = found
+                return found
+            end
+        end
+        return nil
+    end
+
+    function PvP.getTargetPlayerInfo(plr)
+        if not (plr and plr.Parent == Players and plr ~= Player) then return nil, false end
+        local ch = plr.Character
+        if not (ch and ch.Parent) then return nil, false end
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        if not (hum and hum.Health > 0) then return nil, false end
+        local hrp = ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso")
+        if not (hrp and hrp.Parent and hrp:IsA("BasePart")) then return nil, false end
+        if hrp.Position.Y < -140 then return nil, false end
+        local hasFF = (ch:FindFirstChildOfClass("ForceField") ~= nil)
+        return {
+            plr = plr, char = ch, hum = hum, part = hrp,
+            torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"),
+            head = ch:FindFirstChild("Head"),
+        }, hasFF
+    end
+
+    function PvP.computeTargetFollowCF(myRoot, targetInfo, dt)
+        local tPart = targetInfo.part
+        local tPos = tPart.Position
+        local vx, vz = 0, 0
+        local okV, vel = pcall(function() return tPart.AssemblyLinearVelocity end)
+        if okV and vel then
+            vx = M.clamp(vel.X, -240, 240)
+            vz = M.clamp(vel.Z, -240, 240)
+        end
+        if (vx * vx + vz * vz) < 4 and targetInfo.hum and targetInfo.hum.Parent then
+            local md = targetInfo.hum.MoveDirection
+            local ws = tonumber(targetInfo.hum.WalkSpeed) or 16
+            if md and md.Magnitude > 0.1 and ws > 1 then
+                vx = M.clamp(md.X * ws, -240, 240)
+                vz = M.clamp(md.Z * ws, -240, 240)
+            end
+        end
+        local moveFlat = Vector3.new(vx, 0, vz)
+        local moveSpd = moveFlat.Magnitude
+        local isMoving = (moveSpd > 1.8)
+        local lead = isMoving and 0.055 or 0
+        local predPos = Vector3.new(tPos.X + vx * lead, tPos.Y, tPos.Z + vz * lead)
+        local backDir
+        if isMoving then
+            backDir = -moveFlat.Unit
+        else
+            local lookFlat = tPart.CFrame.LookVector * Vector3.new(1, 0, 1)
+            backDir = (lookFlat.Magnitude > 0.05) and (-lookFlat.Unit) or Vector3.new(0, 0, 1)
+        end
+        local goalPos = Vector3.new(predPos.X + backDir.X * 2.1, M.max(predPos.Y, -40), predPos.Z + backDir.Z * 2.1)
+        local curPos = myRoot.Position
+        local delta = goalPos - curPos
+        local dist = delta.Magnitude
+        local safeDt = M.clamp(tonumber(dt) or 0.016, 0.004, 0.05)
+        local stepPos
+        if (not PvP.targetArrived) or dist > 32 then
+            -- Instant teleport on initial engage, respawn, or long-distance jump
+            stepPos = goalPos
+            PvP.targetArrived = true
+        elseif dist <= 0.35 then
+            stepPos = goalPos
+        else
+            -- Smooth tween follow when the target player is moving around
+            local alpha = M.clamp(safeDt * (isMoving and 18.0 or 14.0), 0.16, 0.72)
+            local stepDist = M.min(dist, M.max(dist * alpha, (moveSpd + 30.0) * safeDt))
+            stepPos = curPos + (delta / dist) * stepDist
+        end
+        local lookPt = Vector3.new(tPos.X, stepPos.Y, tPos.Z)
+        local nextCF = ((lookPt - stepPos).Magnitude > 0.15) and CFrame.new(stepPos, lookPt) or CFrame.new(stepPos)
+        return nextCF, (tPos - stepPos).Magnitude
+    end
+
+    -- Stepped physics hold (keeps Target Player tween, decoupled hitboxes & Kill Aura glued with ZERO rubberband!)
     function PvP.stepPhysics(stepDt)
         if not Config.Active or Config.AutoKillBoss then return end
         local char = Player.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if not (root and root.Parent) then return end
 
-        if Config.KillAuraEnabled and PvP.auraAttacking and PvP.auraTargetPlr then
+        if Config.TargetPlayerEnabled and PvP.targetAttacking then
+            local tPlr = PvP.resolveTargetPlayer()
+            local tInfo, hasFF = PvP.getTargetPlayerInfo(tPlr)
+            if tInfo and not hasFF then
+                if root.Anchored then pcall(function() root.Anchored = false end) end
+                local nextCF = PvP.computeTargetFollowCF(root, tInfo, stepDt)
+                PvP.targetHoldCF = nextCF
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                root.CFrame = nextCF
+            end
+        elseif Config.KillAuraEnabled and PvP.auraAttacking and PvP.auraTargetPlr then
             local info = PvP.getValidEnemyInfo(PvP.auraTargetPlr)
             if info then
                 if root.Anchored then pcall(function() root.Anchored = false end) end
@@ -13793,17 +14011,23 @@ end)()
         end
     end
 
-    -- Main Heartbeat step for Kill Aura, Auto Kill All Players, and Bring Enemy Hitbox
+    -- Main Heartbeat step for Target Player, Kill Aura, Auto Kill All Players, and Bring Enemy Hitbox
     function PvP.step(dt)
         local now = M.clock()
         PvP.checkConfirmedKills(now)
         if not Config.Active or Config.AutoKillBoss then
+            PvP.targetAttacking = false
+            PvP.targetArrived = false
+            PvP.targetEngagedHum = nil
             if PvP.auraAttacking then PvP.returnFromAura() end
             if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
             PvP.unbindManualTool()
             return
         end
-        if not (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled) then
+        if not (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled or Config.TargetPlayerEnabled) then
+            PvP.targetAttacking = false
+            PvP.targetArrived = false
+            PvP.targetEngagedHum = nil
             if PvP.auraAttacking then PvP.returnFromAura() end
             if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
             PvP.unbindManualTool()
@@ -13818,6 +14042,82 @@ end)()
             if PvP.auraAttacking then PvP.returnFromAura() end
             PvP.statusText = "Waiting for Character..."
             return
+        end
+
+        -- MODE D: TARGET PLAYER (Teleport + Smooth Moving Tween + Single-Punch Verify Until Dead!)
+        if Config.TargetPlayerEnabled then
+            PvP.unbindManualTool()
+            if PvP.auraAttacking then PvP.returnFromAura() end
+            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
+
+            local tPlr = PvP.resolveTargetPlayer()
+            if not tPlr then
+                PvP.targetAttacking = false
+                PvP.targetArrived = false
+                PvP.targetEngagedHum = nil
+                PvP.activeEnemyCount = 0
+                PvP.statusText = (tostring(Config.TargetPlayerName or "") ~= "")
+                    and ("Target Left: " .. tostring(Config.TargetPlayerName))
+                    or "Target Player: Select Target"
+                return
+            end
+
+            local tInfo, hasFF = PvP.getTargetPlayerInfo(tPlr)
+            if not tInfo then
+                PvP.targetAttacking = false
+                PvP.targetArrived = false
+                PvP.targetEngagedHum = nil
+                PvP.targetNextPunchAt = 0
+                PvP.activeEnemyCount = 0
+                PvP.statusText = "Target: " .. tPlr.Name .. " (Waiting Respawn)"
+                return
+            end
+            if hasFF then
+                PvP.targetAttacking = false
+                PvP.targetEngagedHum = nil
+                PvP.targetNextPunchAt = 0
+                PvP.activeEnemyCount = 0
+                PvP.statusText = "Target: " .. tPlr.Name .. " (Spawn Shield)"
+                return
+            end
+
+            -- Reset per-life single-punch check when target spawns fresh
+            if PvP.targetEngagedHum ~= tInfo.hum then
+                PvP.targetEngagedHum = tInfo.hum
+                PvP.targetArrived = false
+                PvP.targetNextPunchAt = 0
+            end
+
+            PvP.targetAttacking = true
+            PvP.activeEnemyCount = 1
+            if root.Anchored then pcall(function() root.Anchored = false end) end
+            local nextCF, distToTgt = PvP.computeTargetFollowCF(root, tInfo, dt)
+            PvP.targetHoldCF = nextCF
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = nextCF
+
+            -- Strictly ONE punch at a time: throw 1 punch -> wait & check if still alive -> punch 1 more time if NOT dead!
+            if distToTgt <= 9.0 and now >= (PvP.targetNextPunchAt or 0) then
+                PvP.pvpRightHand = not PvP.pvpRightHand
+                if Combat.executeStrike(PvP.pvpRightHand, 1, false, nil, {tInfo}, true) then
+                    PvP.lastStrikeT = now
+                    PvP.targetLastStrikeT = now
+                    PvP.lastHitEnemies[tInfo.hum] = now
+                    Telemetry.punchesTotal += 1
+                    Telemetry.recordEvent(Telemetry.punchTracker, 1)
+                    local pingSec = (tonumber(Telemetry.livePing) or 60) / 1000
+                    PvP.targetNextPunchAt = now + M.clamp(0.45 + pingSec * 1.25, 0.48, 0.90)
+                end
+            end
+
+            local waitStr = (now < (PvP.targetNextPunchAt or 0)) and "Checking" or "Striking"
+            PvP.statusText = M.fmtStr("Target: %s (HP: %s · %s)", tPlr.Name, Core.fmtCompact(tInfo.hum.Health), waitStr)
+            return
+        else
+            PvP.targetAttacking = false
+            PvP.targetArrived = false
+            PvP.targetEngagedHum = nil
         end
 
         -- MODE A: KILL AURA (Fast Blink TP to Enemy in Feet Circle -> Rapid Kill -> Instant Blink Back!)
@@ -13969,6 +14269,13 @@ end)()
         if PvP.auraTargetPlr == plr then
             PvP.returnFromAura()
         end
+        if PvP.targetPlayerObj == plr then
+            PvP.targetPlayerObj = nil
+            PvP.targetAttacking = false
+            PvP.targetArrived = false
+            PvP.targetEngagedHum = nil
+            PvP.targetNextPunchAt = 0
+        end
         if plr.Character then PvP.restoreSingleEnemyChar(plr.Character) end
         PvP.clanCache[plr.UserId] = nil
         PvP.friendFirstSeen[plr.UserId] = nil
@@ -13979,12 +14286,20 @@ end)()
         PvP.auraTargetPlr = nil
         PvP.auraOriginCF = nil
         PvP.wasFrozenBeforeAura = false
+        PvP.targetAttacking = false
+        PvP.targetArrived = false
+        PvP.targetEngagedHum = nil
+        PvP.targetNextPunchAt = 0
         PvP.unbindManualTool()
         PvP.lastClanRefreshT = -100
     end
 
     function PvP.cleanupAll()
         if PvP.auraAttacking then PvP.returnFromAura() end
+        PvP.targetAttacking = false
+        PvP.targetArrived = false
+        PvP.targetEngagedHum = nil
+        PvP.targetNextPunchAt = 0
         PvP.unbindManualTool()
         PvP.restorePulledHitboxes()
         PvP.destroyAuraVisual()
@@ -18853,12 +19168,12 @@ local UIBuilders = {}
         UI.recSpeedLabel = createStatusLabel(P, "Mode: Default (468/s) | Anti-Lag: ON | 3-Phase Pacing", Theme.CyberCyan, false, 9)
 
         local OVERLORD_MODES = {
-            {name = "Default",      label = "Default (468/s)",      rate = 468},
-            {name = "Ultra",        label = "Ultra (1K/s)",         rate = 1000},
-            {name = "Ultra Plus",   label = "Ultra Plus (2K/s)",    rate = 2000},
-            {name = "Overlord",     label = "Overlord (4K/s)",      rate = 4000},
-            {name = "Overlord Max", label = "Overlord Max (8K/s)",  rate = 8000},
-            {name = "Custom",       label = "Custom (Typed)",       rate = nil},
+            {name = "Default",      label = "Default",      rate = 468},
+            {name = "Ultra",        label = "Ultra",        rate = 1000},
+            {name = "Ultra Plus",   label = "Ultra Plus",   rate = 2000},
+            {name = "Overlord",     label = "Overlord",     rate = 4000},
+            {name = "Overlord Max", label = "Overlord Max", rate = 8000},
+            {name = "Custom",       label = "Custom",       rate = nil},
         }
         local REP_GROUP = {"AutoRep", "AIFastRep", "FastRep"}
         local function onRepChanged()
@@ -18899,7 +19214,7 @@ local UIBuilders = {}
         local OverlordToggleBtn = UILib.new("TextButton", {
             Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
             BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0,
-            Text = "⚡ Overlord Mode: Default (468/s)  v", TextColor3 = Theme.CyberCyan,
+            Text = "⚡ Overlord Mode: Default  v", TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
         UILib.corner(OverlordToggleBtn, UDim.new(0, 7))
@@ -18989,11 +19304,11 @@ local UIBuilders = {}
             refreshOverlordUI()
         end)
 
-        createToggle(P, "Strength", "Anti-Lag Popups & VFX Shield", "RepAntiLag", nil, function(on)
+        createToggle(P, "Strength", "Anti-Lag Popups & VFX", "RepAntiLag", nil, function(on)
             Perf.syncRepPopupShield()
             if on then task.defer(Perf.sweepRepPopups) end
         end)
-        createToggle(P, "Strength", "🛡️ Ping Protection (<300ms Resume)", "RepPingGuard", nil, function()
+        createToggle(P, "Strength", "🛡️ Ping Protection", "RepPingGuard", nil, function()
             Runtime.SessionTokens.rep += 1
             Core.forceKillAllRepWorkers()
             Runtime.RepGateOpen = (Config.AutoRep or Config.AIFastRep or Config.FastRep)
@@ -19159,8 +19474,8 @@ local UIBuilders = {}
 
     function UIBuilders.Kills(P, ctx)
         local UI = ctx.UI
-        local createStatusLabel, createSmallBtn, createToggle, createSlider =
-            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.createSlider
+        local createStatusLabel, createSmallBtn, createToggle, createSlider, nextOrder =
+            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.createSlider, ctx.nextOrder
         UI.punStatus  = createStatusLabel(P, "Status: Inactive", Theme.Red, true, 10)
         UI.punRuntime = createStatusLabel(P, "Runtime: 0d 0h 0m 0s | Player Kills: 0", Theme.Text, false, 9)
         UI.punValLine = createStatusLabel(P, "Punches: 0 | Rate: 0/s | Safe Friends/Clan: 0", Theme.Text, false, 9)
@@ -19170,7 +19485,7 @@ local UIBuilders = {}
         end)
 
         local function anyCombatActive()
-            return Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.AutoKillBoss
+            return Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.TargetPlayerEnabled or Config.AutoKillBoss
         end
 
         local function onPunchChanged()
@@ -19191,12 +19506,26 @@ local UIBuilders = {}
         createToggle(P, "Kills", "Lock Position", "FreezeCharacter", nil, function(on)
             CharPhysics.applyFreeze(on)
         end)
-        local pvpExclusive = {"AutoKillAllPlayers", "BringEnemyHitbox", "KillAuraEnabled"}
-        createToggle(P, "Kills", "Auto Kill All Players (Hitbox Bring · Safe Friends & Clan)", "AutoKillAllPlayers", pvpExclusive, function(on)
+        createToggle(P, "Kills", "Ignore Friends", "IgnoreFriends", nil, function(on)
+            if on then
+                Combat.PvP.refreshSocialCaches()
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= Player and Combat.PvP.isProtected(plr) and plr.Character then
+                        Combat.PvP.restoreSingleEnemyChar(plr.Character)
+                    end
+                end
+            else
+                Combat.PvP.protectedCount = 0
+                Combat.PvP.protectedFriends = 0
+                Combat.PvP.protectedClans = 0
+            end
+        end)
+        local pvpExclusive = {"AutoKillAllPlayers", "BringEnemyHitbox", "KillAuraEnabled", "TargetPlayerEnabled"}
+        createToggle(P, "Kills", "Auto Kill All Players", "AutoKillAllPlayers", pvpExclusive, function(on)
             Runtime.SessionTokens.pun += 1
             if on then
                 Telemetry.punStartTime = M.clock()
-                Combat.PvP.refreshSocialCaches()
+                if Config.IgnoreFriends then Combat.PvP.refreshSocialCaches() end
                 Combat.PvP.pvpPunchAcc = 1.0
             else
                 if not Config.BringEnemyHitbox then
@@ -19210,9 +19539,9 @@ local UIBuilders = {}
                 end
             end
         end)
-        createToggle(P, "Kills", "Bring Enemy Hitbox (Manual · No Auto Punch/Equip)", "BringEnemyHitbox", pvpExclusive, function(on)
+        createToggle(P, "Kills", "Bring Enemy Hitbox", "BringEnemyHitbox", pvpExclusive, function(on)
             if on then
-                Combat.PvP.refreshSocialCaches()
+                if Config.IgnoreFriends then Combat.PvP.refreshSocialCaches() end
             else
                 Combat.PvP.unbindManualTool()
                 if not Config.AutoKillAllPlayers then
@@ -19221,11 +19550,11 @@ local UIBuilders = {}
                 end
             end
         end)
-        createToggle(P, "Kills", "Kill Aura (Blink TP + Safe Friends & Clan)", "KillAuraEnabled", pvpExclusive, function(on)
+        createToggle(P, "Kills", "Kill Aura", "KillAuraEnabled", pvpExclusive, function(on)
             Runtime.SessionTokens.pun += 1
             if on then
                 Telemetry.punStartTime = M.clock()
-                Combat.PvP.refreshSocialCaches()
+                if Config.IgnoreFriends then Combat.PvP.refreshSocialCaches() end
                 Combat.PvP.pvpPunchAcc = 1.0
                 Combat.PvP.updateAuraVisual(M.clock())
             else
@@ -19251,6 +19580,205 @@ local UIBuilders = {}
                 Combat.PvP.previewUntil = nowS + 1.2
             end
             Combat.PvP.updateAuraVisual(nowS)
+        end)
+
+        -- Inline Target Player Selection Button + Typeable Drawer (NO extra popup/tab!)
+        local targetDrawerOpen = false
+        local TargetSelectBtn = UILib.new("TextButton", {
+            Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
+            BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0,
+            Text = "🎯 Select Target: None  v", TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
+        }, P)
+        UILib.corner(TargetSelectBtn, UDim.new(0, 7))
+        UILib.attachRGBLightning(TargetSelectBtn, 1.35, 0.30, 0.04, 210, "Kills").isActive = true
+        UILib.attachPressSpring(TargetSelectBtn)
+
+        local TargetDrawerFrame = UILib.new("Frame", {
+            Size = UDim2.new(1, -6, 0, 144),
+            BackgroundColor3 = Theme.BgGlass, BackgroundTransparency = Runtime.UI.HasBgImage and 0.42 or 0,
+            BorderSizePixel = 0, Visible = false, LayoutOrder = nextOrder(), ZIndex = 4,
+        }, P)
+        UILib.corner(TargetDrawerFrame, UDim.new(0, 7))
+        UILib.stroke(TargetDrawerFrame, Theme.CyberCyan, 1, 0.45)
+
+        local TargetSearchRow = UILib.new("Frame", {
+            Size = UDim2.new(1, -10, 0, 22), Position = UDim2.fromOffset(5, 5),
+            BackgroundTransparency = 1, ZIndex = 5,
+        }, TargetDrawerFrame)
+        local TargetNameBox = UILib.new("TextBox", {
+            Size = UDim2.new(1, -28, 1, 0), Position = UDim2.fromScale(0, 0),
+            BackgroundColor3 = Theme.Bg, Text = tostring(Config.TargetPlayerName or ""),
+            PlaceholderText = "Type player name...", PlaceholderColor3 = Theme.Muted,
+            TextColor3 = Theme.Text, Font = Enum.Font.GothamSemibold, TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 6,
+        }, TargetSearchRow)
+        UILib.corner(TargetNameBox, UDim.new(0, 5))
+        local targetBoxStroke = UILib.stroke(TargetNameBox, Theme.Stroke, 1)
+        UILib.new("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 4)}, TargetNameBox)
+
+        local TargetRefreshBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, -24, 0, 0),
+            BackgroundColor3 = Color3.fromRGB(36, 26, 58), Text = "↻",
+            TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 12, ZIndex = 6,
+        }, TargetSearchRow)
+        UILib.corner(TargetRefreshBtn, UDim.new(0, 5))
+        UILib.stroke(TargetRefreshBtn, Theme.Stroke, 1)
+        UILib.attachPressSpring(TargetRefreshBtn)
+
+        local TargetPlrScroll = UILib.new("ScrollingFrame", {
+            Size = UDim2.new(1, -10, 1, -34), Position = UDim2.fromOffset(5, 31),
+            BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+            ScrollBarImageColor3 = Theme.SakuraPink, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.new(), ZIndex = 5,
+        }, TargetDrawerFrame)
+        UILib.new("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder}, TargetPlrScroll)
+        UILib.new("UIPadding", {PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 4), PaddingTop = UDim.new(0, 1), PaddingBottom = UDim.new(0, 2)}, TargetPlrScroll)
+
+        local targetRowRefs = {}
+        local function refreshTargetHeaderText()
+            local curPlr = Combat.PvP.resolveTargetPlayer()
+            local labelName = (curPlr and curPlr.Name) or (tostring(Config.TargetPlayerName or "") ~= "" and tostring(Config.TargetPlayerName) or "None")
+            TargetSelectBtn.Text = M.fmtStr("🎯 Select Target: %s  %s", labelName, targetDrawerOpen and "^" or "v")
+            for _, item in ipairs(targetRowRefs) do
+                local isSel = (curPlr ~= nil and item.plr == curPlr)
+                item.row.BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(24, 18, 38)
+                item.stroke.Color = isSel and Theme.CyberCyan or Theme.Stroke
+                item.nameLbl.TextColor3 = isSel and Theme.Text or Theme.SakuraSoft
+                item.markLbl.Text = isSel and "✓" or ""
+            end
+        end
+
+        local function rebuildTargetPlayerRows()
+            for _, ch in ipairs(TargetPlrScroll:GetChildren()) do
+                if ch:IsA("GuiObject") then ch:Destroy() end
+            end
+            targetRowRefs = {}
+            local q = tostring(TargetNameBox.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+            local list = {}
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= Player then
+                    local dn = (plr.DisplayName or plr.Name):lower()
+                    local un = plr.Name:lower()
+                    if q == "" or dn:find(q, 1, true) or un:find(q, 1, true) then
+                        list[#list + 1] = plr
+                    end
+                end
+            end
+            table.sort(list, function(a, b) return a.Name:lower() < b.Name:lower() end)
+
+            if #list == 0 then
+                UILib.new("TextLabel", {
+                    Size = UDim2.new(1, -2, 0, 24), BackgroundTransparency = 1,
+                    Text = (q == "") and "No other players in server" or "No match",
+                    TextColor3 = Theme.Muted, Font = Enum.Font.GothamSemibold, TextSize = 9, ZIndex = 6,
+                }, TargetPlrScroll)
+            else
+                for idx, plr in ipairs(list) do
+                    local row = UILib.new("TextButton", {
+                        Size = UDim2.new(1, -2, 0, 26), BackgroundColor3 = Color3.fromRGB(24, 18, 38),
+                        Text = "", AutoButtonColor = false, LayoutOrder = idx, ZIndex = 6,
+                    }, TargetPlrScroll)
+                    UILib.corner(row, UDim.new(0, 5))
+                    local rst = UILib.stroke(row, Theme.Stroke, 1)
+                    UILib.attachPressSpring(row)
+
+                    local av = UILib.new("ImageLabel", {
+                        Size = UDim2.fromOffset(20, 20), Position = UDim2.fromOffset(4, 3),
+                        BackgroundColor3 = Color3.fromRGB(16, 14, 24), ScaleType = Enum.ScaleType.Crop,
+                        Image = M.fmtStr("rbxthumb://type=AvatarHeadShot&id=%d&w=48&h=48", plr.UserId), ZIndex = 7,
+                    }, row)
+                    UILib.corner(av, UDim.new(0, 4))
+
+                    local dName = (plr.DisplayName and plr.DisplayName ~= "") and plr.DisplayName or plr.Name
+                    local disp = (dName ~= plr.Name) and M.fmtStr("%s (@%s)", dName, plr.Name) or plr.Name
+                    local nLbl = UILib.new("TextLabel", {
+                        Size = UDim2.new(1, -50, 1, 0), Position = UDim2.fromOffset(28, 0), BackgroundTransparency = 1,
+                        Text = disp, TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 9,
+                        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7,
+                    }, row)
+                    local mLbl = UILib.new("TextLabel", {
+                        Size = UDim2.fromOffset(18, 26), Position = UDim2.new(1, -20, 0, 0), BackgroundTransparency = 1,
+                        Text = "", TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 7,
+                    }, row)
+
+                    targetRowRefs[#targetRowRefs + 1] = {plr = plr, row = row, stroke = rst, nameLbl = nLbl, markLbl = mLbl}
+                    row.MouseButton1Click:Connect(function()
+                        Core.playMeowSFX()
+                        Combat.PvP.setTargetPlayer(plr)
+                        TargetNameBox.Text = plr.Name
+                        refreshTargetHeaderText()
+                    end)
+                end
+            end
+            refreshTargetHeaderText()
+        end
+
+        TargetSelectBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            targetDrawerOpen = not targetDrawerOpen
+            TargetDrawerFrame.Visible = targetDrawerOpen
+            if targetDrawerOpen then rebuildTargetPlayerRows() else refreshTargetHeaderText() end
+        end)
+        TargetRefreshBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            TargetNameBox.Text = ""
+            rebuildTargetPlayerRows()
+        end)
+        TargetNameBox.Focused:Connect(function()
+            TweenService:Create(targetBoxStroke, TweenInfo.new(0.14), {Color = Theme.CyberCyan}):Play()
+        end)
+        TargetNameBox:GetPropertyChangedSignal("Text"):Connect(function()
+            if targetDrawerOpen then rebuildTargetPlayerRows() end
+        end)
+        TargetNameBox.FocusLost:Connect(function()
+            TweenService:Create(targetBoxStroke, TweenInfo.new(0.14), {Color = Theme.Stroke}):Play()
+            local typed = tostring(TargetNameBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            if typed == "" then
+                Combat.PvP.setTargetPlayer(nil)
+            else
+                local matched = Combat.PvP.findPlayerByQuery(typed)
+                if matched then
+                    Combat.PvP.setTargetPlayer(matched)
+                    TargetNameBox.Text = matched.Name
+                else
+                    Combat.PvP.targetPlayerObj = nil
+                    Config.TargetPlayerName = typed
+                end
+            end
+            if targetDrawerOpen then rebuildTargetPlayerRows() else refreshTargetHeaderText() end
+        end)
+        Core.track(Players.PlayerAdded:Connect(function()
+            if targetDrawerOpen then task.defer(rebuildTargetPlayerRows) end
+        end))
+        Core.track(Players.PlayerRemoving:Connect(function()
+            if targetDrawerOpen then task.defer(rebuildTargetPlayerRows) else task.defer(refreshTargetHeaderText) end
+        end))
+
+        createToggle(P, "Kills", "Target Player", "TargetPlayerEnabled", pvpExclusive, function(on)
+            Runtime.SessionTokens.pun += 1
+            if on then
+                Telemetry.punStartTime = M.clock()
+                Combat.PvP.targetArrived = false
+                Combat.PvP.targetEngagedHum = nil
+                Combat.PvP.targetNextPunchAt = 0
+                if not Combat.PvP.resolveTargetPlayer() then
+                    targetDrawerOpen = true
+                    TargetDrawerFrame.Visible = true
+                    rebuildTargetPlayerRows()
+                end
+            else
+                Combat.PvP.targetAttacking = false
+                Combat.PvP.targetArrived = false
+                Combat.PvP.targetEngagedHum = nil
+                Combat.PvP.targetNextPunchAt = 0
+                Combat.PvP.activeEnemyCount = 0
+                if not anyCombatActive() then
+                    for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
+                    Combat.restorePunchTool()
+                    Combat.restoreJoints()
+                end
+            end
         end)
     end
 
@@ -19392,8 +19920,8 @@ local UIBuilders = {}
             end
         end
 
-        buildBossCategorySection(1, "🏖️ Beach Bosses (Multi-Select · Runs With Event Bosses)", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
-        buildBossCategorySection(3, "🎄 Christmas Event (Multi-Select · Wanderer + Keys = #1 Priority)", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
+        buildBossCategorySection(1, "🏖️ Beach Bosses", Theme.CyberCyan, BossEngine.BEACH_OPTIONS, "beach")
+        buildBossCategorySection(3, "🎄 Christmas Event", Theme.Green, BossEngine.CHRISTMAS_OPTIONS, "christmas")
         refreshBossChoiceHighlights()
 
         SelectorToggleBtn.MouseButton1Click:Connect(function()
@@ -19467,12 +19995,12 @@ local UIBuilders = {}
     function UIBuilders.Reward(P, ctx)
         local UI = ctx.UI
         local createStatusLabel, createToggle, nextOrder = ctx.createStatusLabel, ctx.createToggle, ctx.nextOrder
-        UI.rewStatusLine = createStatusLabel(P, "Status: Idle | Collected: 0 (Remote-Only)", Theme.CyberCyan, true, 10)
+        UI.rewStatusLine = createStatusLabel(P, "Status: Idle | Collected: 0", Theme.CyberCyan, true, 10)
         UI.rewLastLine   = createStatusLabel(P, "Last Claimed: None | Spins Left: --", Theme.Text, false, 9)
         UI.spinStatLine  = createStatusLabel(P, "Spins Completed: 0 | Last Wheel Prize: None", Theme.SakuraSoft, false, 9)
-        UI.eggStatLine   = createStatusLabel(P, "Protein Eggs: x0 | Gift Status: Idle", Theme.Green, false, 9)
+        UI.eggStatLine   = createStatusLabel(P, "Protein Eggs: x0 | Gift: Idle", Theme.Green, false, 9)
 
-        createToggle(P, "Reward", "Auto Collect Quest, Daily & Time Played Reward", "AutoCollectRewards", nil, function(on)
+        createToggle(P, "Reward", "Auto Collect Rewards", "AutoCollectRewards", nil, function(on)
             Runtime.SessionTokens.rew += 1
             RewardEngine.questPassBusy = false
             RewardEngine.giftPassBusy = false
@@ -19503,7 +20031,7 @@ local UIBuilders = {}
         -- Gift Protein Eggs Button (Opens 2-Half Split Popup: Left = Server Players · Right = Protein Egg & Exact Amount 1..Inf)
         local GiftEggsOpenBtn = UILib.new("TextButton", {
             Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(24, 48, 78),
-            Text = "🥚 Gift Protein Eggs (Select Player & Exact Amount)", TextColor3 = Theme.CyberCyan,
+            Text = "🥚 Gift Protein Eggs", TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
         UILib.corner(GiftEggsOpenBtn, UDim.new(0, 7))
@@ -19531,7 +20059,7 @@ local UIBuilders = {}
         UILib.corner(TopBar, UDim.new(0, 11))
         UILib.new("TextLabel", {
             Size = UDim2.new(1, -138, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1,
-            Text = "🥚 GIFT!  —  Protein Egg (x2 Strength · 30 Min)", TextColor3 = Theme.Yellow,
+            Text = "🥚 Gift Protein Eggs", TextColor3 = Theme.Yellow,
             Font = Enum.Font.GothamBold, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 53,
         }, TopBar)
         local ModalOwnedPill = UILib.new("TextLabel", {
@@ -19606,7 +20134,7 @@ local UIBuilders = {}
 
         local SelectedPlrLbl = UILib.new("TextLabel", {
             Size = UDim2.new(1, -12, 0, 16), Position = UDim2.fromOffset(6, 24), BackgroundTransparency = 1,
-            Text = "Target: None (Click a player on left)", TextColor3 = Theme.SakuraSoft,
+            Text = "Target: None", TextColor3 = Theme.SakuraSoft,
             Font = Enum.Font.GothamSemibold, TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 53,
         }, RightHalf)
 
@@ -19627,7 +20155,7 @@ local UIBuilders = {}
         }, EggCard)
         UILib.new("TextLabel", {
             Size = UDim2.new(1, -58, 0, 14), Position = UDim2.fromOffset(54, 23), BackgroundTransparency = 1,
-            Text = "x2 Strength (30 Min) · Exact Count", TextColor3 = Theme.CyberCyan,
+            Text = "Protein Egg", TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamSemibold, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 54,
         }, EggCard)
         local EggCardInvLbl = UILib.new("TextLabel", {
@@ -19639,7 +20167,7 @@ local UIBuilders = {}
         -- Exact Amount Input (1 to Inf)
         UILib.new("TextLabel", {
             Size = UDim2.new(1, -14, 0, 14), Position = UDim2.fromOffset(7, 106), BackgroundTransparency = 1,
-            Text = "Amount of Protein Eggs (1 - Inf):", TextColor3 = Theme.Muted,
+            Text = "Amount (1 - Inf)", TextColor3 = Theme.Muted,
             Font = Enum.Font.GothamBold, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 53,
         }, RightHalf)
 
@@ -19675,7 +20203,7 @@ local UIBuilders = {}
             local wFrac = 1 / #presets
             local pb = UILib.new("TextButton", {
                 Size = UDim2.new(wFrac, -3, 1, 0), Position = UDim2.new((idx - 1) * wFrac, 1, 0, 0),
-                BackgroundColor3 = Color3.fromRGB(28, 22, 46), Text = (pTxt == "Inf") and "Inf (All)" or ("x" .. pTxt),
+                BackgroundColor3 = Color3.fromRGB(28, 22, 46), Text = (pTxt == "Inf") and "Inf" or ("x" .. pTxt),
                 TextColor3 = (pTxt == "Inf") and Theme.Yellow or Theme.Text,
                 Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 54,
             }, PresetRow)
@@ -19693,7 +20221,7 @@ local UIBuilders = {}
 
         local GiftModalStatus = UILib.new("TextLabel", {
             Size = UDim2.new(1, -14, 0, 32), Position = UDim2.fromOffset(7, 178), BackgroundTransparency = 1,
-            Text = "Pick a player on the left, enter amount, and click Gift!", TextColor3 = Theme.Muted,
+            Text = "Ready", TextColor3 = Theme.Muted,
             Font = Enum.Font.GothamSemibold, TextSize = 8, TextWrapped = true, ZIndex = 53,
         }, RightHalf)
 
@@ -19731,15 +20259,15 @@ local UIBuilders = {}
                 item.row.BackgroundColor3 = isSel and Color3.fromRGB(58, 44, 18) or Color3.fromRGB(22, 18, 34)
                 item.stroke.Color = isSel and Theme.Yellow or Theme.Stroke
                 item.stroke.Thickness = isSel and 1.6 or 1.0
-                item.badge.BackgroundColor3 = isSel and Color3.fromRGB(38, 165, 82) or Color3.fromRGB(40, 32, 62)
-                item.badge.Text = isSel and "Selected" or "Pick"
+                item.badge.BackgroundColor3 = isSel and Color3.fromRGB(44, 185, 92) or Color3.fromRGB(36, 152, 78)
+                item.badge.Text = "Gift!"
             end
             if selectedGiftPlr then
                 local dName = (selectedGiftPlr.DisplayName and selectedGiftPlr.DisplayName ~= "") and selectedGiftPlr.DisplayName or selectedGiftPlr.Name
                 SelectedPlrLbl.Text = M.fmtStr("Target: %s (@%s)", dName, selectedGiftPlr.Name)
                 SelectedPlrLbl.TextColor3 = Theme.Yellow
             else
-                SelectedPlrLbl.Text = "Target: None (Click a player on left)"
+                SelectedPlrLbl.Text = "Target: None"
                 SelectedPlrLbl.TextColor3 = Theme.SakuraSoft
             end
         end
@@ -19797,12 +20325,14 @@ local UIBuilders = {}
                         TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 55,
                     }, row)
 
-                    local pickBadge = UILib.new("TextLabel", {
-                        Size = UDim2.fromOffset(46, 18), Position = UDim2.new(1, -50, 0.5, -9),
-                        BackgroundColor3 = Color3.fromRGB(40, 32, 62), Text = "Pick",
-                        TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 8, ZIndex = 55,
+                    local pickBadge = UILib.new("TextButton", {
+                        Size = UDim2.fromOffset(46, 20), Position = UDim2.new(1, -50, 0.5, -10),
+                        BackgroundColor3 = Color3.fromRGB(36, 152, 78), Text = "Gift!",
+                        TextColor3 = Theme.Text, Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 56,
                     }, row)
                     UILib.corner(pickBadge, UDim.new(0, 5))
+                    UILib.stroke(pickBadge, Theme.Green, 1.0, 0.25)
+                    UILib.attachPressSpring(pickBadge)
 
                     plrRowRefs[#plrRowRefs + 1] = {plr = plr, row = row, stroke = rst, badge = pickBadge}
                     row.MouseButton1Click:Connect(function()
@@ -19810,6 +20340,13 @@ local UIBuilders = {}
                         Core.playMeowSFX()
                         selectedGiftPlr = plr
                         updateSelectedPlrVisuals()
+                    end)
+                    pickBadge.MouseButton1Click:Connect(function()
+                        if GiftEggEngine.gifting then return end
+                        Core.playMeowSFX()
+                        selectedGiftPlr = plr
+                        updateSelectedPlrVisuals()
+                        if UI.triggerOneClickGift then UI.triggerOneClickGift() end
                     end)
                 end
             end
@@ -19850,8 +20387,7 @@ local UIBuilders = {}
         ModalCloseBtn.MouseButton1Click:Connect(closeGiftModal)
         GiftCancelBtn.MouseButton1Click:Connect(closeGiftModal)
 
-        GiftProceedBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
+        local function triggerOneClickGift()
             if GiftEggEngine.gifting then
                 GiftEggEngine.stop()
                 GiftProceedBtn.BackgroundColor3 = Color3.fromRGB(36, 152, 78)
@@ -19860,7 +20396,7 @@ local UIBuilders = {}
             end
             local numV, dispV = GiftEggEngine.parseGiftAmount(AmtBox.Text)
             if not numV then
-                GiftModalStatus.Text = "⚠️ Invalid amount! Type a number (1 - Inf)."
+                GiftModalStatus.Text = "⚠️ Enter a valid amount (1 - Inf)."
                 GiftModalStatus.TextColor3 = Theme.Yellow
                 return
             end
@@ -19869,7 +20405,7 @@ local UIBuilders = {}
             AmtBox.Text = dispV
 
             if not (selectedGiftPlr and selectedGiftPlr.Parent) then
-                GiftModalStatus.Text = "⚠️ Please select a player from the left list first!"
+                GiftModalStatus.Text = "⚠️ Select a player first!"
                 GiftModalStatus.TextColor3 = Theme.Yellow
                 return
             end
@@ -19891,6 +20427,11 @@ local UIBuilders = {}
                 GiftProceedBtn.BackgroundColor3 = Color3.fromRGB(36, 152, 78)
                 GiftProceedBtn.Text = "🎁 Gift!"
             end
+        end
+        UI.triggerOneClickGift = triggerOneClickGift
+        GiftProceedBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            triggerOneClickGift()
         end)
     end
 
@@ -19898,7 +20439,7 @@ local UIBuilders = {}
         local createStatusLabel, createSmallBtn, createToggle, createSlider, nextOrder =
             ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.createSlider, ctx.nextOrder
 
-        createStatusLabel(P, "Client Avatar Visuals (Korblox & Headless)", Theme.CyberCyan, true, 9)
+        createStatusLabel(P, "Avatar Visuals", Theme.CyberCyan, true, 9)
         createToggle(P, "Visual", "Korblox Right Leg", "KorbloxRight", nil, function(on)
             if on then if Player.Character then Visuals.applyKorblox(Player.Character) end
             else Visuals.removeKorblox(Player.Character) end
@@ -19909,7 +20450,7 @@ local UIBuilders = {}
         end)
 
         -- Enhanced Studio Lighting Suite (Ambient Light & Volumetric Sun Rays)
-        createStatusLabel(P, "Enhanced Lighting (Ambient Light & Volumetric Sun Rays)", Theme.SakuraSoft, true, 9)
+        createStatusLabel(P, "Lighting", Theme.SakuraSoft, true, 9)
         createSmallBtn(P, "Reset Lighting", Theme.Red, Visuals.resetLighting)
 
         local function makePresetStrip(presets, cfgKey, maxPerRow, onPick)
@@ -19957,7 +20498,7 @@ local UIBuilders = {}
             return refresh
         end
 
-        createToggle(P, "Visual", "💡 Ambient Light (Unified Shader Grade)", "AmbientLightEnabled", nil, function(on)
+        createToggle(P, "Visual", "💡 Ambient Light", "AmbientLightEnabled", nil, function(on)
             Visuals.applyAmbientLight(on)
         end)
         local ambBrS, ambDiffS, ambConS, ambSatS, ambExpS, ambShS
@@ -19995,7 +20536,7 @@ local UIBuilders = {}
             return M.fmtStr("%.2f", v)
         end, function() if Config.AmbientLightEnabled then Visuals.applyAmbientLight(true) end end, 0.02)
 
-        createToggle(P, "Visual", "☀️ Sun Rays (Volumetric God-Rays + Sky Sync)", "SunRaysEnabled", nil, function(on)
+        createToggle(P, "Visual", "☀️ Sun Rays", "SunRaysEnabled", nil, function(on)
             Visuals.applySunRays(on)
         end)
         local srIntS, srSprS, srClkS, srLatS, srSzS, srGlrS
@@ -20020,7 +20561,7 @@ local UIBuilders = {}
         srSprS = createSlider(P, "Visual", "Sun Ray Spread", "SunRaysSpread", 0.0, 1.0, function(v)
             return M.fmtStr("%.2f", v)
         end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 0.02)
-        srClkS = createSlider(P, "Visual", "Sun Time (0 = Map Time)", "SunRaysClockTime", 0.0, 24.0, function(v)
+        srClkS = createSlider(P, "Visual", "Sun Time", "SunRaysClockTime", 0.0, 24.0, function(v)
             return (v <= 0.01) and "Map" or M.fmtStr("%.2fh", v)
         end, function() if Config.SunRaysEnabled then Visuals.applySunRays(true) end end, 0.1)
         srLatS = createSlider(P, "Visual", "Sun Direction / Latitude", "SunRaysGeoLat", -60, 60, function(v)
@@ -20046,26 +20587,25 @@ local UIBuilders = {}
         UI.miscMemLine    = createStatusLabel(P, "RAM: -- MB (Phys -- MB) | Lua: -- MB | Freed: +0 KB", Theme.Text, false, 9)
         UI.miscHwLine     = createStatusLabel(P, "CPU Rate: 100% (4C·2W) | Slice: 0.1/1.4ms | Cap: 240 | Zero-Freeze", Theme.Yellow, false, 8)
 
-        createToggle(P, "Perf Stats", "⚡ Zero-Freeze Script Optimizer", "ScriptZeroLag", nil, Perf.setScriptZeroLag)
+        createToggle(P, "Perf Stats", "⚡ Zero-Freeze Optimizer", "ScriptZeroLag", nil, Perf.setScriptZeroLag)
         createToggle(P, "Perf Stats", "🧠 AI Performance Mode", "AIPerfMode", nil, Perf.setAIPerfMode)
         createToggle(P, "Perf Stats", "🥔 FPS Booster", "FPSBoost", nil, Perf.setFPSBoost)
         createToggle(P, "Perf Stats", "🖥️ Disable 3D Rendering", "Disable3DRender", nil, Perf.setDisable3DRender)
-        createToggle(P, "Perf Stats", "🌫️ Remove Fog & Atmosphere", "RemoveFog", nil, Perf.setRemoveFog)
+        createToggle(P, "Perf Stats", "🌫️ Remove Fog", "RemoveFog", nil, Perf.setRemoveFog)
         createToggle(P, "Perf Stats", "📡 Ping Booster", "PingBoost", nil, Perf.setPingBoost)
-        createNumberInput(P, "FPS Cap (0/Inf = Uncap)", "FPSCap", 0, 10000, true, function() Perf.applyCycleSettings() end)
-        createNumberInput(P, "Cycle Rate (CPU Slice %)", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
+        createNumberInput(P, "FPS Cap", "FPSCap", 0, 10000, true, function() Perf.applyCycleSettings() end)
+        createNumberInput(P, "Cycle Rate", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
     end
 
     function UIBuilders.Misc(P, ctx)
         local createStatusLabel, createToggle, createNumberInput = ctx.createStatusLabel, ctx.createToggle, ctx.createNumberInput
-        createStatusLabel(P, "Character Protection, Physics, Movement & Size Overrides", Theme.CyberCyan, false, 9)
-        createToggle(P, "Misc", "🛡️ Anti-Ragdoll & No Block-Launch", "AntiRagdoll", nil, function(on)
+        createToggle(P, "Misc", "🛡️ Anti-Ragdoll", "AntiRagdoll", nil, function(on)
             CharPhysics.applyAntiRagdoll(on)
         end)
-        createToggle(P, "Misc", "🛡️ Anti-Fling (Collision + Velocity Shield)", "AntiFling", nil, function(on)
+        createToggle(P, "Misc", "🛡️ Anti-Fling", "AntiFling", nil, function(on)
             CharPhysics.setAntiFling(on)
         end)
-        createToggle(P, "Misc", "✈️ Fly (With NoClip)", "FlyEnabled", nil, function(on) if not on then CharPhysics.destroyFly() end end)
+        createToggle(P, "Misc", "✈️ Fly", "FlyEnabled", nil, function(on) if not on then CharPhysics.destroyFly() end end)
         createNumberInput(P, "Fly Speed", "FlySpeed", 0, nil, true)
         createToggle(P, "Misc", "Walk on Water", "WalkOnWater", nil, CharPhysics.setWalkOnWater)
         createToggle(P, "Misc", "Walk Speed", "WalkSpeedEnabled", nil, CharPhysics.applyWalkSpeed)
@@ -20083,13 +20623,13 @@ local UIBuilders = {}
             ctx.UI, ctx.createStatusLabel, ctx.createToggle, ctx.nextOrder
         UI.setCopyLabel = createStatusLabel(P, "Copy Target: " .. Remotes.copyProfile, Theme.CyberCyan, false, 9)
         UI.setSecLabel  = createStatusLabel(P, M.fmtStr("AI Scanner v6: %s (Risk %d%% · %d Threat(s))", ThreatScanner.lastAdvisory or "SAFE TO FARM", ThreatScanner.lastRiskScore or 0, #(ThreatScanner.liveThreats or {})), (#(ThreatScanner.liveThreats or {}) > 0) and Theme.ThreatRed or Theme.Green, true, 9)
-        UI.setAfkLabel  = createStatusLabel(P, Config.AntiAFK and "Anti-AFK: ACTIVE (Protected · 0 kicks blocked)" or "Anti-AFK: OFF (Idle kick unprotected)", Config.AntiAFK and Theme.Green or Theme.Yellow, true, 9)
+        UI.setAfkLabel  = createStatusLabel(P, Config.AntiAFK and "Anti-AFK: ON | Blocked: 0" or "Anti-AFK: OFF", Config.AntiAFK and Theme.Green or Theme.Yellow, true, 9)
 
         createToggle(P, "Settings", "🛡️ Anti-AFK", "AntiAFK", nil, function(on)
             if UI.setAfkLabel then
                 UI.setAfkLabel.Text = on
-                    and M.fmtStr("Anti-AFK: ACTIVE (Protected · %d kicks blocked)", Runtime.antiAfkBlocked)
-                    or "Anti-AFK: OFF (Idle kick unprotected)"
+                    and M.fmtStr("Anti-AFK: ON | Blocked: %d", Runtime.antiAfkBlocked)
+                    or "Anti-AFK: OFF"
                 UI.setAfkLabel.TextColor3 = on and Theme.Green or Theme.Yellow
             end
         end)
@@ -20266,7 +20806,7 @@ local UIBuilders = {}
 
         UILib.new("TextLabel", {
             Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(10, 8), BackgroundTransparency = 1,
-            Text = "🌐 Server Hop — Choose Server Type", TextColor3 = Theme.Text,
+            Text = "🌐 Server Hop", TextColor3 = Theme.Text,
             Font = Enum.Font.GothamBold, TextSize = 12, ZIndex = 52,
         }, HopCard)
 
@@ -20283,10 +20823,10 @@ local UIBuilders = {}
         UILib.new("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, HopOptBox)
 
         local HOP_MODES = {
-            {id = "lowest_ping",            label = "⚡ Lowest Ping Server Possible"},
-            {id = "lowest_players",         label = "👤 Lowest Players (Public Only)"},
-            {id = "high_players_good_ping", label = "🔥 High Players + Good Ping"},
-            {id = "random",                 label = "🎲 Completely Random Server"},
+            {id = "lowest_ping",            label = "⚡ Lowest Ping"},
+            {id = "lowest_players",         label = "👤 Lowest Players"},
+            {id = "high_players_good_ping", label = "🔥 High Players"},
+            {id = "random",                 label = "🎲 Random Server"},
         }
         local selectedHopMode = nil
         local hopInFlight = false
@@ -21625,13 +22165,16 @@ local function startLoops()
 
         function HudUpdaters.Kills(UI, now, hudDt)
             local pvp = Combat.PvP
-            local anyKillMode = Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled
+            local anyKillMode = Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.TargetPlayerEnabled
             local smoothPunchRate = Telemetry.sampleRate(Telemetry.punchTracker, hudDt, anyKillMode)
             local punEl = M.max(0.01, now - Telemetry.punStartTime)
             local rInt = M.floor(smoothPunchRate + 0.5)
             HudSmooth.punches = anyKillMode and smoothNum(HudSmooth.punches, Telemetry.punchesTotal, hudDt, 16, true) or Telemetry.punchesTotal
             if UI.punStatus then
-                if Config.KillAuraEnabled then
+                if Config.TargetPlayerEnabled then
+                    local stCol = (pvp and pvp.targetAttacking) and Theme.HeaderAccent or Theme.CyberCyan
+                    setLbl(UI.punStatus, M.fmtStr("Status: %s", pvp and pvp.statusText or "Target Player"), stCol)
+                elseif Config.KillAuraEnabled then
                     local stCol = (pvp and pvp.auraAttacking) and Theme.HeaderAccent or Theme.Green
                     setLbl(UI.punStatus, M.fmtStr("Status: %s | %s/s", pvp and pvp.statusText or "Kill Aura", Core.fmtExactInt(rInt)), stCol)
                 elseif Config.AutoKillAllPlayers then
@@ -21755,7 +22298,7 @@ local function startLoops()
                 end)
             end
             local activeRew = Config.AutoCollectRewards or Config.AutoSpinReward
-            setLbl(UI.rewStatusLine, M.fmtStr("Status: %s | Collected: %d (Remote-Only)", activeRew and "Active (Gated)" or "Idle", RewardEngine.collectedCount), activeRew and Theme.Green or Theme.CyberCyan)
+            setLbl(UI.rewStatusLine, M.fmtStr("Status: %s | Collected: %d", activeRew and "Active" or "Idle", RewardEngine.collectedCount), activeRew and Theme.Green or Theme.CyberCyan)
             setLbl(UI.rewLastLine, M.fmtStr("Last Claimed: %s | Spins Left: %s",
                 RewardEngine.lastRewardLabel, RewardEngine.spinsLeftCached ~= nil and tostring(RewardEngine.spinsLeftCached) or "--"))
             setLbl(UI.spinStatLine, M.fmtStr("Spins Completed: %d | Last Wheel Prize: %s", RewardEngine.spinsCompleted, RewardEngine.lastSpinLabel))
@@ -21803,8 +22346,8 @@ local function startLoops()
                     (ltCount > 0) and Theme.ThreatRed or Theme.Green)
             end
             local tTxt = Config.AntiAFK
-                and M.fmtStr("Anti-AFK: ACTIVE (Protected · %d kicks blocked)", Runtime.antiAfkBlocked)
-                or "Anti-AFK: OFF (Idle kick unprotected)"
+                and M.fmtStr("Anti-AFK: ON | Blocked: %d", Runtime.antiAfkBlocked)
+                or "Anti-AFK: OFF"
             setLbl(UI.setAfkLabel, tTxt, Config.AntiAFK and Theme.Green or Theme.Yellow)
         end
 
@@ -21818,13 +22361,13 @@ local function startLoops()
             if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
             if Config.AntiFling then CharPhysics.stepAntiFling() end
             if Config.AutoKillBoss then BossEngine.maintainHold(stepDt) end
-            if (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled) and not Config.AutoKillBoss then
+            if (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled or Config.TargetPlayerEnabled) and not Config.AutoKillBoss then
                 Combat.PvP.stepPhysics(stepDt)
             end
-            if CharPhysics.freezeEnabled and not Config.AutoKillBoss and not (Combat.PvP and Combat.PvP.auraAttacking) then
+            if CharPhysics.freezeEnabled and not Config.AutoKillBoss and not (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) then
                 CharPhysics.stepFreeze()
             end
-            if Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and Combat.PvP.auraAttacking) or Config.AutoKillBoss or Combat.swingProgress < 1 then
+            if Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) or Config.AutoKillBoss or Combat.swingProgress < 1 then
                 Combat.stepKinematics(stepDt)
             end
         end))
@@ -22206,10 +22749,10 @@ local function startLoops()
                 if Config.AutoRebirth or Config.RebirthTargetEnabled or Telemetry.rebCooldownLeft > 0 then
                     stepRebirthEngine()
                 end
-                if (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or next(Combat.PvP.pulledBackup) ~= nil))) then
+                if (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled or Config.TargetPlayerEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking or next(Combat.PvP.pulledBackup) ~= nil))) then
                     Combat.PvP.step(dt)
                 end
-                if Config.AutoKillBoss or (Config.AutoPunch and not (Combat.PvP and (Combat.PvP.auraAttacking or (Config.AutoKillAllPlayers and (Combat.PvP.activeEnemyCount or 0) > 0)))) then
+                if Config.AutoKillBoss or (Config.AutoPunch and not Config.TargetPlayerEnabled and not (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking or (Config.AutoKillAllPlayers and (Combat.PvP.activeEnemyCount or 0) > 0)))) then
                     stepPunchEngine(dt)
                 end
 
