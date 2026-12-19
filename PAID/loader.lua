@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v66 - Settings Server Hop Popup [4 Modes: Lowest Ping / Lowest Public Players / High Players+Good Ping / Random] + Integrated Reload Script w/ AI Scanner + Clean Perf Stats + Strict Single-Instance Lock) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v68 - Zero-Ping-Spike Fast Punch [Clean Single-Hand Pacing + Ping Guard + Low-Bandwidth Touch] + Normal-Size Hands on Beach Boss [No Hand Resize] + Kills Engine & 4-Mode Server Hop) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & 5 Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
@@ -543,6 +543,7 @@ local DefaultConfig = {
     AutoPunch = false,
     FreezeCharacter = false,
     AutoKillAllPlayers = false,
+    BringEnemyHitbox = false,
     KillAuraEnabled = false,
     KillAuraRangePct = 35,
 
@@ -5137,7 +5138,6 @@ local BossEngine = {
     noClipChar = nil,
     noClipConn = nil,
     hitboxBackup = setmetatable({}, {__mode = "k"}),
-    playerHandBackup = setmetatable({}, {__mode = "k"}),
     expandedHitboxModel = nil,
     cachedHbParts = {},
     cachedHbSize = nil,
@@ -7186,6 +7186,7 @@ local BossEngine = {
         end
     end
 
+    local pvpTouchCursor = 0
     function Combat.executeStrike(isRightHand, touchCount, skipAnim, focusBoss, pvpTargetList)
         local char = Player.Character
         if not char then return false end
@@ -7198,7 +7199,6 @@ local BossEngine = {
         if not (hum and hum.Health > 0 and root) then return false end
 
         local handArg = isRightHand and "rightHand" or "leftHand"
-        local otherHandArg = isRightHand and "leftHand" or "rightHand"
         if Remotes.lastScan < 0 then Remotes.refresh(false) end
         if not (cachedDirectMe and cachedDirectMe.Parent == Player) then
             local dm = Player:FindFirstChild("muscleEvent")
@@ -7214,8 +7214,8 @@ local BossEngine = {
                 if tool.Parent ~= char then pcall(function() tool.Parent = char end) end
             end
             local now = M.clock()
-            -- Zero-cooldown real punch activation (0.04s on AutoPunch/Wanderer -> server active punch hitbox stays open nonstop!)
-            local actCd = (not focusBoss or (focusBoss and focusBoss.isWanderer == true)) and 0.04 or 0.07
+            -- Low-ping tool keep-alive: avoid duplicate RemoteEvent spam when muscleEvent is already firing!
+            local actCd = m and (focusBoss and 0.16 or 0.24) or 0.09
             if now - lastActivate >= actCd then
                 lastActivate = now
                 pcall(tool.Activate, tool)
@@ -7224,69 +7224,57 @@ local BossEngine = {
                         if rem and rem.Parent and (rem == tool or rem:IsDescendantOf(tool)) then
                             if rem:IsA("RemoteFunction") then task.spawn(pcall, rem.InvokeServer, rem)
                             else pcall(rem.FireServer, rem) end
+                            break
                         end
                     end
                 end
             end
         end
         if not skipAnim then
-            triggerVisualSwing(char, hum, tool, focusBoss and 190 or 200)
+            triggerVisualSwing(char, hum, tool, focusBoss and 150 or 140)
         end
 
-        -- Dual-hand real server punch fire (rightHand + leftHand) for AutoPunch, Wanderer, and Real Bosses!
-        local dualStrike = (not focusBoss) or (focusBoss.hasDamageHitbox == true) or (focusBoss.isWanderer == true)
+        -- Clean single-hand alternating punch fire (1 RemoteEvent per strike — ZERO Fast-Rep style packet flood!)
         if m then
             if m:IsA("RemoteFunction") then
                 if Combat.rfInFlight[m] == nil then
                     Combat.rfInFlight[m] = true
                     task.spawn(function()
                         pcall(m.InvokeServer, m, "punch", handArg)
-                        if dualStrike then
-                            pcall(m.InvokeServer, m, "punch", otherHandArg)
-                        end
                         Combat.rfInFlight[m] = nil
                     end)
                 end
             else
                 pcall(m.FireServer, m, "punch", handArg)
-                if dualStrike then
-                    pcall(m.FireServer, m, "punch", otherHandArg)
-                end
             end
-        end
-        if #Remotes.punchRemotes > 0 then
-            for i = 1, M.min(#Remotes.punchRemotes, 2) do
-                local prem = Remotes.punchRemotes[i]
-                if prem and prem.Parent and prem ~= m then
-                    if prem:IsA("RemoteFunction") then
-                        if Combat.rfInFlight[prem] == nil then
-                            Combat.rfInFlight[prem] = true
-                            task.spawn(function()
-                                pcall(prem.InvokeServer, prem, handArg)
-                                if dualStrike then pcall(prem.InvokeServer, prem, otherHandArg) end
-                                Combat.rfInFlight[prem] = nil
-                            end)
-                        end
-                    else
-                        pcall(prem.FireServer, prem, handArg)
-                        if dualStrike then pcall(prem.FireServer, prem, otherHandArg) end
+        elseif #Remotes.punchRemotes > 0 then
+            local prem = Remotes.punchRemotes[1]
+            if prem and prem.Parent then
+                if prem:IsA("RemoteFunction") then
+                    if Combat.rfInFlight[prem] == nil then
+                        Combat.rfInFlight[prem] = true
+                        task.spawn(function()
+                            pcall(prem.InvokeServer, prem, handArg)
+                            Combat.rfInFlight[prem] = nil
+                        end)
                     end
+                else
+                    pcall(prem.FireServer, prem, handArg)
                 end
             end
         end
         if focusBoss and #Remotes.combatRemotes > 0 then
-            for _, crem in ipairs(Remotes.combatRemotes) do
-                if crem and crem.Parent then
-                    if crem:IsA("RemoteFunction") then
-                        if Combat.rfInFlight[crem] == nil then
-                            Combat.rfInFlight[crem] = true
-                            task.spawn(function()
-                                pcall(crem.InvokeServer, crem, focusBoss.model)
-                                Combat.rfInFlight[crem] = nil
-                            end)
-                        end
-                    else pcall(crem.FireServer, crem, focusBoss.model) end
-                end
+            local crem = Remotes.combatRemotes[1]
+            if crem and crem.Parent then
+                if crem:IsA("RemoteFunction") then
+                    if Combat.rfInFlight[crem] == nil then
+                        Combat.rfInFlight[crem] = true
+                        task.spawn(function()
+                            pcall(crem.InvokeServer, crem, focusBoss.model)
+                            Combat.rfInFlight[crem] = nil
+                        end)
+                    end
+                else pcall(crem.FireServer, crem, focusBoss.model) end
             end
         end
 
@@ -7302,10 +7290,17 @@ local BossEngine = {
             local limb = isRightHand and rightLimb or leftLimb
             local hitter = limb or root
             if hitter and hitter:IsA("BasePart") then
+                local function touchOnce(tgtP)
+                    if tgtP and tgtP.Parent then
+                        pcall(firetouchinterest, hitter, tgtP, 0)
+                        pcall(firetouchinterest, hitter, tgtP, 1)
+                    end
+                end
+
                 local bObj = focusBoss or Combat.bossTargets[1]
                 local bInReach = false
                 if bObj and bObj.model and bObj.model.Parent then
-                    local reachLim = focusBoss and M.max(420, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 260) or 35
+                    local reachLim = focusBoss and M.max(420, (bObj.bodyStats and bObj.bodyStats.maxSpan or 30) + 260) or 28
                     local dmgHb = bObj.hitParts and bObj.hitParts[1]
                     if dmgHb and dmgHb.Parent and (dmgHb.Position - root.Position).Magnitude <= reachLim then
                         bInReach = true
@@ -7315,113 +7310,38 @@ local BossEngine = {
                         bInReach = true
                     end
                 end
-                if bInReach and bObj and bObj.model and bObj.model.Parent then
-                    if (tonumber(bObj.hp) or 1) > 0 then
-                        local hitParts = bObj.hitParts
-                        local pCount = #hitParts
-                        if pCount > 0 then
-                            local isXmasFocus = focusBoss and (focusBoss.category == "christmas")
-                            local handlePart = (tool and tool.Parent == char) and tool:FindFirstChild("Handle") or nil
-                            local otherHand = isRightHand and leftLimb or rightLimb
-                            if isXmasFocus then
-                                -- Christmas Bosses: clean, non-cancelling pulseTouch on primary BossDamageHitbox + Head/HRP
-                                local maxTouches = M.min(pCount, 3)
-                                local function pulseTouch(a, b)
-                                    if a and b and a.Parent and b.Parent then
-                                        pcall(firetouchinterest, a, b, 0)
-                                        pcall(firetouchinterest, a, b, 1)
-                                        pcall(firetouchinterest, b, a, 0)
-                                        pcall(firetouchinterest, b, a, 1)
-                                    end
-                                end
-                                for ti = 1, maxTouches do
-                                    local tgt = hitParts[ti]
-                                    if tgt and tgt.Parent then
-                                        pulseTouch(tgt, hitter)
-                                        if otherHand and otherHand ~= hitter then pulseTouch(tgt, otherHand) end
-                                        if handlePart and handlePart:IsA("BasePart") and handlePart ~= hitter then pulseTouch(tgt, handlePart) end
-                                        if ti == 1 and root and root ~= hitter then pulseTouch(tgt, root) end
-                                    end
-                                end
-                            else
-                                -- Regular / Beach Bosses: exact untouched v48 firetouchinterest logic
-                                local maxTouches = focusBoss and M.min(pCount, 10) or 1
-                                local touchedPairs = {}
-                                local function beginTouch(a, b)
-                                    if a and b and a.Parent and b.Parent then
-                                        pcall(firetouchinterest, a, b, 0)
-                                        pcall(firetouchinterest, b, a, 0)
-                                        touchedPairs[#touchedPairs + 1] = a
-                                        touchedPairs[#touchedPairs + 1] = b
-                                    end
-                                end
-                                for ti = 1, maxTouches do
-                                    local tgt = hitParts[ti]
-                                    if tgt and tgt.Parent then
-                                        beginTouch(tgt, hitter)
-                                        if focusBoss then
-                                            if otherHand and otherHand ~= hitter then beginTouch(tgt, otherHand) end
-                                            if root and root ~= hitter then beginTouch(tgt, root) end
-                                            if handlePart and handlePart:IsA("BasePart") and handlePart ~= hitter then beginTouch(tgt, handlePart) end
-                                        end
-                                    end
-                                end
-                                if #touchedPairs > 0 then
-                                    task.delay(0.03, function()
-                                        for idx = 1, #touchedPairs, 2 do
-                                            local a, b = touchedPairs[idx], touchedPairs[idx + 1]
-                                            if a and b and a.Parent and b.Parent then
-                                                pcall(firetouchinterest, a, b, 1)
-                                                pcall(firetouchinterest, b, a, 1)
-                                            end
-                                        end
-                                    end)
-                                end
-                            end
+                if bInReach and bObj and bObj.model and bObj.model.Parent and (tonumber(bObj.hp) or 1) > 0 then
+                    local hitParts = bObj.hitParts
+                    local pCount = #hitParts
+                    if pCount > 0 then
+                        -- Clean low-bandwidth boss touch: active hand -> top 2 primary hitboxes (BossDamageHitbox first!)
+                        local maxTouches = focusBoss and M.min(pCount, 2) or 1
+                        for ti = 1, maxTouches do
+                            touchOnce(hitParts[ti])
                         end
                     end
                 end
+
                 if not focusBoss then
-                    local handleP = (tool and tool.Parent == char) and tool:FindFirstChild("Handle") or nil
-                    local otherH = isRightHand and leftLimb or rightLimb
-                    local function touchReal(tgtP)
-                        if not (tgtP and tgtP.Parent) then return end
-                        pcall(firetouchinterest, hitter, tgtP, 0)
-                        pcall(firetouchinterest, tgtP, hitter, 0)
-                        pcall(firetouchinterest, hitter, tgtP, 1)
-                        pcall(firetouchinterest, tgtP, hitter, 1)
-                        if otherH and otherH ~= hitter and otherH.Parent then
-                            pcall(firetouchinterest, otherH, tgtP, 0)
-                            pcall(firetouchinterest, tgtP, otherH, 0)
-                            pcall(firetouchinterest, otherH, tgtP, 1)
-                            pcall(firetouchinterest, tgtP, otherH, 1)
-                        end
-                        if handleP and handleP:IsA("BasePart") and handleP.Parent then
-                            pcall(firetouchinterest, handleP, tgtP, 0)
-                            pcall(firetouchinterest, tgtP, handleP, 0)
-                            pcall(firetouchinterest, handleP, tgtP, 1)
-                            pcall(firetouchinterest, tgtP, handleP, 1)
-                        end
+                    -- Closest rock within 20 studs (1 touch pair instead of multi-limb spam)
+                    local rock = Combat.rockTargets[1]
+                    if rock and rock.part and rock.part.Parent and (rock.part.Position - root.Position).Magnitude <= 20 then
+                        touchOnce(rock.part)
                     end
-                    -- Real damage on ALL nearby rocks within 24 studs
-                    for ri = 1, M.min(#Combat.rockTargets, 2) do
-                        local rock = Combat.rockTargets[ri]
-                        if rock and rock.part and rock.part.Parent and (rock.part.Position - root.Position).Magnitude <= 24 then
-                            touchReal(rock.part)
-                        end
-                    end
-                    -- Real damage on verified enemy targets (pvpTargetList strictly excludes friends & clan members!)
+                    -- Verified enemy players: round-robin up to 3 enemies per strike on HumanoidRootPart ONLY (keeps ping flat!)
                     local pList = pvpTargetList or Combat.playerTargets
-                    local maxPlrHits = pvpTargetList and M.min(#pList, 10) or M.min(#pList, 6)
-                    local maxReachPlr = pvpTargetList and 28 or 24
-                    for pi = 1, maxPlrHits do
-                        local plrTgt = pList[pi]
-                        if plrTgt and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
-                            local skipProt = (not pvpTargetList) and (Config.AutoKillAllPlayers or Config.KillAuraEnabled) and Combat.PvP and plrTgt.plr and Combat.PvP.isProtected(plrTgt.plr)
-                            if (not skipProt) and (plrTgt.part.Position - root.Position).Magnitude <= maxReachPlr then
-                                touchReal(plrTgt.part)
-                                if plrTgt.torso and plrTgt.torso.Parent then touchReal(plrTgt.torso) end
-                                if plrTgt.head and plrTgt.head.Parent then touchReal(plrTgt.head) end
+                    local nPlr = #pList
+                    if nPlr > 0 then
+                        local maxReachPlr = pvpTargetList and 24 or 18
+                        local budget = M.min(nPlr, 3)
+                        for k = 1, budget do
+                            pvpTouchCursor = (pvpTouchCursor % nPlr) + 1
+                            local plrTgt = pList[pvpTouchCursor]
+                            if plrTgt and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
+                                local skipProt = (not pvpTargetList) and (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled) and Combat.PvP and plrTgt.plr and Combat.PvP.isProtected(plrTgt.plr)
+                                if (not skipProt) and (plrTgt.part.Position - root.Position).Magnitude <= maxReachPlr then
+                                    touchOnce(plrTgt.part)
+                                end
                             end
                         end
                     end
@@ -8730,53 +8650,8 @@ local BossEngine = {
         end)
     end
 
-    local function restorePlayerPunchHands()
-        for limb, orig in pairs(BossEngine.playerHandBackup) do
-            pcall(function()
-                if limb and limb.Parent then
-                    limb.Size = orig.Size
-                    limb.CanCollide = orig.CanCollide
-                    limb.Massless = orig.Massless
-                    if orig.CanTouch ~= nil then limb.CanTouch = orig.CanTouch end
-                    if orig.CanQuery ~= nil then limb.CanQuery = orig.CanQuery end
-                end
-            end)
-            BossEngine.playerHandBackup[limb] = nil
-        end
-    end
-
-    local function enforcePlayerPunchHands()
-        local char = Player.Character
-        if not char then return end
-        local handSz = Vector3.new(12, 12, 12)
-        for _, lName in ipairs({"RightHand", "LeftHand", "Right Arm", "Left Arm"}) do
-            local lp = char:FindFirstChild(lName)
-            if lp and lp:IsA("BasePart") then
-                if BossEngine.playerHandBackup[lp] == nil then
-                    BossEngine.playerHandBackup[lp] = {
-                        Size = lp.Size,
-                        CanCollide = lp.CanCollide,
-                        Massless = lp.Massless,
-                        CanTouch = lp.CanTouch,
-                        CanQuery = lp.CanQuery,
-                    }
-                end
-                if lp.Size ~= handSz or lp.CanCollide or not lp.CanTouch or not lp.CanQuery then
-                    pcall(function()
-                        lp.CanCollide = false
-                        lp.Massless = true
-                        lp.CanTouch = true
-                        lp.CanQuery = true
-                        lp.Size = handSz
-                    end)
-                end
-            end
-        end
-    end
-
     function BossEngine.restoreBossHitbox()
         destroyHeadHitboxIndicator()
-        restorePlayerPunchHands()
         for part, orig in pairs(BossEngine.hitboxBackup) do
             pcall(function()
                 if part and part.Parent then
@@ -8801,11 +8676,6 @@ local BossEngine = {
         if not (model and model.Parent) then return end
         local curT = now or M.clock()
         local isXmasCat = (target.category == "christmas")
-
-        -- Regular / Beach Boss: exact untouched v48 hitbox + player hand expansion!
-        if not isXmasCat then
-            enforcePlayerPunchHands()
-        end
 
         if BossEngine.expandedHitboxModel == model and #BossEngine.cachedHbParts > 0 then
             local tSz = BossEngine.cachedHbSize
@@ -8848,7 +8718,6 @@ local BossEngine = {
         end
 
         BossEngine.restoreBossHitbox()
-        if not isXmasCat then enforcePlayerPunchHands() end
         BossEngine.expandedHitboxModel = model
         suppressVfxOnBossModel(model)
         if isXmasCat then
@@ -9508,25 +9377,25 @@ local BossEngine = {
         if not (target and target.model and target.model.Parent) then return end
         if (tonumber(target.hp) or 0) <= 0 then return end
 
-        local pingHeadroom = 0
-        if Telemetry and Telemetry.livePing and Telemetry.baselinePing then
-            pingHeadroom = Telemetry.livePing - Telemetry.baselinePing
-        end
-        local lowFps = (Telemetry and (Telemetry.liveFrameMs or 16.6) > 20.0)
+        local liveP = (Telemetry and Telemetry.livePing) or 0
+        local pingDelta = liveP - ((Telemetry and Telemetry.baselinePing) or 65)
+        local lowFps = (Telemetry and (Telemetry.liveFrameMs or 16.6) > 22.0)
         local isWandBurst = (target.isWanderer == true)
-        -- High-DPS boss burst pacing: 28/sec on Gingerbread Wanderer, 18/sec on arena bosses!
-        local punchRate = isWandBurst
-            and ((lowFps or pingHeadroom > 95) and 18.0 or 28.0)
-            or ((lowFps or pingHeadroom > 95) and 12.0 or 18.0)
-        bossPunchAcc = M.min(bossPunchAcc + punchRate * M.min(dt, 0.05), isWandBurst and 2.5 or 2.0)
-        local maxPerFrame = isWandBurst and 2 or 1
-        local fired = 0
-        while bossPunchAcc >= 1.0 and fired < maxPerFrame do
+        -- Ping-safe Boss Punch pacing (16/s Wanderer, 12/s Arena Bosses; auto-scales down if ping rises)
+        local punchRate
+        if pingDelta > 110 or liveP > 300 then
+            punchRate = isWandBurst and 8.0 or 6.0
+        elseif lowFps or pingDelta > 45 or liveP > 180 then
+            punchRate = isWandBurst and 11.0 or 9.0
+        else
+            punchRate = isWandBurst and 16.0 or 12.0
+        end
+        bossPunchAcc = M.min(bossPunchAcc + punchRate * M.min(dt, 0.05), 1.5)
+        if bossPunchAcc >= 1.0 then
             bossPunchAcc -= 1.0
-            fired += 1
             bossHandRight = not bossHandRight
             BossEngine.dealtDamageToTracked = true
-            Combat.executeStrike(bossHandRight, 1, lowFps or (fired > 1), target)
+            Combat.executeStrike(bossHandRight, 1, lowFps, target)
             if Telemetry then
                 Telemetry.punchesTotal += 1
                 Telemetry.recordEvent(Telemetry.punchTracker, 1)
@@ -12183,30 +12052,43 @@ local BossEngine = {
 end)()
 
 ----------------------------------------------------------------
--- PvP Kills Engine (Combat.PvP):
---   * Strict Friends / Friend List & Clans Protection (fail-safe)
---   * Auto Kill All Players (brings enemy hitboxes right to user's fists + turbo real-damage punches)
---   * Kill Aura (0-100% range -> 0..200 studs, visible glowing circle at user's feet,
---     fast teleport to enemy in range -> kill -> instant teleport back to previous place)
+-- PvP Kills Engine v67 (Combat.PvP):
+--   * Accurate Friends / Friend List & Clans Shield (ZERO false-positive "Safe: 9"!)
+--   * Hitbox-Only Bring (moves ONLY enemy HumanoidRootPart hitbox in front of user
+--     with Motor6D Root.C0 inverse offset so the enemy's visible body stays away!)
+--   * Auto Kill All Players (Hitbox-Only Bring + Turbo Real-Damage Dual-Hand Punch)
+--   * Bring Enemy Hitbox (Hitbox-Only Bring, NO auto-punch, NO auto-equip — user decides!)
+--   * Fast Blink Kill Aura (visible neon circle on user's feet, instant blink behind
+--     enemy in circle -> rapid kill -> instant blink back to exact previous place!)
 ----------------------------------------------------------------
 ;(function()
     local PvP = {
         kills = 0,
         protectedCount = 0,
+        protectedFriends = 0,
+        protectedClans = 0,
         activeEnemyCount = 0,
         statusText = "Idle",
-        -- Friend & Clan caches
-        friendCache = {},          -- [userId] = true (friend) | false (verified non-friend)
-        friendChecking = {},       -- [userId] = true
+        -- Friend & Clan caches (pre-warmed on boot, rate-limit safe!)
+        friendSet = {},            -- [userId] = true (from GetFriendsAsync full friend list)
+        friendCheckRes = {},       -- [userId] = true | false (from IsFriendsWith)
+        friendFirstSeen = {},      -- [userId] = clock() (2.0s max pending fail-safe)
+        friendQueue = {},          -- staggered single-worker queue (zero HTTP 429 storm!)
+        friendQueuedMap = {},
+        friendWorkerRunning = false,
         friendsListLoaded = false,
         friendsListLoading = false,
         clanCache = {},            -- [userId] = { [clanKey] = true }
         lastClanRefreshT = -100,
-        -- Auto Kill All Players hitbox pull backups
+        -- Decoupled Hitbox-Only Bring records:
+        -- [eRoot] = {char, rootJoint, origC0, origSize, origCanCollide, origMassless, origCanTouch, realRootCF, lastFrontCF, selBox}
         pulledBackup = setmetatable({}, {__mode = "k"}),
-        pulledParts = {},
-        lastHitEnemies = setmetatable({}, {__mode = "k"}),  -- [hum] = lastAttackT
+        pulledEnemies = {},
+        lastHitEnemies = setmetatable({}, {__mode = "k"}),
         countedDead = setmetatable({}, {__mode = "k"}),
+        -- Passive manual-punch touch assist for Bring Enemy Hitbox (NEVER equips or auto-punches!)
+        manualToolRef = nil,
+        manualToolConn = nil,
         -- Kill Aura state
         MAX_AURA_STUDS = 200,
         auraAttacking = false,
@@ -12216,7 +12098,7 @@ end)()
         auraLastHp = 0,
         auraLastDmgT = 0,
         wasFrozenBeforeAura = false,
-        tempIgnore = setmetatable({}, {__mode = "k"}),      -- [plr] = untilT
+        tempIgnore = setmetatable({}, {__mode = "k"}),
         previewUntil = 0,
         -- Visible feet aura ring (28 neon segments + subtle ground disc in CurrentCamera)
         RING_SEGMENTS = 28,
@@ -12244,26 +12126,58 @@ end)()
         PvP.ringAng[i] = -am
     end
 
+    -- Strict Clan Name/Tag normalizer (REJECTS booleans, numbers, generic ranks, titles & empty strings!)
     local IGNORED_CLAN_VALS = {
-        [""] = true, none = true, ["nil"] = true, ["null"] = true, ["false"] = true, ["0"] = true,
-        ["-"] = true, ["n/a"] = true, noclan = true, ["no clan"] = true,
+        [""] = true, none = true, ["nil"] = true, ["null"] = true, ["false"] = true, ["true"] = true,
+        ["0"] = true, ["1"] = true, ["-"] = true, ["n/a"] = true, noclan = true, ["no clan"] = true,
+        ["default"] = true, ["guest"] = true, ["player"] = true, ["active"] = true, ["loaded"] = true,
+        ["member"] = true, ["leader"] = true, ["coleader"] = true, ["co-leader"] = true,
+        ["officer"] = true, ["recruit"] = true, ["elder"] = true, ["captain"] = true,
         vip = true, pro = true, mvp = true, owner = true, admin = true, mod = true, dev = true,
         staff = true, tester = true, creator = true, youtube = true, yt = true,
+        safe = true, brawl = true, king = true, top = true, legend = true, mythic = true,
     }
 
-    local function normClanKey(v)
-        if v == nil or v == false then return nil end
+    local function normClanKey(v, allowNumericId)
+        if v == nil or type(v) == "boolean" then return nil end
+        if type(v) == "number" then
+            if allowNumericId and v >= 10 then return "id:" .. tostring(M.floor(v)) end
+            return nil
+        end
         local s = tostring(v):gsub("<[^>]+>", " "):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-        if s == "" or #s > 40 or IGNORED_CLAN_VALS[s] then return nil end
-        if tonumber(s) and tonumber(s) <= 0 then return nil end
+        if s == "" or #s < 2 or #s > 36 or IGNORED_CLAN_VALS[s] then return nil end
+        local asNum = tonumber(s)
+        if asNum ~= nil then
+            if allowNumericId and asNum >= 10 then return "id:" .. tostring(M.floor(asNum)) end
+            return nil
+        end
+        if s:find("^lvl%s*%d") or s:find("^level%s*%d") or s:find("^rank%s*%d") or s:find("^#%d") then
+            return nil
+        end
         return s
     end
 
-    local function isClanKeyName(nl)
-        return (nl == "clan" or nl == "clanname" or nl == "clanid" or nl == "clantag"
-            or nl == "guild" or nl == "guildname" or nl == "guildid"
-            or nl == "crew" or nl == "crewname" or nl == "gang" or nl == "faction"
-            or nl == "club" or nl == "squad" or nl:find("clan", 1, true) ~= nil)
+    local CLAN_EXACT_KEYS = {
+        clan = true, clanname = true, clantag = true, clanid = true, currentclan = true, myclan = true,
+        guild = true, guildname = true, guildtag = true, guildid = true,
+        crew = true, crewname = true, crewtag = true, gang = true, faction = true, squad = true,
+    }
+    local CLAN_BAD_SUBSTR = {
+        "level", "lvl", "xp", "exp", "rank", "role", "kill", "point", "power",
+        "coin", "gem", "color", "count", "size", "max", "limit", "has", "in",
+        "is", "loaded", "join", "invite", "request", "setting", "notif", "time",
+        "cooldown", "bonus", "boost", "mult", "member",
+    }
+
+    local function isClanIdentityKey(nl)
+        if CLAN_EXACT_KEYS[nl] then return true, (nl == "clanid" or nl == "guildid") end
+        if not (nl:find("clan", 1, true) or nl:find("guild", 1, true) or nl:find("crew", 1, true)) then
+            return false, false
+        end
+        for i = 1, #CLAN_BAD_SUBSTR do
+            if nl:find(CLAN_BAD_SUBSTR[i], 1, true) then return false, false end
+        end
+        return (nl:find("name", 1, true) ~= nil or nl:find("tag", 1, true) ~= nil or nl:find("id", 1, true) ~= nil), (nl:find("id", 1, true) ~= nil)
     end
 
     function PvP.loadFullFriendListAsync()
@@ -12279,7 +12193,9 @@ end)()
                             if okC and type(page) == "table" then
                                 for _, item in ipairs(page) do
                                     if type(item) == "table" and tonumber(item.Id) then
-                                        PvP.friendCache[tonumber(item.Id)] = true
+                                        local fid = tonumber(item.Id)
+                                        PvP.friendSet[fid] = true
+                                        PvP.friendCheckRes[fid] = true
                                     end
                                 end
                             end
@@ -12295,72 +12211,112 @@ end)()
         end)
     end
 
+    local function runFriendCheckWorker()
+        if PvP.friendWorkerRunning then return end
+        PvP.friendWorkerRunning = true
+        task.spawn(function()
+            while #PvP.friendQueue > 0 do
+                local uid = table.remove(PvP.friendQueue, 1)
+                PvP.friendQueuedMap[uid] = nil
+                if uid and PvP.friendCheckRes[uid] == nil and PvP.friendSet[uid] ~= true then
+                    local ok, res = pcall(Player.IsFriendsWith, Player, uid)
+                    if ok and type(res) == "boolean" then
+                        PvP.friendCheckRes[uid] = res
+                        if res then PvP.friendSet[uid] = true end
+                    else
+                        task.wait(0.35)
+                        local ok2, res2 = pcall(Player.IsFriendsWith, Player, uid)
+                        if ok2 and type(res2) == "boolean" then
+                            PvP.friendCheckRes[uid] = res2
+                            if res2 then PvP.friendSet[uid] = true end
+                        end
+                    end
+                    task.wait(0.06) -- Staggered so Roblox NEVER returns HTTP 429!
+                end
+            end
+            PvP.friendWorkerRunning = false
+        end)
+    end
+
     function PvP.queueFriendCheck(plr)
         if not plr or plr == Player then return end
         local uid = plr.UserId
         if not uid or uid <= 0 then return end
-        if PvP.friendCache[uid] ~= nil or PvP.friendChecking[uid] then return end
-        PvP.friendChecking[uid] = true
-        task.spawn(function()
-            local ok, res = pcall(Player.IsFriendsWith, Player, uid)
-            if ok and type(res) == "boolean" then
-                PvP.friendCache[uid] = res
-            else
-                -- Retry once after short delay; while unknown, player stays protected!
-                task.wait(1.0)
-                local ok2, res2 = pcall(Player.IsFriendsWith, Player, uid)
-                if ok2 and type(res2) == "boolean" then
-                    PvP.friendCache[uid] = res2
-                end
-            end
-            PvP.friendChecking[uid] = nil
-        end)
+        if PvP.friendSet[uid] == true or PvP.friendCheckRes[uid] ~= nil or PvP.friendQueuedMap[uid] then return end
+        if not PvP.friendFirstSeen[uid] then PvP.friendFirstSeen[uid] = M.clock() end
+        PvP.friendQueuedMap[uid] = true
+        PvP.friendQueue[#PvP.friendQueue + 1] = uid
+        runFriendCheckWorker()
     end
 
     function PvP.isFriend(plr)
         if not plr or plr == Player then return true end
         local uid = plr.UserId
         if not uid or uid <= 0 then return false end
-        local cached = PvP.friendCache[uid]
-        if cached == true then return true end
-        if cached == false then return false end
-        -- Fail-safe: while async friend check is in flight, NEVER kill this player!
+        if PvP.friendSet[uid] == true or PvP.friendCheckRes[uid] == true then return true end
+        if PvP.friendCheckRes[uid] == false then return false end
+        -- If GetFriendsAsync already loaded the user's complete friend list, anyone not in friendSet is NOT a friend!
+        if PvP.friendsListLoaded then return false end
         PvP.queueFriendCheck(plr)
-        return true
+        -- Short 2.0s pending protection window while check runs; NEVER locks out PvP permanently if API fails!
+        local firstT = PvP.friendFirstSeen[uid] or M.clock()
+        if (M.clock() - firstT) < 2.0 then
+            return true
+        end
+        return false
+    end
+
+    local function extractLeadingBracketTag(txt)
+        if type(txt) ~= "string" or txt == "" then return nil end
+        local plain = txt:gsub("<[^>]+>", " "):gsub("^%s+", "")
+        local tag = plain:match("^%[([%w_%-]+)%]%s+%S")
+        if tag and #tag >= 2 and #tag <= 20 then
+            return normClanKey(tag, false)
+        end
+        return nil
     end
 
     local function readPlayerClanSet(plr)
         local set = {}
         if not (plr and plr.Parent) then return set end
-        local function addKey(raw)
-            local k = normClanKey(raw)
+        local function addKey(raw, allowNum)
+            local k = normClanKey(raw, allowNum)
             if k then set[k] = true end
         end
-        -- 1. Attributes on Player
+        -- 1. Strict clan identity attributes on Player
         for ak, av in pairs(plr:GetAttributes()) do
-            if isClanKeyName(tostring(ak):lower()) then addKey(av) end
+            local okK, allowNum = isClanIdentityKey(tostring(ak):lower())
+            if okK then addKey(av, allowNum) end
         end
-        -- 2. Direct children & standard data folders on Player
+        -- 2. Direct children & standard data folders on Player (strict identity keys ONLY!)
         local boxes = {plr}
         for _, fn in ipairs({"Data", "Stats", "PlayerData", "leaderstats", "HiddenStats", "Profile", "ClanData", "Clan", "Clans", "Info"}) do
             local f = plr:FindFirstChild(fn)
             if f then boxes[#boxes + 1] = f end
         end
         for _, box in ipairs(boxes) do
-            if box:IsA("ValueBase") and isClanKeyName(box.Name:lower()) then
-                local okV, val = pcall(function() return box.Value end)
-                if okV then addKey(typeof(val) == "Instance" and val.Name or val) end
+            if box:IsA("ValueBase") then
+                local okK, allowNum = isClanIdentityKey(box.Name:lower())
+                if okK then
+                    local okV, val = pcall(function() return box.Value end)
+                    if okV then addKey(typeof(val) == "Instance" and val.Name or val, allowNum) end
+                end
             else
+                local boxLow = box.Name:lower()
+                local isClanBox = (boxLow == "clan" or boxLow == "clandata" or boxLow == "clans")
                 for _, ch in ipairs(box:GetChildren()) do
-                    local cl = ch.Name:lower()
-                    if ch:IsA("ValueBase") and (isClanKeyName(cl) or box.Name:lower():find("clan", 1, true)) then
-                        local okV, val = pcall(function() return ch.Value end)
-                        if okV then addKey(typeof(val) == "Instance" and val.Name or val) end
+                    if ch:IsA("ValueBase") then
+                        local cl = ch.Name:lower()
+                        local okK, allowNum = isClanIdentityKey(cl)
+                        if okK or (isClanBox and (cl == "name" or cl == "tag" or cl == "id" or cl == "value")) then
+                            local okV, val = pcall(function() return ch.Value end)
+                            if okV then addKey(typeof(val) == "Instance" and val.Name or val, allowNum or cl == "id") end
+                        end
                     end
                 end
             end
         end
-        -- 3. Overhead BillboardGui clan tag (e.g. "[AVTTT]" in Muscle Legends!) & DisplayName prefix
+        -- 3. Overhead BillboardGui clan tag (e.g. "[AVTTT] Username" in Muscle Legends) & DisplayName
         local char = plr.Character
         if char then
             for _, pName in ipairs({"Head", "HumanoidRootPart", "UpperTorso"}) do
@@ -12368,17 +12324,16 @@ end)()
                 if bp then
                     for _, d in ipairs(bp:GetDescendants()) do
                         if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" and d:FindFirstAncestorOfClass("BillboardGui") then
-                            local plain = d.Text:gsub("<[^>]+>", " ")
                             local dl = d.Name:lower()
-                            if dl:find("clan", 1, true) or dl:find("guild", 1, true) or dl:find("crew", 1, true) then
-                                local stripped = plain:gsub("^%s*%[?", ""):gsub("%]?%s*$", "")
-                                addKey(stripped)
+                            local isClanLbl = (dl:find("clan", 1, true) ~= nil or dl:find("guild", 1, true) ~= nil or dl:find("crew", 1, true) ~= nil)
+                                and not (dl:find("rank", 1, true) or dl:find("level", 1, true) or dl:find("role", 1, true))
+                            if isClanLbl then
+                                local stripped = d.Text:gsub("<[^>]+>", " "):gsub("^%s*%[?", ""):gsub("%]?%s*$", "")
+                                local k = normClanKey(stripped, false)
+                                if k then set["tag:" .. k] = true; set[k] = true end
                             else
-                                local brTag = plain:match("%[([%w_%-%s]+)%]")
-                                if brTag and #brTag >= 2 and #brTag <= 24 then
-                                    addKey("tag:" .. brTag)
-                                    addKey(brTag)
-                                end
+                                local br = extractLeadingBracketTag(d.Text)
+                                if br then set["tag:" .. br] = true; set[br] = true end
                             end
                         end
                     end
@@ -12386,15 +12341,17 @@ end)()
             end
             local hum = char:FindFirstChildOfClass("Humanoid")
             if hum and type(hum.DisplayName) == "string" then
-                local brTag = hum.DisplayName:match("%[([%w_%-%s]+)%]")
-                if brTag and #brTag >= 2 and #brTag <= 24 then
-                    addKey("tag:" .. brTag)
-                    addKey(brTag)
-                end
+                local br = extractLeadingBracketTag(hum.DisplayName)
+                if br then set["tag:" .. br] = true; set[br] = true end
             end
         end
         return set
     end
+
+    local SKIP_CLAN_FOLDER_NODES = {
+        config = true, settings = true, remotes = true, events = true, templates = true,
+        icons = true, badges = true, ranks = true, leaderboard = true, global = true, all = true,
+    }
 
     function PvP.refreshClanCache(force)
         local now = M.clock()
@@ -12407,25 +12364,29 @@ end)()
             plrByName[plr.Name:lower()] = plr.UserId
             plrByUid[tostring(plr.UserId)] = plr.UserId
         end
-        -- Also scan ReplicatedStorage / Workspace Clans folders so members of the same clan folder are ALWAYS linked!
+        -- Also scan ReplicatedStorage / Workspace Clans folders (members sub-folder or direct member entries ONLY!)
         for _, root in ipairs({ReplicatedStorage, workspace}) do
             for _, fn in ipairs({"Clans", "clans", "ClanData", "Guilds", "Crews"}) do
                 local cf = root:FindFirstChild(fn)
                 if cf then
                     for _, clanNode in ipairs(cf:GetChildren()) do
-                        local cKey = normClanKey("folder:" .. clanNode.Name)
-                        if cKey then
-                            for _, d in ipairs(clanNode:GetDescendants()) do
-                                local matchUid = plrByName[d.Name:lower()] or plrByUid[d.Name]
-                                if (not matchUid) and d:IsA("ValueBase") then
-                                    local okV, v = pcall(function() return d.Value end)
-                                    if okV and v ~= nil then
-                                        local vs = tostring(v)
-                                        matchUid = plrByName[vs:lower()] or plrByUid[vs]
+                        local cnLow = clanNode.Name:lower()
+                        if not SKIP_CLAN_FOLDER_NODES[cnLow] then
+                            local cKey = normClanKey(clanNode.Name, false)
+                            if cKey then
+                                local memberBox = clanNode:FindFirstChild("Members") or clanNode:FindFirstChild("members") or clanNode:FindFirstChild("Players") or clanNode
+                                for _, d in ipairs(memberBox:GetChildren()) do
+                                    local matchUid = plrByName[d.Name:lower()] or plrByUid[d.Name]
+                                    if (not matchUid) and d:IsA("ValueBase") then
+                                        local okV, v = pcall(function() return d.Value end)
+                                        if okV and v ~= nil and type(v) ~= "boolean" then
+                                            local vs = tostring(v)
+                                            matchUid = plrByName[vs:lower()] or plrByUid[vs]
+                                        end
                                     end
-                                end
-                                if matchUid and map[matchUid] then
-                                    map[matchUid][cKey] = true
+                                    if matchUid and map[matchUid] then
+                                        map[matchUid]["folder:" .. cKey] = true
+                                    end
                                 end
                             end
                         end
@@ -12448,11 +12409,15 @@ end)()
         return false
     end
 
+    function PvP.getProtectionReason(plr)
+        if not plr or plr == Player then return "self" end
+        if PvP.isFriend(plr) then return "friend" end
+        if PvP.isSameClan(plr) then return "clan" end
+        return nil
+    end
+
     function PvP.isProtected(plr)
-        if not plr or plr == Player then return true end
-        if PvP.isFriend(plr) then return true end
-        if PvP.isSameClan(plr) then return true end
-        return false
+        return PvP.getProtectionReason(plr) ~= nil
     end
 
     function PvP.refreshSocialCaches()
@@ -12462,6 +12427,11 @@ end)()
         end
         PvP.refreshClanCache(true)
     end
+
+    -- Pre-warm friend list & clan cache on startup so Kills features work on Frame 1!
+    task.defer(function()
+        PvP.refreshSocialCaches()
+    end)
 
     function PvP.getValidEnemyInfo(plr)
         if not (plr and plr.Parent and plr ~= Player) then return nil end
@@ -12495,63 +12465,192 @@ end)()
         end
     end
 
-    function PvP.restorePulledHitboxes()
-        for p, orig in pairs(PvP.pulledBackup) do
-            if p and p.Parent and p:IsA("BasePart") then
-                pcall(function()
-                    if orig.Size then p.Size = orig.Size end
-                    if orig.CanCollide ~= nil then p.CanCollide = orig.CanCollide end
-                    if orig.Massless ~= nil then p.Massless = orig.Massless end
-                end)
+    ----------------------------------------------------------------
+    -- Decoupled Hitbox-Only Bring (Brings ONLY Enemy HumanoidRootPart Hitbox;
+    -- Visible Enemy Character Body Stays At Its Real World Position via Root.C0!)
+    ----------------------------------------------------------------
+    local function findEnemyRootJoint(ch, eRoot)
+        if not (ch and eRoot) then return nil end
+        local lt = ch:FindFirstChild("LowerTorso")
+        local j = lt and lt:FindFirstChild("Root")
+        if j and j:IsA("Motor6D") and j.Part0 == eRoot then return j end
+        local r6j = eRoot:FindFirstChild("RootJoint")
+        if r6j and r6j:IsA("Motor6D") and r6j.Part0 == eRoot then return r6j end
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Part0 == eRoot and d.Part1 and d.Part1 ~= eRoot then
+                return d
             end
-            PvP.pulledBackup[p] = nil
         end
-        PvP.pulledParts = {}
+        return nil
+    end
+
+    local function restoreOneHitboxRec(eRoot, rec)
+        if not rec then return end
+        if rec.selBox then
+            pcall(rec.selBox.Destroy, rec.selBox)
+            rec.selBox = nil
+        end
+        if rec.rootJoint and rec.rootJoint.Parent and rec.origC0 then
+            pcall(function() rec.rootJoint.C0 = rec.origC0 end)
+        end
+        if eRoot and eRoot.Parent and eRoot:IsA("BasePart") then
+            pcall(function()
+                if rec.origSize then eRoot.Size = rec.origSize end
+                if rec.origCanCollide ~= nil then eRoot.CanCollide = rec.origCanCollide end
+                if rec.origMassless ~= nil then eRoot.Massless = rec.origMassless end
+                if rec.origCanTouch ~= nil then eRoot.CanTouch = rec.origCanTouch end
+                if rec.realRootCF then
+                    eRoot.AssemblyLinearVelocity = Vector3.zero
+                    eRoot.AssemblyAngularVelocity = Vector3.zero
+                    eRoot.CFrame = rec.realRootCF
+                end
+            end)
+        end
+    end
+
+    function PvP.restorePulledHitboxes()
+        for eRoot, rec in pairs(PvP.pulledBackup) do
+            restoreOneHitboxRec(eRoot, rec)
+            PvP.pulledBackup[eRoot] = nil
+        end
+        PvP.pulledEnemies = {}
     end
 
     function PvP.restoreSingleEnemyChar(ch)
         if not ch then return end
-        for p, orig in pairs(PvP.pulledBackup) do
-            if p and (not p.Parent or p:IsDescendantOf(ch)) then
-                if p.Parent and p:IsA("BasePart") then
-                    pcall(function()
-                        if orig.Size then p.Size = orig.Size end
-                        if orig.CanCollide ~= nil then p.CanCollide = orig.CanCollide end
-                        if orig.Massless ~= nil then p.Massless = orig.Massless end
-                    end)
-                end
-                PvP.pulledBackup[p] = nil
+        for eRoot, rec in pairs(PvP.pulledBackup) do
+            if (not eRoot) or (not eRoot.Parent) or rec.char == ch or (eRoot.Parent and eRoot:IsDescendantOf(ch)) then
+                restoreOneHitboxRec(eRoot, rec)
+                PvP.pulledBackup[eRoot] = nil
             end
         end
     end
 
-    function PvP.pullEnemyHitboxToUser(enemy, myRoot)
+    function PvP.pullEnemyHitboxOnly(enemy, myRoot)
         if not (enemy and enemy.part and enemy.part.Parent and myRoot and myRoot.Parent) then return end
         local eRoot = enemy.part
-        if not PvP.pulledBackup[eRoot] then
-            PvP.pulledBackup[eRoot] = {
-                Size = eRoot.Size,
-                CanCollide = eRoot.CanCollide,
-                Massless = eRoot.Massless,
+        local rec = PvP.pulledBackup[eRoot]
+        local frontCF = myRoot.CFrame * CFrame.new(0, 0, -2.8)
+
+        if not rec then
+            local rj = findEnemyRootJoint(enemy.char, eRoot)
+            local box = nil
+            local cam = workspace.CurrentCamera
+            if cam then
+                pcall(function()
+                    local sb = Instance.new("SelectionBox")
+                    sb.Name = Core.randomGuidName()
+                    sb.Adornee = eRoot
+                    sb.Color3 = Config.BringEnemyHitbox and Theme.CyberCyan or Theme.HeaderAccent
+                    sb.SurfaceColor3 = Config.BringEnemyHitbox and Theme.CyberCyan or Theme.HeaderAccent
+                    sb.LineThickness = 0.035
+                    sb.Transparency = 0.25
+                    sb.SurfaceTransparency = 0.86
+                    sb.Parent = cam
+                    box = sb
+                end)
+            end
+            rec = {
+                char = enemy.char,
+                rootJoint = rj,
+                origC0 = rj and rj.C0 or nil,
+                origSize = eRoot.Size,
+                origCanCollide = eRoot.CanCollide,
+                origMassless = eRoot.Massless,
+                origCanTouch = eRoot.CanTouch,
+                realRootCF = eRoot.CFrame,
+                lastFrontCF = frontCF,
+                selBox = box,
             }
+            PvP.pulledBackup[eRoot] = rec
+        else
+            -- If Roblox replicated a fresh enemy position from the server, update realRootCF so the visible body tracks smoothly!
+            if rec.lastFrontCF and (eRoot.Position - rec.lastFrontCF.Position).Magnitude > 0.40 then
+                rec.realRootCF = eRoot.CFrame
+            end
+            if rec.selBox and rec.selBox.Parent then
+                local wantCol = Config.BringEnemyHitbox and Theme.CyberCyan or Theme.HeaderAccent
+                if rec.selBox.Color3 ~= wantCol then
+                    rec.selBox.Color3 = wantCol
+                    rec.selBox.SurfaceColor3 = wantCol
+                end
+            end
         end
-        local frontCF = myRoot.CFrame * CFrame.new(0, 0, -2.5)
+
+        rec.lastFrontCF = frontCF
         pcall(function()
             eRoot.CanCollide = false
             eRoot.Massless = true
+            eRoot.CanTouch = true
             if eRoot.Size.X < 6.0 then eRoot.Size = Vector3.new(6.5, 6.5, 6.5) end
             eRoot.AssemblyLinearVelocity = Vector3.zero
             eRoot.AssemblyAngularVelocity = Vector3.zero
             eRoot.CFrame = frontCF
+            -- Inverse Motor6D C0 compensation: ONLY the hitbox (HumanoidRootPart) moves to frontCF;
+            -- the enemy player's entire visible body stays untouched at realRootCF!
+            if rec.rootJoint and rec.rootJoint.Parent and rec.origC0 and rec.realRootCF then
+                rec.rootJoint.C0 = frontCF:ToObjectSpace(rec.realRootCF) * rec.origC0
+            end
         end)
-        for _, p in ipairs({enemy.torso, enemy.head}) do
-            if p and p.Parent and p ~= eRoot and p:IsA("BasePart") then
-                if not PvP.pulledBackup[p] then
-                    PvP.pulledBackup[p] = {CanCollide = p.CanCollide, Massless = p.Massless}
-                end
-                if p.CanCollide then pcall(function() p.CanCollide = false; p.Massless = true end) end
+    end
+
+    ----------------------------------------------------------------
+    -- Passive Manual-Punch Assist for Bring Enemy Hitbox
+    -- NEVER equips any tool and NEVER auto-punches — only fires touch registration
+    -- on brought enemy hitboxes if & when the user themselves clicks/taps Punch!
+    ----------------------------------------------------------------
+    function PvP.unbindManualTool()
+        if PvP.manualToolConn then
+            pcall(function() PvP.manualToolConn:Disconnect() end)
+            PvP.manualToolConn = nil
+        end
+        PvP.manualToolRef = nil
+    end
+
+    function PvP.syncManualPunchAssist()
+        if not (Config.Active and Config.BringEnemyHitbox and not Config.AutoKillBoss) then
+            PvP.unbindManualTool()
+            return
+        end
+        local char = Player.Character
+        if not char then PvP.unbindManualTool(); return end
+        local equippedPunch = nil
+        for _, ch in ipairs(char:GetChildren()) do
+            if ch:IsA("Tool") and Remotes.isPunchToolName(ch.Name:lower()) then
+                equippedPunch = ch
+                break
             end
         end
+        if not equippedPunch then
+            PvP.unbindManualTool()
+            return
+        end
+        if PvP.manualToolRef == equippedPunch and PvP.manualToolConn then return end
+        PvP.unbindManualTool()
+        PvP.manualToolRef = equippedPunch
+        PvP.manualToolConn = equippedPunch.Activated:Connect(function()
+            if not (Config.Active and Config.BringEnemyHitbox) or not firetouchinterest then return end
+            local myCh = Player.Character
+            if not myCh then return end
+            local rH = myCh:FindFirstChild("RightHand") or myCh:FindFirstChild("Right Arm")
+            local lH = myCh:FindFirstChild("LeftHand") or myCh:FindFirstChild("Left Arm")
+            local hP = equippedPunch:FindFirstChild("Handle")
+            local hitters = {}
+            if rH and rH:IsA("BasePart") then hitters[#hitters + 1] = rH end
+            if lH and lH:IsA("BasePart") then hitters[#hitters + 1] = lH end
+            if hP and hP:IsA("BasePart") then hitters[#hitters + 1] = hP end
+            if #hitters == 0 then return end
+            local ht = hitters[1]
+            local nowM = M.clock()
+            for i = 1, M.min(#PvP.pulledEnemies, 6) do
+                local e = PvP.pulledEnemies[i]
+                if e and e.hum and e.hum.Health > 0 and e.part and e.part.Parent then
+                    PvP.lastHitEnemies[e.hum] = nowM
+                    pcall(firetouchinterest, ht, e.part, 0)
+                    pcall(firetouchinterest, ht, e.part, 1)
+                end
+            end
+        end)
     end
 
     ----------------------------------------------------------------
@@ -12684,7 +12783,7 @@ end)()
     end
 
     ----------------------------------------------------------------
-    -- Kill Aura Blink Return & Enemy Targeting
+    -- Kill Aura Blink Return & Horizontal-Circle Enemy Targeting
     ----------------------------------------------------------------
     function PvP.returnFromAura()
         local originCF = PvP.auraOriginCF
@@ -12709,22 +12808,31 @@ end)()
         end
     end
 
+    local function flatDistXZ(a, b)
+        local dx = a.X - b.X
+        local dz = a.Z - b.Z
+        return M.sqrt(dx * dx + dz * dz), M.abs(a.Y - b.Y)
+    end
+
     local function findNearestAuraEnemy(centerPos, radius, now)
         if radius <= 0.25 or not centerPos then return nil end
         local best, bestD = nil, radius
-        local protCnt = 0
+        local fCnt, cCnt = 0, 0
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= Player then
-                if PvP.isProtected(plr) then
-                    protCnt += 1
+                local reason = PvP.getProtectionReason(plr)
+                if reason == "friend" then
+                    fCnt += 1
+                elseif reason == "clan" then
+                    cCnt += 1
                 else
                     local ignU = PvP.tempIgnore[plr]
                     if not (ignU and now < ignU) then
                         local info = PvP.getValidEnemyInfo(plr)
                         if info then
-                            local d = (info.part.Position - centerPos).Magnitude
-                            if d <= bestD then
-                                bestD = d
+                            local hd, dy = flatDistXZ(info.part.Position, centerPos)
+                            if hd <= bestD and dy <= 45 then
+                                bestD = hd
                                 best = info
                             end
                         end
@@ -12732,12 +12840,14 @@ end)()
                 end
             end
         end
-        PvP.protectedCount = protCnt
+        PvP.protectedFriends = fCnt
+        PvP.protectedClans = cCnt
+        PvP.protectedCount = fCnt + cCnt
         return best
     end
 
     local function snapBehindEnemy(myRoot, enemyRoot)
-        local backCF = enemyRoot.CFrame * CFrame.new(0, 0, 2.0)
+        local backCF = enemyRoot.CFrame * CFrame.new(0, 0, 1.8)
         local goalPos = Vector3.new(backCF.Position.X, M.max(enemyRoot.Position.Y, -40), backCF.Position.Z)
         local lookPt = Vector3.new(enemyRoot.Position.X, goalPos.Y, enemyRoot.Position.Z)
         local cf = ((lookPt - goalPos).Magnitude > 0.15) and CFrame.new(goalPos, lookPt) or CFrame.new(goalPos)
@@ -12747,17 +12857,23 @@ end)()
     end
 
     local function firePvPStrikes(dt, enemyList, rateSteady, rateLow)
-        local pingDelta = (Telemetry.livePing or 0) - (Telemetry.baselinePing or 65)
-        local lowFps = (Telemetry.liveFrameMs or 16.6) > 20.0
-        local rate = (lowFps or pingDelta > 95) and rateLow or rateSteady
-        PvP.pvpPunchAcc = M.min(PvP.pvpPunchAcc + rate * M.min(dt, 0.05), 2.5)
+        local liveP = Telemetry.livePing or 0
+        local pingDelta = liveP - (Telemetry.baselinePing or 65)
+        local lowFps = (Telemetry.liveFrameMs or 16.6) > 22.0
+        local rate
+        if pingDelta > 110 or liveP > 300 then
+            rate = M.min(rateLow, 6.0)
+        elseif lowFps or pingDelta > 45 or liveP > 180 then
+            rate = rateLow
+        else
+            rate = rateSteady
+        end
+        PvP.pvpPunchAcc = M.min(PvP.pvpPunchAcc + rate * M.min(dt, 0.05), 1.5)
         local now = M.clock()
-        local fired = 0
-        while PvP.pvpPunchAcc >= 1.0 and fired < 2 do
+        if PvP.pvpPunchAcc >= 1.0 then
             PvP.pvpPunchAcc -= 1.0
-            fired += 1
             PvP.pvpRightHand = not PvP.pvpRightHand
-            if Combat.executeStrike(PvP.pvpRightHand, 1, lowFps or (fired > 1), nil, enemyList) then
+            if Combat.executeStrike(PvP.pvpRightHand, 1, lowFps, nil, enemyList) then
                 PvP.lastStrikeT = now
                 Telemetry.punchesTotal += 1
                 Telemetry.recordEvent(Telemetry.punchTracker, 1)
@@ -12769,7 +12885,7 @@ end)()
         end
     end
 
-    -- Stepped physics hold (keeps pulled hitboxes glued & Kill Aura glued with zero rubberband!)
+    -- Stepped physics hold (keeps decoupled hitboxes glued & Kill Aura glued with ZERO rubberband!)
     function PvP.stepPhysics(stepDt)
         if not Config.Active or Config.AutoKillBoss then return end
         local char = Player.Character
@@ -12782,34 +12898,30 @@ end)()
                 if root.Anchored then pcall(function() root.Anchored = false end) end
                 snapBehindEnemy(root, info.part)
             end
-        elseif Config.AutoKillAllPlayers then
-            local frontCF = root.CFrame * CFrame.new(0, 0, -2.5)
-            for i = 1, #PvP.pulledParts do
-                local p = PvP.pulledParts[i]
-                if p and p.Parent then
-                    pcall(function()
-                        p.CanCollide = false
-                        p.AssemblyLinearVelocity = Vector3.zero
-                        p.AssemblyAngularVelocity = Vector3.zero
-                        p.CFrame = frontCF
-                    end)
+        elseif Config.AutoKillAllPlayers or Config.BringEnemyHitbox then
+            for i = 1, #PvP.pulledEnemies do
+                local e = PvP.pulledEnemies[i]
+                if e and e.part and e.part.Parent and e.hum and e.hum.Health > 0 then
+                    PvP.pullEnemyHitboxOnly(e, root)
                 end
             end
         end
     end
 
-    -- Main Heartbeat step for Auto Kill All Players & Kill Aura
+    -- Main Heartbeat step for Kill Aura, Auto Kill All Players, and Bring Enemy Hitbox
     function PvP.step(dt)
         local now = M.clock()
         PvP.checkConfirmedKills(now)
         if not Config.Active or Config.AutoKillBoss then
             if PvP.auraAttacking then PvP.returnFromAura() end
             if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
+            PvP.unbindManualTool()
             return
         end
-        if not (Config.AutoKillAllPlayers or Config.KillAuraEnabled) then
+        if not (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled) then
             if PvP.auraAttacking then PvP.returnFromAura() end
             if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
+            PvP.unbindManualTool()
             return
         end
 
@@ -12823,8 +12935,9 @@ end)()
             return
         end
 
-        -- MODE A: KILL AURA (Blink TP to enemy in circle -> Fast Kill -> Instant Return to Previous Place!)
+        -- MODE A: KILL AURA (Fast Blink TP to Enemy in Feet Circle -> Rapid Kill -> Instant Blink Back!)
         if Config.KillAuraEnabled then
+            PvP.unbindManualTool()
             if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
             local rad = PvP.getAuraRadius()
             if rad <= 0.25 then
@@ -12840,22 +12953,24 @@ end)()
                 local dropTarget = false
                 if not curInfo then
                     dropTarget = true
-                elseif (curInfo.part.Position - originPos).Magnitude > (rad + 25) then
-                    dropTarget = true
                 else
-                    local hpNow = curInfo.hum.Health
-                    if hpNow < (PvP.auraLastHp - 0.1) then
-                        PvP.auraLastHp = hpNow
-                        PvP.auraLastDmgT = now
-                    elseif (now - PvP.auraLastDmgT) >= 2.2 or (now - PvP.auraTargetStartT) >= 12.0 then
-                        -- SafeZone / invincible guard -> ignore briefly & return cleanly!
-                        PvP.tempIgnore[PvP.auraTargetPlr] = now + 5.0
+                    local hd, dy = flatDistXZ(curInfo.part.Position, originPos)
+                    if hd > (rad + 22) or dy > 55 then
                         dropTarget = true
+                    else
+                        local hpNow = curInfo.hum.Health
+                        if hpNow < (PvP.auraLastHp - 0.1) then
+                            PvP.auraLastHp = hpNow
+                            PvP.auraLastDmgT = now
+                        elseif (now - PvP.auraLastDmgT) >= 1.4 or (now - PvP.auraTargetStartT) >= 10.0 then
+                            -- SafeZone / invincible guard -> ignore briefly & blink right back!
+                            PvP.tempIgnore[PvP.auraTargetPlr] = now + 5.0
+                            dropTarget = true
+                        end
                     end
                 end
 
                 if dropTarget then
-                    -- Check if another valid enemy is still inside the aura circle before teleporting back!
                     local nextInfo = findNearestAuraEnemy(originPos, rad, now)
                     if nextInfo then
                         PvP.auraTargetPlr = nextInfo.plr
@@ -12871,16 +12986,14 @@ end)()
                     end
                 end
 
-                -- Keep glued behind enemy & burst kill!
                 if root.Anchored then pcall(function() root.Anchored = false end) end
                 snapBehindEnemy(root, curInfo.part)
                 PvP.activeEnemyCount = 1
-                firePvPStrikes(dt, {curInfo}, 48.0, 28.0)
+                firePvPStrikes(dt, {curInfo}, 14.0, 10.0)
                 PvP.statusText = M.fmtStr("Kill Aura -> %s (HP: %s)", curInfo.plr.Name, Core.fmtCompact(curInfo.hum.Health))
                 return
             end
 
-            -- Idle armed: watch for any enemy entering the visible feet circle!
             local targetInfo = findNearestAuraEnemy(root.Position, rad, now)
             if targetInfo then
                 PvP.auraOriginCF = (CharPhysics.freezeEnabled and CharPhysics.freezeCF) or root.CFrame
@@ -12894,7 +13007,7 @@ end)()
                 PvP.pvpPunchAcc = 1.0
                 snapBehindEnemy(root, targetInfo.part)
                 PvP.activeEnemyCount = 1
-                firePvPStrikes(dt, {targetInfo}, 48.0, 28.0)
+                firePvPStrikes(dt, {targetInfo}, 14.0, 10.0)
                 PvP.statusText = M.fmtStr("Kill Aura -> %s", targetInfo.plr.Name)
             else
                 PvP.activeEnemyCount = 0
@@ -12903,48 +13016,58 @@ end)()
             return
         end
 
-        -- MODE B: AUTO KILL ALL PLAYERS (Bring all non-friend/non-clan enemy hitboxes onto user + Turbo Punch!)
-        if Config.AutoKillAllPlayers then
+        -- MODE B & C: HITBOX-ONLY BRING (Auto Kill All Players OR Bring Enemy Hitbox [No Auto-Punch/No Equip])
+        if Config.AutoKillAllPlayers or Config.BringEnemyHitbox then
             if PvP.auraAttacking then PvP.returnFromAura() end
-            local enemies, pulledList = {}, {}
-            local protCnt = 0
+            local enemies = {}
+            local fCnt, cCnt = 0, 0
             local activeRoots = {}
             for _, plr in ipairs(Players:GetPlayers()) do
                 if plr ~= Player then
-                    if PvP.isProtected(plr) then
-                        protCnt += 1
+                    local reason = PvP.getProtectionReason(plr)
+                    if reason == "friend" then
+                        fCnt += 1
+                    elseif reason == "clan" then
+                        cCnt += 1
                     else
                         local info = PvP.getValidEnemyInfo(plr)
                         if info then
                             enemies[#enemies + 1] = info
-                            pulledList[#pulledList + 1] = info.part
                             activeRoots[info.part] = true
-                            PvP.pullEnemyHitboxToUser(info, root)
+                            PvP.pullEnemyHitboxOnly(info, root)
                         end
                     end
                 end
             end
-            -- Cleanly restore any part whose owner died / got ForceField / became protected
-            for p, orig in pairs(PvP.pulledBackup) do
-                if not p or not p.Parent then
-                    PvP.pulledBackup[p] = nil
-                elseif (not activeRoots[p]) and p.Name == "HumanoidRootPart" then
-                    pcall(function()
-                        if orig.Size then p.Size = orig.Size end
-                        if orig.CanCollide ~= nil then p.CanCollide = orig.CanCollide end
-                        if orig.Massless ~= nil then p.Massless = orig.Massless end
-                    end)
-                    PvP.pulledBackup[p] = nil
+            -- Cleanly restore any hitbox whose owner died / got ForceField / became protected
+            for eRoot, rec in pairs(PvP.pulledBackup) do
+                if (not eRoot) or (not eRoot.Parent) or (not activeRoots[eRoot]) then
+                    restoreOneHitboxRec(eRoot, rec)
+                    PvP.pulledBackup[eRoot] = nil
                 end
             end
-            PvP.pulledParts = pulledList
-            PvP.protectedCount = protCnt
+            PvP.pulledEnemies = enemies
+            PvP.protectedFriends = fCnt
+            PvP.protectedClans = cCnt
+            PvP.protectedCount = fCnt + cCnt
             PvP.activeEnemyCount = #enemies
-            if #enemies > 0 then
-                firePvPStrikes(dt, enemies, 46.0, 26.0)
-                PvP.statusText = M.fmtStr("Killing All (%d Enemies · Safe: %d)", #enemies, protCnt)
+
+            if Config.AutoKillAllPlayers then
+                PvP.unbindManualTool()
+                if #enemies > 0 then
+                    firePvPStrikes(dt, enemies, 14.0, 10.0)
+                    PvP.statusText = M.fmtStr("Killing All (%d Hitboxes · Safe: %d)", #enemies, PvP.protectedCount)
+                else
+                    PvP.statusText = M.fmtStr("Kill All: No Enemies (Safe: %d)", PvP.protectedCount)
+                end
             else
-                PvP.statusText = M.fmtStr("Kill All: No Enemies (Safe: %d)", protCnt)
+                -- Bring Enemy Hitbox ONLY: NEVER auto-punch, NEVER auto-equip! Passive manual-punch touch assist only.
+                PvP.syncManualPunchAssist()
+                if #enemies > 0 then
+                    PvP.statusText = M.fmtStr("Brought %d Enemy Hitbox(es) (Manual)", #enemies)
+                else
+                    PvP.statusText = M.fmtStr("Bring Hitbox: No Enemies (Safe: %d)", PvP.protectedCount)
+                end
             end
         end
     end
@@ -12963,6 +13086,7 @@ end)()
         end
         if plr.Character then PvP.restoreSingleEnemyChar(plr.Character) end
         PvP.clanCache[plr.UserId] = nil
+        PvP.friendFirstSeen[plr.UserId] = nil
     end
 
     function PvP.onLocalRespawn()
@@ -12970,11 +13094,13 @@ end)()
         PvP.auraTargetPlr = nil
         PvP.auraOriginCF = nil
         PvP.wasFrozenBeforeAura = false
+        PvP.unbindManualTool()
         PvP.lastClanRefreshT = -100
     end
 
     function PvP.cleanupAll()
         if PvP.auraAttacking then PvP.returnFromAura() end
+        PvP.unbindManualTool()
         PvP.restorePulledHitboxes()
         PvP.destroyAuraVisual()
         PvP.activeEnemyCount = 0
@@ -18180,15 +18306,18 @@ local UIBuilders = {}
         createToggle(P, "Kills", "Lock Position", "FreezeCharacter", nil, function(on)
             CharPhysics.applyFreeze(on)
         end)
-        createToggle(P, "Kills", "Auto Kill All Players (Safe Friends & Clan)", "AutoKillAllPlayers", {"AutoKillAllPlayers", "KillAuraEnabled"}, function(on)
+        local pvpExclusive = {"AutoKillAllPlayers", "BringEnemyHitbox", "KillAuraEnabled"}
+        createToggle(P, "Kills", "Auto Kill All Players (Hitbox Bring · Safe Friends & Clan)", "AutoKillAllPlayers", pvpExclusive, function(on)
             Runtime.SessionTokens.pun += 1
             if on then
                 Telemetry.punStartTime = M.clock()
                 Combat.PvP.refreshSocialCaches()
                 Combat.PvP.pvpPunchAcc = 1.0
             else
-                Combat.PvP.restorePulledHitboxes()
-                Combat.PvP.activeEnemyCount = 0
+                if not Config.BringEnemyHitbox then
+                    Combat.PvP.restorePulledHitboxes()
+                    Combat.PvP.activeEnemyCount = 0
+                end
                 if not anyCombatActive() then
                     for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
                     Combat.restorePunchTool()
@@ -18196,7 +18325,18 @@ local UIBuilders = {}
                 end
             end
         end)
-        createToggle(P, "Kills", "Kill Aura (Blink TP + Safe Friends & Clan)", "KillAuraEnabled", {"AutoKillAllPlayers", "KillAuraEnabled"}, function(on)
+        createToggle(P, "Kills", "Bring Enemy Hitbox (Manual · No Auto Punch/Equip)", "BringEnemyHitbox", pvpExclusive, function(on)
+            if on then
+                Combat.PvP.refreshSocialCaches()
+            else
+                Combat.PvP.unbindManualTool()
+                if not Config.AutoKillAllPlayers then
+                    Combat.PvP.restorePulledHitboxes()
+                    Combat.PvP.activeEnemyCount = 0
+                end
+            end
+        end)
+        createToggle(P, "Kills", "Kill Aura (Blink TP + Safe Friends & Clan)", "KillAuraEnabled", pvpExclusive, function(on)
             Runtime.SessionTokens.pun += 1
             if on then
                 Telemetry.punStartTime = M.clock()
@@ -20192,6 +20332,8 @@ local function startLoops()
                     setLbl(UI.punStatus, M.fmtStr("Status: %s | %s/s", pvp and pvp.statusText or "Kill Aura", Core.fmtExactInt(rInt)), stCol)
                 elseif Config.AutoKillAllPlayers then
                     setLbl(UI.punStatus, M.fmtStr("Status: %s | %s/s", pvp and pvp.statusText or "Killing All", Core.fmtExactInt(rInt)), Theme.Green)
+                elseif Config.BringEnemyHitbox then
+                    setLbl(UI.punStatus, M.fmtStr("Status: %s", pvp and pvp.statusText or "Bring Hitbox"), Theme.CyberCyan)
                 elseif Config.AutoPunch then
                     setLbl(UI.punStatus, M.fmtStr(CharPhysics.freezeEnabled and "Status: Punching (Frozen) | %s/s | Ping: %d ms" or "Status: Punching | %s/s | Ping: %d ms", Core.fmtExactInt(rInt), Telemetry.livePing), Theme.Green)
                 elseif CharPhysics.freezeEnabled then
@@ -20201,7 +20343,7 @@ local function startLoops()
                 end
             end
             setLbl(UI.punRuntime, M.fmtStr("Runtime: %s | Player Kills: %s", Core.fmtTime(anyKillMode and punEl or 0), Core.fmtExactInt(pvp and pvp.kills or 0)))
-            setLbl(UI.punValLine, M.fmtStr("Punches: %s | Rate: %s/s | Safe Friends/Clan: %d", Core.fmt(M.floor((HudSmooth.punches or 0) + 0.5)), Core.fmtExactInt(rInt), pvp and pvp.protectedCount or 0))
+            setLbl(UI.punValLine, M.fmtStr("Punches: %s | Rate: %s/s | Safe: %d (F:%d C:%d)", Core.fmt(M.floor((HudSmooth.punches or 0) + 0.5)), Core.fmtExactInt(rInt), pvp and pvp.protectedCount or 0, pvp and pvp.protectedFriends or 0, pvp and pvp.protectedClans or 0))
         end
 
         function HudUpdaters.Boss(UI, now, hudDt)
@@ -20368,7 +20510,7 @@ local function startLoops()
             if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
             if Config.AntiFling then CharPhysics.stepAntiFling() end
             if Config.AutoKillBoss then BossEngine.maintainHold(stepDt) end
-            if (Config.AutoKillAllPlayers or Config.KillAuraEnabled) and not Config.AutoKillBoss then
+            if (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled) and not Config.AutoKillBoss then
                 Combat.PvP.stepPhysics(stepDt)
             end
             if CharPhysics.freezeEnabled and not Config.AutoKillBoss and not (Combat.PvP and Combat.PvP.auraAttacking) then
@@ -20692,17 +20834,23 @@ local function startLoops()
                         local root = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
                         if root then Combat.refreshTargets(root.Position, false) end
                     end
-                    local pingDelta = (Telemetry.livePing or 0) - (Telemetry.baselinePing or 65)
-                    local lowFps = (Telemetry.liveFrameMs or 16.6) > 20.0
-                    -- Turbo Real-Damage Auto Punch (42/s steady dual-hand, 24/s under FPS/ping load, up to 2 strikes/frame!)
-                    local punchRate = (lowFps or pingDelta > 95) and 24.0 or 42.0
-                    punchAcc = M.min(punchAcc + punchRate * M.min(dt, 0.05), 2.5)
-                    local firedP = 0
-                    while punchAcc >= 1.0 and firedP < 2 do
+                    local liveP = Telemetry.livePing or 0
+                    local pingDelta = liveP - (Telemetry.baselinePing or 65)
+                    local lowFps = (Telemetry.liveFrameMs or 16.6) > 22.0
+                    -- Clean Zero-Ping-Spike Fast Punch (12/s steady alternating hands, 8/s elevated ping, 5/s high ping)
+                    local punchRate
+                    if pingDelta > 110 or liveP > 300 then
+                        punchRate = 5.0
+                    elseif lowFps or pingDelta > 45 or liveP > 180 then
+                        punchRate = 8.0
+                    else
+                        punchRate = 12.0
+                    end
+                    punchAcc = M.min(punchAcc + punchRate * M.min(dt, 0.05), 1.5)
+                    if punchAcc >= 1.0 then
                         punchAcc -= 1.0
-                        firedP += 1
                         rightHandNext = not rightHandNext
-                        if Combat.executeStrike(rightHandNext, 1, lowFps or (firedP > 1), nil) then
+                        if Combat.executeStrike(rightHandNext, 1, lowFps, nil) then
                             Telemetry.punchesTotal += 1; Telemetry.recordEvent(Telemetry.punchTracker, 1)
                         end
                     end
@@ -20750,7 +20898,7 @@ local function startLoops()
                 if Config.AutoRebirth or Config.RebirthTargetEnabled or Telemetry.rebCooldownLeft > 0 then
                     stepRebirthEngine()
                 end
-                if (Config.AutoKillAllPlayers or Config.KillAuraEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or next(Combat.PvP.pulledBackup) ~= nil))) then
+                if (Config.AutoKillAllPlayers or Config.BringEnemyHitbox or Config.KillAuraEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or next(Combat.PvP.pulledBackup) ~= nil))) then
                     Combat.PvP.step(dt)
                 end
                 if Config.AutoKillBoss or (Config.AutoPunch and not (Combat.PvP and (Combat.PvP.auraAttacking or (Config.AutoKillAllPlayers and (Combat.PvP.activeEnemyCount or 0) > 0)))) then
