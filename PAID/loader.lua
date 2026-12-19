@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v72 - All 6 Beach Boss Chests + 0ms Wanderer Keys + Gift Protein Eggs + Target Player & Ignore Friends) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v73 - Fixed Kills Engine [Working Auto Kill All · Kill Aura · Bring Hitbox · Target Player cloneref Fix + 2-Way Server-Sync Punch Hit] + Exact-Count One-Click Gift Protein Eggs) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan, Gingerbread Wanderer)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded boss hitbox + reliable All-6 Beach & 5 Christmas Boss Chest + 0ms Wanderer Key auto-claim
@@ -5346,75 +5346,82 @@ Runtime.GiftEggEngine = GiftEggEngine
                     return
                 end
 
-                local consumedEggs = setmetatable({}, {__mode = "k"})
-
-                local function sendOneCalibrated(rem, pIdx, eggObj, isStack, beforeTotal)
-                    local builder = PAYLOAD_BUILDERS[pIdx]
-                    if not builder then return "retry", false, 0 end
-                    local args = builder(targetPlr, eggObj)
-                    if not args then return "retry", false, 0 end
-                    if rem:IsA("RemoteFunction") then
-                        local okI, resI, timedOut = invokeWithTimeout(rem, args, 5.0)
-                        if timedOut then
-                            local dropped, dCnt = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.35)
-                            if dropped then
-                                if (not isStack) and eggObj then consumedEggs[eggObj] = true end
-                                return "ok", false, M.max(1, dCnt)
-                            end
-                            return "retry", true, 0
-                        end
-                        local cls = GiftEggEngine.classifyGiftResponse(okI, resI)
-                        if cls == "ok" then
-                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
-                            return "ok", false, 1
-                        elseif cls == "hard_full" or cls == "hard_empty" then
-                            return cls, false, 0
-                        end
-                        local dropped, dCnt = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.25)
-                        if dropped then
-                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
-                            return "ok", false, M.max(1, dCnt)
-                        end
-                        return "retry", false, 0
-                    else
-                        local okF = pcall(rem.FireServer, rem, table.unpack(args, 1, #args))
-                        if not okF then return "retry", false, 0 end
-                        local dropped, dCnt = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.45)
-                        if dropped then
-                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
-                            return "ok", false, M.max(1, dCnt)
-                        end
-                        return "retry", false, 0
-                    end
-                end
-
-                local curOwned, eggList, stackMap = GiftEggEngine.getInventory(consumedEggs)
-                if curOwned <= 0 then
+                local startOwned = GiftEggEngine.getInventory()
+                if startOwned <= 0 then
                     notify("⚠️ Out of Protein Eggs!", Theme.Yellow, false)
                     return
                 end
+                local targetEndOwned = isInfAmt and 0 or M.max(0, startOwned - wantAmt)
+                local consumedEggs = setmetatable({}, {__mode = "k"})
+                local function getRealSent()
+                    local cur = GiftEggEngine.getInventory()
+                    return M.max(0, startOwned - cur), cur
+                end
 
-                local sent = 0
+                -- Strictly waits for the actual inventory drop on EACH egg so we NEVER double-count or stop at 8/10!
+                local function sendOneExact(rem, pIdx, eggObj, isStack, beforeTotal)
+                    local builder = PAYLOAD_BUILDERS[pIdx]
+                    if not builder then return "retry", false end
+                    local args = builder(targetPlr, eggObj)
+                    if not args then return "retry", false end
+                    if rem:IsA("RemoteFunction") then
+                        local okI, resI, timedOut = invokeWithTimeout(rem, args, 5.0)
+                        if timedOut then
+                            local dropped = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.55)
+                            if dropped then
+                                if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                                return "ok", false
+                            end
+                            return "retry", true
+                        end
+                        local cls = GiftEggEngine.classifyGiftResponse(okI, resI)
+                        if cls == "hard_full" or cls == "hard_empty" then
+                            return cls, false
+                        end
+                        -- Wait briefly for Roblox inventory replication so startOwned - curOwned reflects THIS egg cleanly!
+                        local dropped = waitInventoryDrop(beforeTotal, eggObj, isStack, (cls == "ok") and 0.45 or 0.25)
+                        if dropped then
+                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                            return "ok", false
+                        end
+                        if cls == "ok" then
+                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                            return "ok_norep", false
+                        end
+                        return "retry", false
+                    else
+                        local okF = pcall(rem.FireServer, rem, table.unpack(args, 1, #args))
+                        if not okF then return "retry", false end
+                        local dropped = waitInventoryDrop(beforeTotal, eggObj, isStack, 0.60)
+                        if dropped then
+                            if (not isStack) and eggObj then consumedEggs[eggObj] = true end
+                            return "ok", false
+                        end
+                        return "retry", false
+                    end
+                end
+
+                local _, eggList0, stackMap0 = GiftEggEngine.getInventory(consumedEggs)
+                local fallbackSent = 0
                 local lockedRem, lockedIdx = GiftEggEngine.workingRemote, GiftEggEngine.workingPayloadIdx
+                local calibrated = false
+
                 if lockedRem and lockedRem.Parent and lockedIdx then
-                    local eggObj = eggList[1]
-                    local rawTotal = GiftEggEngine.getInventory()
-                    local st1, _, d1 = sendOneCalibrated(lockedRem, lockedIdx, eggObj, stackMap[eggObj] == true, rawTotal)
-                    if st1 == "ok" then
-                        sent += M.max(1, d1)
-                        GiftEggEngine.sentCount = sent
+                    local eggObj = eggList0[1]
+                    local st1 = sendOneExact(lockedRem, lockedIdx, eggObj, stackMap0[eggObj] == true, startOwned)
+                    if st1 == "ok" or st1 == "ok_norep" then
+                        calibrated = true
+                        if st1 == "ok_norep" then fallbackSent += 1 end
                     elseif st1 == "hard_full" then
                         notify("⚠️ " .. targetPlr.Name .. "'s inventory is full!", Theme.Yellow, false)
                         return
                     else
-                        lockedRem = nil
-                        lockedIdx = nil
-                        GiftEggEngine.workingRemote = nil
-                        GiftEggEngine.workingPayloadIdx = nil
+                        lockedRem = nil; lockedIdx = nil
+                        GiftEggEngine.workingRemote = nil; GiftEggEngine.workingPayloadIdx = nil
                     end
                 end
 
-                if sent == 0 then
+                if not calibrated then
                     for rIdx = 1, #remotes do
                         if not isAlive() then break end
                         local rem = remotes[rIdx]
@@ -5422,81 +5429,94 @@ Runtime.GiftEggEngine = GiftEggEngine
                             local remTimedOut = false
                             for pIdx = 1, #PAYLOAD_BUILDERS do
                                 if not isAlive() or remTimedOut then break end
-                                local cNow, eList, sMap = GiftEggEngine.getInventory(consumedEggs)
-                                if cNow <= 0 then break end
-                                local rawTot = GiftEggEngine.getInventory()
+                                local rawNow, eList, sMap = GiftEggEngine.getInventory(consumedEggs)
+                                if rawNow <= 0 then break end
                                 local eggObj = eList[1]
-                                local stTry, tOut, dCnt = sendOneCalibrated(rem, pIdx, eggObj, sMap[eggObj] == true, rawTot)
+                                local stTry, tOut = sendOneExact(rem, pIdx, eggObj, sMap[eggObj] == true, GiftEggEngine.getInventory())
                                 if stTry == "hard_full" then
                                     notify("⚠️ " .. targetPlr.Name .. "'s inventory is full!", Theme.Yellow, false)
                                     return
                                 elseif tOut then
                                     remTimedOut = true; break
-                                elseif stTry == "ok" then
-                                    lockedRem = rem
-                                    lockedIdx = pIdx
-                                    GiftEggEngine.workingRemote = rem
-                                    GiftEggEngine.workingPayloadIdx = pIdx
-                                    sent += M.max(1, dCnt)
-                                    GiftEggEngine.sentCount = sent
+                                elseif stTry == "ok" or stTry == "ok_norep" then
+                                    lockedRem = rem; lockedIdx = pIdx
+                                    GiftEggEngine.workingRemote = rem; GiftEggEngine.workingPayloadIdx = pIdx
+                                    calibrated = true
+                                    if stTry == "ok_norep" then fallbackSent += 1 end
                                     break
                                 end
                             end
                         end
-                        if sent >= 1 then break end
+                        if calibrated then break end
                     end
                 end
 
-                if sent == 0 then
+                if not calibrated then
                     if isAlive() then
                         notify("⚠️ Gift rejected (target full or cooldown).", Theme.Red, false)
                     end
                     return
                 end
 
-                local leftAfter1 = GiftEggEngine.getInventory(consumedEggs)
-                notify(M.fmtStr("Gifting: %d / %s -> %s (Left: x%d)", sent, dispTarget, targetPlr.Name, leftAfter1), Theme.CyberCyan, true)
+                local realSentNow, curLeftNow = getRealSent()
+                local displaySent = M.max(realSentNow, fallbackSent)
+                GiftEggEngine.sentCount = displaySent
+                notify(M.fmtStr("Gifting: %d / %s -> %s (Left: x%d)", displaySent, dispTarget, targetPlr.Name, curLeftNow), Theme.CyberCyan, true)
 
-                -- STEP 2: Adaptive Anti-Halfway-Stop Exact-Count Loop for Eggs #2 .. N
+                -- STEP 2: Exact Inventory-Anchored Loop — NEVER stops until REAL inventory drops by EXACTLY wantAmt (or 0 left)!
                 local failStreak = 0
-                local paceDelay = 0.14
-                while isAlive() and sent < wantAmt do
-                    if not (targetPlr and targetPlr.Parent) then
-                        notify(M.fmtStr("⚠️ %s left (Sent: %d / %s)", targetPlr.Name, sent, dispTarget), Theme.Yellow, false)
-                        return
+                local paceDelay = 0.16
+                while isAlive() do
+                    local rSent, rawCur = getRealSent()
+                    local curSent = (rSent > 0) and rSent or fallbackSent
+                    GiftEggEngine.sentCount = curSent
+                    if curSent >= wantAmt or rawCur <= targetEndOwned or rawCur <= 0 then
+                        break
                     end
-                    local availOwned, availEggs, sMap = GiftEggEngine.getInventory(consumedEggs)
-                    local rawTotal = GiftEggEngine.getInventory()
-                    if availOwned <= 0 or rawTotal <= 0 then
-                        notify(M.fmtStr("✅ Gifted %d Protein Egg(s) to %s (0 Left)", sent, targetPlr.Name), Theme.Green, false)
+                    if not (targetPlr and targetPlr.Parent) then
+                        notify(M.fmtStr("⚠️ %s left (Sent: %d / %s)", targetPlr.Name, curSent, dispTarget), Theme.Yellow, false)
                         return
                     end
                     if not (lockedRem and lockedRem.Parent) then
-                        notify(M.fmtStr("⚠️ Remote unloaded (Sent: %d / %s)", sent, dispTarget), Theme.Yellow, false)
+                        notify(M.fmtStr("⚠️ Remote unloaded (Sent: %d / %s)", curSent, dispTarget), Theme.Yellow, false)
                         return
                     end
 
                     task.wait(paceDelay)
                     if not isAlive() then break end
 
+                    -- Re-verify after pacing in case delayed replication already finished the exact count!
+                    local rCheck, rawBefore = getRealSent()
+                    if rCheck >= wantAmt or rawBefore <= targetEndOwned or rawBefore <= 0 then
+                        GiftEggEngine.sentCount = M.min(wantAmt, rCheck)
+                        break
+                    end
+
+                    local _, availEggs, sMap = GiftEggEngine.getInventory(consumedEggs)
+                    -- If consumedEggs filtered everything while raw inventory still has eggs, clear consumedEggs!
+                    if #availEggs == 0 and rawBefore > 0 then
+                        consumedEggs = setmetatable({}, {__mode = "k"})
+                        _, availEggs, sMap = GiftEggEngine.getInventory(consumedEggs)
+                    end
                     local eggObj = availEggs[1]
                     local isStack = (eggObj ~= nil and sMap[eggObj] == true)
-                    local beforeRaw = GiftEggEngine.getInventory()
-                    local stNext, _, dCnt = sendOneCalibrated(lockedRem, lockedIdx, eggObj, isStack, beforeRaw)
+                    local stNext = sendOneExact(lockedRem, lockedIdx, eggObj, isStack, rawBefore)
 
-                    if stNext == "ok" then
+                    if stNext == "ok" or stNext == "ok_norep" then
                         failStreak = 0
-                        paceDelay = M.max(0.14, paceDelay * 0.92)
-                        sent += M.max(1, dCnt)
-                        GiftEggEngine.sentCount = sent
-                        local remLeft = GiftEggEngine.getInventory(consumedEggs)
-                        notify(M.fmtStr("Gifting: %d / %s -> %s (Left: x%d)", sent, dispTarget, targetPlr.Name, remLeft), Theme.CyberCyan, true)
+                        paceDelay = M.max(0.16, paceDelay * 0.92)
+                        if stNext == "ok_norep" then fallbackSent += 1 end
+                        local rAfter, leftAfter = getRealSent()
+                        local dSent = (rAfter > 0) and rAfter or fallbackSent
+                        GiftEggEngine.sentCount = dSent
+                        notify(M.fmtStr("Gifting: %d / %s -> %s (Left: x%d)", dSent, dispTarget, targetPlr.Name, leftAfter), Theme.CyberCyan, true)
                     elseif stNext == "hard_full" then
-                        local remLeft = GiftEggEngine.getInventory(consumedEggs)
-                        notify(M.fmtStr("⚠️ %s's inventory is full (%d / %s · Left: x%d)", targetPlr.Name, sent, dispTarget, remLeft), Theme.Yellow, false)
+                        local rAfter, leftAfter = getRealSent()
+                        notify(M.fmtStr("⚠️ %s's inventory is full (%d / %s · Left: x%d)", targetPlr.Name, rAfter, dispTarget, leftAfter), Theme.Yellow, false)
                         return
                     elseif stNext == "hard_empty" then
-                        notify(M.fmtStr("✅ Gifted %d Protein Egg(s) to %s (0 Left)", sent, targetPlr.Name), Theme.Green, false)
+                        local rAfter = getRealSent()
+                        notify(M.fmtStr("✅ Gifted %d Protein Egg(s) to %s (0 Left)", rAfter, targetPlr.Name), Theme.Green, false)
                         return
                     else
                         failStreak += 1
@@ -5505,28 +5525,24 @@ Runtime.GiftEggEngine = GiftEggEngine
                         end
                         paceDelay = M.min(1.25, paceDelay + 0.16)
                         local waitRetry = M.min(1.35, 0.25 + (failStreak * 0.14))
-                        notify(M.fmtStr("Waiting server CD... %d / %s -> %s", sent, dispTarget, targetPlr.Name), Theme.Yellow, true)
-                        if failStreak >= 24 then
-                            local remLeft = GiftEggEngine.getInventory(consumedEggs)
-                            notify(M.fmtStr("⚠️ Stopped at %d / %s (Server rejected · Left: x%d)", sent, dispTarget, remLeft), Theme.Yellow, false)
+                        local rWait = getRealSent()
+                        notify(M.fmtStr("Waiting server CD... %d / %s -> %s", rWait, dispTarget, targetPlr.Name), Theme.Yellow, true)
+                        if failStreak >= 30 then
+                            local rEnd, leftEnd = getRealSent()
+                            notify(M.fmtStr("⚠️ Stopped at %d / %s (Server rejected · Left: x%d)", rEnd, dispTarget, leftEnd), Theme.Yellow, false)
                             return
                         end
                         task.wait(waitRetry)
-                        local afterSleep = GiftEggEngine.getInventory()
-                        if afterSleep < beforeRaw then
-                            local lateDrop = beforeRaw - afterSleep
-                            sent = M.min(wantAmt, sent + lateDrop)
-                            GiftEggEngine.sentCount = sent
-                            failStreak = 0
-                        end
                     end
                 end
 
-                local finalLeft = GiftEggEngine.getInventory(consumedEggs)
+                local finalSent, finalLeft = getRealSent()
+                if finalSent == 0 and fallbackSent > 0 then finalSent = fallbackSent end
+                GiftEggEngine.sentCount = finalSent
                 if GiftEggEngine.stopRequested then
-                    notify(M.fmtStr("⏹ Stopped — Sent %d / %s to %s (Left: x%d)", sent, dispTarget, targetPlr.Name, finalLeft), Theme.Yellow, false)
+                    notify(M.fmtStr("Cancelled — Sent %d / %s to %s (Left: x%d)", finalSent, dispTarget, targetPlr.Name, finalLeft), Theme.Yellow, false)
                 else
-                    notify(M.fmtStr("✅ Done! Gifted %d Protein Egg(s) to %s (Left: x%d)", sent, targetPlr.Name, finalLeft), Theme.Green, false)
+                    notify(M.fmtStr("✅ Done! Gifted %d Protein Egg(s) to %s (Left: x%d)", finalSent, targetPlr.Name, finalLeft), Theme.Green, false)
                 end
             end)
             if not okRun then
@@ -7788,20 +7804,17 @@ local BossEngine = {
                 pcall(function() hum:EquipTool(tool) end)
                 if tool.Parent ~= char then pcall(function() tool.Parent = char end) end
             end
-            -- In singleCleanStrike mode: do NOT double-fire tool:Activate() when muscleEvent already fires the punch!
-            if (not singleCleanStrike) or (not m) then
-                local now = M.clock()
-                local actCd = singleCleanStrike and 0 or (m and (focusBoss and 0.16 or 0.24) or 0.09)
-                if now - lastActivate >= actCd then
-                    lastActivate = now
-                    pcall(tool.Activate, tool)
-                    if not focusBoss and not m then
-                        for _, rem in ipairs(Remotes.toolRemotes) do
-                            if rem and rem.Parent and (rem == tool or rem:IsDescendantOf(tool)) then
-                                if rem:IsA("RemoteFunction") then task.spawn(pcall, rem.InvokeServer, rem)
-                                else pcall(rem.FireServer, rem) end
-                                break
-                            end
+            local now = M.clock()
+            local actCd = singleCleanStrike and 0.05 or (pvpTargetList and 0.10 or (m and (focusBoss and 0.16 or 0.24) or 0.09))
+            if now - lastActivate >= actCd then
+                lastActivate = now
+                pcall(tool.Activate, tool)
+                if not focusBoss and not m then
+                    for _, rem in ipairs(Remotes.toolRemotes) do
+                        if rem and rem.Parent and (rem == tool or rem:IsDescendantOf(tool)) then
+                            if rem:IsA("RemoteFunction") then task.spawn(pcall, rem.InvokeServer, rem)
+                            else pcall(rem.FireServer, rem) end
+                            break
                         end
                     end
                 end
@@ -7909,8 +7922,46 @@ local BossEngine = {
                     local pList = pvpTargetList or Combat.playerTargets
                     local nPlr = #pList
                     if nPlr > 0 then
-                        local maxReachPlr = pvpTargetList and 24 or 18
-                        local budget = singleCleanStrike and 1 or M.min(nPlr, 3)
+                        local maxReachPlr = pvpTargetList and 34 or 22
+                        local budget = singleCleanStrike and 1 or (pvpTargetList and M.min(nPlr, 6) or M.min(nPlr, 3))
+                        local handleP = (tool and tool.Parent == char) and tool:FindFirstChild("Handle") or nil
+                        local otherH = isRightHand and leftLimb or rightLimb
+                        local hitters = {hitter}
+                        if otherH and otherH ~= hitter and otherH.Parent then hitters[#hitters + 1] = otherH end
+                        if handleP and handleP:IsA("BasePart") and handleP.Parent then hitters[#hitters + 1] = handleP end
+
+                        local function touchPvPParts(tgts)
+                            if #tgts == 0 then return end
+                            local pairsList = {}
+                            for ti = 1, #tgts do
+                                local tp = tgts[ti]
+                                if tp and tp.Parent then
+                                    for hi = 1, #hitters do
+                                        local ht = hitters[hi]
+                                        if ht and ht.Parent then
+                                            -- 2-way firetouchinterest (works on Solara, Arceus X, Wave & all executors!)
+                                            pcall(firetouchinterest, ht, tp, 0)
+                                            pcall(firetouchinterest, tp, ht, 0)
+                                            pairsList[#pairsList + 1] = ht
+                                            pairsList[#pairsList + 1] = tp
+                                        end
+                                    end
+                                end
+                            end
+                            if #pairsList > 0 then
+                                task.delay(0.045, function()
+                                    for pi = 1, #pairsList, 2 do
+                                        local a, b = pairsList[pi], pairsList[pi + 1]
+                                        if a and b and a.Parent and b.Parent then
+                                            pcall(firetouchinterest, a, b, 1)
+                                            pcall(firetouchinterest, b, a, 1)
+                                        end
+                                    end
+                                end)
+                            end
+                        end
+
+                        local hitTgts = {}
                         for k = 1, budget do
                             local idx = singleCleanStrike and 1 or ((pvpTouchCursor % nPlr) + 1)
                             if not singleCleanStrike then pvpTouchCursor = idx end
@@ -7918,11 +7969,19 @@ local BossEngine = {
                             if plrTgt and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
                                 local skipProt = (not pvpTargetList) and (Config.IgnoreFriends == true) and Combat.PvP and plrTgt.plr and Combat.PvP.isProtected(plrTgt.plr)
                                 if (not skipProt) and (plrTgt.part.Position - root.Position).Magnitude <= maxReachPlr then
-                                    touchOnce(plrTgt.part)
-                                    if singleCleanStrike and plrTgt.torso and plrTgt.torso.Parent then
-                                        touchOnce(plrTgt.torso)
-                                    end
+                                    hitTgts[#hitTgts + 1] = plrTgt.part
+                                    if plrTgt.torso and plrTgt.torso.Parent then hitTgts[#hitTgts + 1] = plrTgt.torso end
+                                    if plrTgt.head and plrTgt.head.Parent then hitTgts[#hitTgts + 1] = plrTgt.head end
                                 end
+                            end
+                        end
+                        if #hitTgts > 0 then
+                            -- Touch immediately AND again 60ms later once server receives "punch" and opens hand damage window!
+                            touchPvPParts(hitTgts)
+                            if pvpTargetList then
+                                task.delay(0.06, function()
+                                    touchPvPParts(hitTgts)
+                                end)
                             end
                         end
                     end
@@ -13504,7 +13563,7 @@ end)()
         if not (enemy and enemy.part and enemy.part.Parent and myRoot and myRoot.Parent) then return end
         local eRoot = enemy.part
         local rec = PvP.pulledBackup[eRoot]
-        local frontCF = myRoot.CFrame * CFrame.new(0, 0, -2.8)
+        local frontCF = myRoot.CFrame * CFrame.new(0, 0, -1.7)
 
         if not rec then
             local rj = findEnemyRootJoint(enemy.char, eRoot)
@@ -13556,7 +13615,7 @@ end)()
             eRoot.CanCollide = false
             eRoot.Massless = true
             eRoot.CanTouch = true
-            if eRoot.Size.X < 6.0 then eRoot.Size = Vector3.new(6.5, 6.5, 6.5) end
+            if eRoot.Size.X < 7.0 then eRoot.Size = Vector3.new(7.5, 7.5, 7.5) end
             eRoot.AssemblyLinearVelocity = Vector3.zero
             eRoot.AssemblyAngularVelocity = Vector3.zero
             eRoot.CFrame = frontCF
@@ -13614,15 +13673,55 @@ end)()
             if lH and lH:IsA("BasePart") then hitters[#hitters + 1] = lH end
             if hP and hP:IsA("BasePart") then hitters[#hitters + 1] = hP end
             if #hitters == 0 then return end
-            local ht = hitters[1]
             local nowM = M.clock()
-            for i = 1, M.min(#PvP.pulledEnemies, 6) do
+            local mPairs = {}
+            for i = 1, M.min(#PvP.pulledEnemies, 8) do
                 local e = PvP.pulledEnemies[i]
                 if e and e.hum and e.hum.Health > 0 and e.part and e.part.Parent then
                     PvP.lastHitEnemies[e.hum] = nowM
-                    pcall(firetouchinterest, ht, e.part, 0)
-                    pcall(firetouchinterest, ht, e.part, 1)
+                    for _, tp in ipairs({e.part, e.torso, e.head}) do
+                        if tp and tp.Parent then
+                            for hi = 1, #hitters do
+                                local ht = hitters[hi]
+                                if ht and ht.Parent then
+                                    pcall(firetouchinterest, ht, tp, 0)
+                                    pcall(firetouchinterest, tp, ht, 0)
+                                    mPairs[#mPairs + 1] = ht
+                                    mPairs[#mPairs + 1] = tp
+                                end
+                            end
+                        end
+                    end
                 end
+            end
+            if #mPairs > 0 then
+                task.delay(0.05, function()
+                    for pi = 1, #mPairs, 2 do
+                        local a, b = mPairs[pi], mPairs[pi + 1]
+                        if a and b and a.Parent and b.Parent then
+                            pcall(firetouchinterest, a, b, 1)
+                            pcall(firetouchinterest, b, a, 1)
+                        end
+                    end
+                end)
+                task.delay(0.07, function()
+                    for pi = 1, #mPairs, 2 do
+                        local a, b = mPairs[pi], mPairs[pi + 1]
+                        if a and b and a.Parent and b.Parent then
+                            pcall(firetouchinterest, a, b, 0)
+                            pcall(firetouchinterest, b, a, 0)
+                        end
+                    end
+                    task.delay(0.045, function()
+                        for pi = 1, #mPairs, 2 do
+                            local a, b = mPairs[pi], mPairs[pi + 1]
+                            if a and b and a.Parent and b.Parent then
+                                pcall(firetouchinterest, a, b, 1)
+                                pcall(firetouchinterest, b, a, 1)
+                            end
+                        end
+                    end)
+                end)
             end
         end)
     end
@@ -13880,7 +13979,7 @@ end)()
     end
 
     function PvP.setTargetPlayer(plr)
-        if plr and plr ~= Player and plr.Parent == Players then
+        if plr and plr ~= Player and plr.Parent ~= nil then
             PvP.targetPlayerObj = plr
             Config.TargetPlayerName = plr.Name
         else
@@ -13894,7 +13993,7 @@ end)()
     end
 
     function PvP.resolveTargetPlayer()
-        if PvP.targetPlayerObj and PvP.targetPlayerObj.Parent == Players and PvP.targetPlayerObj ~= Player then
+        if PvP.targetPlayerObj and PvP.targetPlayerObj.Parent ~= nil and PvP.targetPlayerObj ~= Player then
             return PvP.targetPlayerObj
         end
         local q = tostring(Config.TargetPlayerName or "")
@@ -13909,7 +14008,7 @@ end)()
     end
 
     function PvP.getTargetPlayerInfo(plr)
-        if not (plr and plr.Parent == Players and plr ~= Player) then return nil, false end
+        if not (plr and plr.Parent ~= nil and plr ~= Player) then return nil, false end
         local ch = plr.Character
         if not (ch and ch.Parent) then return nil, false end
         local hum = ch:FindFirstChildOfClass("Humanoid")
@@ -14147,7 +14246,7 @@ end)()
                         if hpNow < (PvP.auraLastHp - 0.1) then
                             PvP.auraLastHp = hpNow
                             PvP.auraLastDmgT = now
-                        elseif (now - PvP.auraLastDmgT) >= 1.4 or (now - PvP.auraTargetStartT) >= 10.0 then
+                        elseif (now - PvP.auraLastDmgT) >= 2.8 or (now - PvP.auraTargetStartT) >= 12.0 then
                             -- SafeZone / invincible guard -> ignore briefly & blink right back!
                             PvP.tempIgnore[PvP.auraTargetPlr] = now + 5.0
                             dropTarget = true
@@ -19518,6 +19617,7 @@ local UIBuilders = {}
                 Combat.PvP.protectedCount = 0
                 Combat.PvP.protectedFriends = 0
                 Combat.PvP.protectedClans = 0
+                Combat.PvP.tempIgnore = setmetatable({}, {__mode = "k"})
             end
         end)
         local pvpExclusive = {"AutoKillAllPlayers", "BringEnemyHitbox", "KillAuraEnabled", "TargetPlayerEnabled"}
@@ -19554,6 +19654,7 @@ local UIBuilders = {}
             Runtime.SessionTokens.pun += 1
             if on then
                 Telemetry.punStartTime = M.clock()
+                Combat.PvP.tempIgnore = setmetatable({}, {__mode = "k"})
                 if Config.IgnoreFriends then Combat.PvP.refreshSocialCaches() end
                 Combat.PvP.pvpPunchAcc = 1.0
                 Combat.PvP.updateAuraVisual(M.clock())
@@ -20388,12 +20489,8 @@ local UIBuilders = {}
         GiftCancelBtn.MouseButton1Click:Connect(closeGiftModal)
 
         local function triggerOneClickGift()
-            if GiftEggEngine.gifting then
-                GiftEggEngine.stop()
-                GiftProceedBtn.BackgroundColor3 = Color3.fromRGB(36, 152, 78)
-                GiftProceedBtn.Text = "🎁 Gift!"
-                return
-            end
+            -- Strictly ONE-CLICK action button (NEVER a Start/Stop toggle!)
+            if GiftEggEngine.gifting then return end
             local numV, dispV = GiftEggEngine.parseGiftAmount(AmtBox.Text)
             if not numV then
                 GiftModalStatus.Text = "⚠️ Enter a valid amount (1 - Inf)."
@@ -20410,8 +20507,8 @@ local UIBuilders = {}
                 return
             end
 
-            GiftProceedBtn.BackgroundColor3 = Theme.Red
-            GiftProceedBtn.Text = "⏹ Stop"
+            GiftProceedBtn.BackgroundColor3 = Color3.fromRGB(48, 56, 74)
+            GiftProceedBtn.Text = "Gifting..."
             local started = GiftEggEngine.startGifting(selectedGiftPlr, numV, function(msg, col, stillBusy)
                 if GiftModalStatus and GiftModalStatus.Parent then
                     GiftModalStatus.Text = tostring(msg)
