@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v62 - Turbo Real-Damage Auto Punch [attackTime=0 + Dual-Hand + Multi-Target Touch] + 1:1 Zero-Delay Gingerbread Wanderer Speed-Match Chase + 0s Anti-Steal Normal/Special Key Instant Snatch) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v63 - Strict Whitelist-Only Boss Chests [6 Beach Boss Chests + 5 Christmas Boss Chests + Wanderer Normal/Special Keys ONLY · Zero Interact/SkipTimer/UpdateBoard TP] + Turbo Real-Damage Auto Punch) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & 5 Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded hitbox + reliable Boss Chest auto-claim
@@ -9388,13 +9388,18 @@ local BossEngine = {
             or tl:find("defeat", 1, true) or tl:find("chest", 1, true) or tl:find("crate", 1, true)
             or tl:find("vault", 1, true) or tl:find("strongbox", 1, true) or tl:find("shop", 1, true)
             or tl:find("free gift", 1, true) or tl:find("group", 1, true) or tl:find("premium", 1, true)
-            or tl:find("keyboard", 1, true) or tl:find("keybind", 1, true) then
+            or tl:find("keyboard", 1, true) or tl:find("keybind", 1, true)
+            or tl:find("interact", 1, true) or tl:find("skip timer", 1, true) or tl:find("random boss", 1, true)
+            or tl:find("update", 1, true) or tl:find("sign", 1, true) or tl:find("board", 1, true)
+            or tl:find("spawner", 1, true) or tl:find("portal", 1, true) or tl:find("teleport", 1, true)
+            or tl:find("buy", 1, true) or tl:find("robux", 1, true) then
             return false
         end
-        return (tl:find("normal key", 1, true) or tl:find("normalkey", 1, true) or tl:find("normal_key", 1, true)
-            or tl:find("special key", 1, true) or tl:find("specialkey", 1, true) or tl:find("special_key", 1, true)
-            or tl:find("golden key", 1, true) or tl:find("goldenkey", 1, true)
-            or tl:find("keydrop", 1, true) or tl:find("wanderer", 1, true)) ~= nil
+        return (tl:find("normal key", 1, true) ~= nil) or (tl:find("normalkey", 1, true) ~= nil) or (tl:find("normal_key", 1, true) ~= nil)
+            or (tl:find("special key", 1, true) ~= nil) or (tl:find("specialkey", 1, true) ~= nil) or (tl:find("special_key", 1, true) ~= nil)
+            or (tl:find("golden key", 1, true) ~= nil) or (tl:find("goldenkey", 1, true) ~= nil)
+            or (tl:find("keydrop", 1, true) ~= nil) or (tl:find("key_drop", 1, true) ~= nil)
+            or (tl:find("wanderer", 1, true) ~= nil and not tl:find("boss", 1, true))
     end
 
     function BossChestClaim.isKeyDropObj(inst)
@@ -9404,11 +9409,14 @@ local BossEngine = {
         if BossChestClaim.detectFiveChestId(nl) ~= nil or nl:find("chest", 1, true) or nl:find("crate", 1, true)
             or nl:find("vault", 1, true) or nl:find("strongbox", 1, true) or nl:find("house", 1, true)
             or nl:find("door", 1, true) or nl:find("shop", 1, true) or nl:find("sign", 1, true)
-            or nl:find("tree", 1, true) or nl:find("machine", 1, true) or nl:find("portal", 1, true) then
+            or nl:find("board", 1, true) or nl:find("update", 1, true) or nl:find("timer", 1, true)
+            or nl:find("skip", 1, true) or nl:find("spawner", 1, true) or nl:find("statue", 1, true)
+            or nl:find("tree", 1, true) or nl:find("machine", 1, true) or nl:find("portal", 1, true)
+            or nl:find("bench", 1, true) or nl:find("rock", 1, true) or nl:find("npc", 1, true) then
             return false
         end
         local parL = (inst.Parent and inst.Parent ~= workspace) and inst.Parent.Name:lower() or ""
-        if BossChestClaim.isKeyText(nl) or BossChestClaim.isKeyText(parL) or nl:find("%f[%a]key%f[%A]") then
+        if BossChestClaim.isKeyText(nl) or BossChestClaim.isKeyText(parL) or (nl:find("%f[%a]key%f[%A]") ~= nil) then
             return true
         end
         if inst:IsA("Model") or inst:IsA("BasePart") then
@@ -9514,7 +9522,13 @@ local BossEngine = {
         if not (pp and pp.Parent and pp:IsA("ProximityPrompt")) then return nil end
         local act = tostring(pp.ActionText or ""):lower()
         local obj = tostring(pp.ObjectText or ""):lower()
-        if act:find("view", 1, true) or act:find("preview", 1, true) or act:find("showcase", 1, true) then
+        if act:find("interact", 1, true) or act:find("skip", 1, true) or act:find("timer", 1, true)
+            or act:find("spawn", 1, true) or act:find("view", 1, true) or act:find("preview", 1, true)
+            or act:find("showcase", 1, true) or act:find("buy", 1, true) or act:find("teleport", 1, true)
+            or obj:find("random boss", 1, true) or obj:find("update", 1, true) or obj:find("sign", 1, true) or obj:find("board", 1, true) then
+            return nil
+        end
+        if act ~= "" and not (act:find("open", 1, true) or act:find("claim", 1, true)) then
             return nil
         end
         local host, part, pos = BossChestClaim.getPromptPosAndHost(pp)
@@ -9604,7 +9618,13 @@ local BossEngine = {
                     if ch:IsA("BillboardGui") then
                         BossChestClaim.registerBillboardIfFive(ch)
                     elseif ch:IsA("ProximityPrompt") then
-                        if not BossChestClaim.registerPromptIfFive(ch) then genericOpenPrompts[#genericOpenPrompts + 1] = ch end
+                        BossChestClaim.registerBeachPrompt(ch)
+                        if not BossChestClaim.registerPromptIfFive(ch) then
+                            local a = tostring(ch.ActionText or ""):lower()
+                            if a:find("open", 1, true) or a:find("claim", 1, true) then
+                                genericOpenPrompts[#genericOpenPrompts + 1] = ch
+                            end
+                        end
                     elseif ch:IsA("Model") or ch:IsA("Folder") or ch:IsA("BasePart") then
                         addR(ch)
                     end
@@ -9627,7 +9647,9 @@ local BossEngine = {
                                 BossChestClaim.registerBeachPrompt(d)
                                 if not BossChestClaim.registerPromptIfFive(d) then
                                     local a = tostring(d.ActionText or ""):lower()
-                                    if a:find("open", 1, true) or a:find("claim", 1, true) or a == "" then
+                                    local o = tostring(d.ObjectText or ""):lower()
+                                    if (a:find("open", 1, true) or a:find("claim", 1, true))
+                                        and not (a:find("interact", 1, true) or a:find("skip", 1, true) or a:find("timer", 1, true) or o:find("random boss", 1, true) or o:find("update", 1, true)) then
                                         genericOpenPrompts[#genericOpenPrompts + 1] = d
                                     end
                                 end
@@ -9793,6 +9815,13 @@ local BossEngine = {
             or low:find("magma chest", 1, true) or low:find("magmachest", 1, true)
             or low:find("frost chest", 1, true) or low:find("frostchest", 1, true)
             or low:find("fortune wheel", 1, true) or low:find("spin wheel", 1, true)
+            or low:find("skip timer", 1, true) or low:find("skiptimer", 1, true)
+            or low:find("random boss", 1, true) or low:find("randomboss", 1, true)
+            or low:find("without waiting", 1, true) or low:find("spawn a random", 1, true)
+            or low:find("huge christmas", 1, true) or low:find("christmas update", 1, true)
+            or low:find("legend beach", 1, true) or low:find("update", 1, true)
+            or low:find("countdown", 1, true) or low:find("spawner", 1, true)
+            or low:find("sign", 1, true) or low:find("board", 1, true) or low:find("statue", 1, true)
             or low:find("shop", 1, true) or low:find("store", 1, true)
             or low:find("bench", 1, true) or low:find("squat", 1, true) or low:find("treadmill", 1, true)
             or low:find("portal", 1, true) or low:find("teleport", 1, true) or low:find("egg", 1, true) then
@@ -9814,18 +9843,31 @@ local BossEngine = {
         if host == Player.Character or Players:GetPlayerFromCharacter(host) or Combat.candidateBossModels[host] then
             return false, nil, nil
         end
-        local objTxt = tostring(pp.ObjectText or ""):lower()
-        local actTxt = tostring(pp.ActionText or ""):lower()
+        local objTxt = tostring(pp.ObjectText or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local actTxt = tostring(pp.ActionText or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
         local ppName = pp.Name:lower()
         local hostName = host.Name:lower()
         local parName = (host.Parent and host.Parent ~= workspace) and host.Parent.Name:lower() or ""
         local gpName = (host.Parent and host.Parent.Parent and host.Parent.Parent ~= workspace) and host.Parent.Parent.Name:lower() or ""
-        if actTxt:find("view", 1, true) or actTxt:find("preview", 1, true) or actTxt:find("showcase", 1, true) or actTxt:find("locked", 1, true)
-            or objTxt:find("view", 1, true) or objTxt:find("preview", 1, true) then
+
+        -- HARD ACTION WHITELIST: Real Beach Boss Chest ALWAYS says "Claim Reward" / "Claim" / "Open"!
+        -- NEVER "Interact", "Skip Timer", "Spawn", "Refresh", "View", "Buy", "Teleport", etc.!
+        if actTxt:find("interact", 1, true) or actTxt:find("skip", 1, true) or actTxt:find("timer", 1, true)
+            or actTxt:find("spawn", 1, true) or actTxt:find("refresh", 1, true)
+            or actTxt:find("view", 1, true) or actTxt:find("preview", 1, true) or actTxt:find("showcase", 1, true)
+            or actTxt:find("locked", 1, true) or actTxt:find("buy", 1, true) or actTxt:find("purchase", 1, true)
+            or actTxt:find("teleport", 1, true) or actTxt:find("enter", 1, true) or actTxt:find("upgrade", 1, true)
+            or objTxt:find("view", 1, true) or objTxt:find("preview", 1, true) or objTxt:find("random boss", 1, true)
+            or objTxt:find("skip", 1, true) or objTxt:find("timer", 1, true) or objTxt:find("update", 1, true) then
             return false, nil, nil
         end
+        local validAction = (actTxt:find("claim", 1, true) ~= nil) or (actTxt:find("open", 1, true) ~= nil)
+        if not validAction then
+            return false, nil, nil
+        end
+
         local comb = objTxt .. " " .. actTxt .. " " .. ppName .. " " .. hostName .. " " .. parName .. " " .. gpName
-        -- Strictly reject Christmas chests, Christmas context, Wanderer keys, and non-boss lobby/gym chests!
+        -- Strictly reject Christmas chests, Christmas context, Wanderer keys, and ALL non-boss prompts!
         if BossChestClaim.detectFiveChestId(comb) ~= nil or BossChestClaim.isKeyText(comb)
             or comb:find("christmas", 1, true) or comb:find("xmas", 1, true) or comb:find("winter", 1, true)
             or comb:find("cookie", 1, true) or comb:find("frostfang", 1, true) or comb:find("peppermint", 1, true)
@@ -9846,12 +9888,18 @@ local BossEngine = {
             end
         end
 
+        -- STRICT PURE-BOOLEAN BEACH BOSS CHEST WHITELIST (ZERO `false ~= nil` bug!):
+        -- Must explicitly be a Beach Boss Chest (Common / Rare / Epic / Legendary / Mythic / Rainbow-Admin Boss Chest)!
         local nameTxt = objTxt .. " " .. hostName .. " " .. parName
-        local isBossChest = (objTxt:find("boss chest", 1, true) or objTxt:find("bosschest", 1, true)
-            or hostName:find("boss chest", 1, true) or hostName:find("bosschest", 1, true)
-            or parName:find("boss chest", 1, true) or parName:find("bosschest", 1, true)
-            or ((nameTxt:find("boss", 1, true) ~= nil) and (nameTxt:find("chest", 1, true) ~= nil or actTxt:find("claim", 1, true) ~= nil or actTxt:find("open", 1, true) ~= nil))) ~= nil
-        if not isBossChest and CollectionService then
+        local isBossChest = (objTxt:find("boss chest", 1, true) ~= nil)
+            or (objTxt:find("bosschest", 1, true) ~= nil)
+            or (hostName:find("boss chest", 1, true) ~= nil)
+            or (hostName:find("bosschest", 1, true) ~= nil)
+            or (parName:find("boss chest", 1, true) ~= nil)
+            or (parName:find("bosschest", 1, true) ~= nil)
+            or ((objTxt:find("boss", 1, true) ~= nil) and (objTxt:find("chest", 1, true) ~= nil))
+            or ((hostName:find("boss", 1, true) ~= nil) and (hostName:find("chest", 1, true) ~= nil))
+        if (not isBossChest) and CollectionService then
             for _, tagN in ipairs({"BossEventChest", "BossChest"}) do
                 local okH, hasT = pcall(CollectionService.HasTag, CollectionService, host, tagN)
                 if okH and hasT then isBossChest = true; break end
@@ -17863,11 +17911,17 @@ local function startLoops()
                             or BossEngine.ChestClaim.isKeyText(d.Name)
                         -- Also catch a Wanderer key prompt right at Wanderer's death spot BEFORE its ObjectText finishes replicating!
                         if (not isKeyPp) and BossEngine.ChestClaim.active and BossEngine.ChestClaim.mode == "wanderer_key" and BossEngine.ChestClaim.deathPos then
-                            local h, _, pPos = BossEngine.ChestClaim.getPromptPosAndHost(d)
-                            if h and pPos and (pPos - BossEngine.ChestClaim.deathPos).Magnitude <= 55
-                                and BossEngine.ChestClaim.detectFiveChestId(h.Name) == nil
-                                and not BossEngine.ChestClaim.isForbiddenNonBossChest(h.Name) then
-                                isKeyPp = true
+                            local aLow = tostring(d.ActionText or ""):lower()
+                            local oLow = tostring(d.ObjectText or ""):lower()
+                            local okKeyAct = (aLow == "" or aLow:find("pick", 1, true) or aLow:find("collect", 1, true) or aLow:find("claim", 1, true) or aLow:find("grab", 1, true) or aLow:find("take", 1, true))
+                                and not (aLow:find("interact", 1, true) or aLow:find("skip", 1, true) or aLow:find("timer", 1, true) or aLow:find("view", 1, true) or aLow:find("buy", 1, true) or aLow:find("spawn", 1, true))
+                            if okKeyAct and not BossEngine.ChestClaim.isForbiddenNonBossChest(oLow .. " " .. aLow) then
+                                local h, _, pPos = BossEngine.ChestClaim.getPromptPosAndHost(d)
+                                if h and pPos and (pPos - BossEngine.ChestClaim.deathPos).Magnitude <= 28
+                                    and BossEngine.ChestClaim.detectFiveChestId(h.Name) == nil
+                                    and not BossEngine.ChestClaim.isForbiddenNonBossChest(h.Name) then
+                                    isKeyPp = true
+                                end
                             end
                         end
                         if isKeyPp then
