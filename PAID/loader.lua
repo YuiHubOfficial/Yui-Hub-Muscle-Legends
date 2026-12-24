@@ -1,11 +1,11 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v74 - Fixed Kill Aura Blink-Kill-Return · True Hitbox-Only Auto Kill All [Body Stays At Real Pos] · Removed Redundant Bring Enemy Hitbox · Target Player · Exact-Count One-Click Gift Protein Eggs) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v75 - Upgraded Multi-Target Player Kill [Multi-Select · Select All · Clear/None · TP + Moving Tween + Single-Punch Verify] · Removed Auto Kill All & Kill Aura · Exact-Count One-Click Gift Protein Eggs) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan, Gingerbread Wanderer)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded boss hitbox + reliable All-6 Beach & 5 Christmas Boss Chest + 0ms Wanderer Key auto-claim
   * Ignores the first 2 red frontal skills on all bosses; dodges ONLY yellow ultimate AOE <1s before impact (~72% charge)
 - Kills & Turbo Punch Tab:
-  * Low-ping Auto Punch, Lock Position, Ignore Friends toggle, Auto Kill All Players (true hitbox-only bring), Kill Aura (blink-kill-return feet circle), and Target Player (inline selector + TP/tween + single-punch verify)
+  * Low-ping Auto Punch, Lock Position, Ignore Friends toggle, and Multi-Target Player Kill (inline multi-select / Select All / Clear to None + TP/tween + single-punch verify)
 - Reward Tab:
   * Auto Collect Rewards, Auto Spin Reward, and One-Click Gift Protein Eggs (2-panel split popup with exact 1..Inf count)
 - Zero-Lag / Zero-Freeze Engine & Upgraded Perf Stats Tab:
@@ -545,11 +545,10 @@ local DefaultConfig = {
     AutoPunch = false,
     FreezeCharacter = false,
     IgnoreFriends = true,
-    AutoKillAllPlayers = false,
-    KillAuraEnabled = false,
-    KillAuraRangePct = 35,
     TargetPlayerEnabled = false,
     TargetPlayerName = "",
+    TargetPlayerNames = {},
+    TargetAllPlayers = false,
 
     AutoKillBoss = false,
     SelectedBoss = "Common Boss",
@@ -7210,7 +7209,7 @@ local BossEngine = {
     end
 
     function Combat.stepKinematics(dt)
-        local isPunching = Config.Active and (Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) or (Config.AutoKillBoss and not BossEngine.evadingAOE and not BossEngine.collectingChest))
+        local isPunching = Config.Active and (Config.AutoPunch or (Combat.PvP and Combat.PvP.targetAttacking) or (Config.AutoKillBoss and not BossEngine.evadingAOE and not BossEngine.collectingChest))
         local char = Player.Character
         if not isPunching or not char then
             if jointsModified or Combat.swingProgress < 1 then Combat.restoreJoints() end
@@ -7966,7 +7965,6 @@ local BossEngine = {
                         end
 
                         local hitTgts = {}
-                        local isHitboxBringMode = (pvpTargetList ~= nil) and Config.AutoKillAllPlayers and (not Config.KillAuraEnabled) and (not Config.TargetPlayerEnabled)
                         for k = 1, budget do
                             local idx = singleCleanStrike and 1 or ((pvpTouchCursor % nPlr) + 1)
                             if not singleCleanStrike then pvpTouchCursor = idx end
@@ -7974,15 +7972,12 @@ local BossEngine = {
                             if plrTgt and plrTgt.hum and plrTgt.hum.Health > 0 and plrTgt.part and plrTgt.part.Parent then
                                 local skipProt = (not pvpTargetList) and (Config.IgnoreFriends == true) and Combat.PvP and plrTgt.plr and Combat.PvP.isProtected(plrTgt.plr)
                                 if (not skipProt) and (plrTgt.part.Position - root.Position).Magnitude <= maxReachPlr then
-                                    -- In Hitbox-Only Bring mode, ONLY touch the brought HumanoidRootPart hitbox (never distant Torso/Head!)
                                     hitTgts[#hitTgts + 1] = plrTgt.part
-                                    if not isHitboxBringMode then
-                                        if plrTgt.torso and plrTgt.torso.Parent and (plrTgt.torso.Position - root.Position).Magnitude <= maxReachPlr then
-                                            hitTgts[#hitTgts + 1] = plrTgt.torso
-                                        end
-                                        if plrTgt.head and plrTgt.head.Parent and (plrTgt.head.Position - root.Position).Magnitude <= maxReachPlr then
-                                            hitTgts[#hitTgts + 1] = plrTgt.head
-                                        end
+                                    if plrTgt.torso and plrTgt.torso.Parent and (plrTgt.torso.Position - root.Position).Magnitude <= maxReachPlr then
+                                        hitTgts[#hitTgts + 1] = plrTgt.torso
+                                    end
+                                    if plrTgt.head and plrTgt.head.Parent and (plrTgt.head.Position - root.Position).Magnitude <= maxReachPlr then
+                                        hitTgts[#hitTgts + 1] = plrTgt.head
                                     end
                                 end
                             end
@@ -13088,14 +13083,10 @@ local BossEngine = {
 end)()
 
 ----------------------------------------------------------------
--- PvP Kills Engine v67 (Combat.PvP):
---   * Accurate Friends / Friend List & Clans Shield (ZERO false-positive "Safe: 9"!)
---   * Hitbox-Only Bring (moves ONLY enemy HumanoidRootPart hitbox in front of user
---     with Motor6D Root.C0 inverse offset so the enemy's visible body stays away!)
---   * Auto Kill All Players (Hitbox-Only Bring + Turbo Real-Damage Dual-Hand Punch)
---   * Bring Enemy Hitbox (Hitbox-Only Bring, NO auto-punch, NO auto-equip — user decides!)
---   * Fast Blink Kill Aura (visible neon circle on user's feet, instant blink behind
---     enemy in circle -> rapid kill -> instant blink back to exact previous place!)
+-- PvP Kills Engine v75 (Combat.PvP):
+--   * Accurate Friends / Friend List & Clans Shield (Ignore Friends)
+--   * Multi-Target Player Kill (Multi-Select · Select All · Clear to None
+--     · Instant TP + Smooth Moving Tween + Zero-Spam Single-Punch Verify)
 ----------------------------------------------------------------
 ;(function()
     local PvP = {
@@ -13106,72 +13097,30 @@ end)()
         activeEnemyCount = 0,
         statusText = "Idle",
         -- Friend & Clan caches (pre-warmed on boot, rate-limit safe!)
-        friendSet = {},            -- [userId] = true (from GetFriendsAsync full friend list)
-        friendCheckRes = {},       -- [userId] = true | false (from IsFriendsWith)
-        friendFirstSeen = {},      -- [userId] = clock() (2.0s max pending fail-safe)
-        friendQueue = {},          -- staggered single-worker queue (zero HTTP 429 storm!)
+        friendSet = {},
+        friendCheckRes = {},
+        friendFirstSeen = {},
+        friendQueue = {},
         friendQueuedMap = {},
         friendWorkerRunning = false,
         friendsListLoaded = false,
         friendsListLoading = false,
-        clanCache = {},            -- [userId] = { [clanKey] = true }
+        clanCache = {},
         lastClanRefreshT = -100,
-        -- Decoupled Hitbox-Only Bring records:
-        -- [eRoot] = {char, rootJoint, origC0, origSize, origCanCollide, origMassless, origCanTouch, realRootCF, lastFrontCF, selBox}
-        pulledBackup = setmetatable({}, {__mode = "k"}),
-        pulledEnemies = {},
         lastHitEnemies = setmetatable({}, {__mode = "k"}),
         countedDead = setmetatable({}, {__mode = "k"}),
-        -- Kill Aura state
-        MAX_AURA_STUDS = 200,
-        auraAttacking = false,
-        auraOriginCF = nil,
-        auraTargetPlr = nil,
-        auraTargetStartT = 0,
-        auraLastHp = 0,
-        auraLastDmgT = 0,
-        auraStrikePhase = false,
-        auraReturnCF = nil,
-        auraReturnUntil = 0,
-        wasFrozenBeforeAura = false,
-        -- Hitbox-Only Bring contact pulse phase (forces fresh native RightHand/LeftHand.Touched every strike!)
-        hitboxPulseIn = true,
-        hitboxLastPulseT = 0,
-        tempIgnore = setmetatable({}, {__mode = "k"}),
-        previewUntil = 0,
-        -- Visible feet aura ring (28 neon segments + subtle ground disc in CurrentCamera)
-        RING_SEGMENTS = 28,
-        ringModel = nil,
-        ringSegs = {},
-        ringDisc = nil,
-        ringCos = {},
-        ringSin = {},
-        ringAng = {},
-        lastRingRad = -1,
-        lastRingColorMode = -1,
-        -- Target Player state (Teleport + Smooth Moving Tween + Single-Punch Verify)
-        targetPlayerObj = nil,
+        -- Multi-Target Player Kill state (Teleport + Smooth Moving Tween + Single-Punch Verify)
+        activeTargetPlr = nil,
         targetAttacking = false,
         targetArrived = false,
         targetEngagedHum = nil,
         targetNextPunchAt = 0,
         targetLastStrikeT = 0,
         targetHoldCF = nil,
-        -- Strike pacing
-        pvpPunchAcc = 1.0,
         pvpRightHand = true,
         lastStrikeT = 0,
     }
     Combat.PvP = PvP
-
-    for i = 1, PvP.RING_SEGMENTS do
-        local a0 = ((i - 1) / PvP.RING_SEGMENTS) * (M.pi * 2)
-        local a1 = (i / PvP.RING_SEGMENTS) * (M.pi * 2)
-        local am = (a0 + a1) * 0.5
-        PvP.ringCos[i] = M.cos(am)
-        PvP.ringSin[i] = M.sin(am)
-        PvP.ringAng[i] = -am
-    end
 
     -- Strict Clan Name/Tag normalizer (REJECTS booleans, numbers, generic ranks, titles & empty strings!)
     local IGNORED_CLAN_VALS = {
@@ -13514,414 +13463,13 @@ end)()
     end
 
     ----------------------------------------------------------------
-    -- True Decoupled Hitbox-Only Bring (Auto Kill All Players):
-    -- Brings ONLY Enemy HumanoidRootPart Hitbox to Your Fists;
-    -- Enemy Visible Character Body NEVER Moves From Its Real World Position!
+    -- Multi-Target Player Kill Selection & Cycling Engine
     ----------------------------------------------------------------
-    local function findEnemyRootJoint(ch, eRoot)
-        if not (ch and eRoot) then return nil, nil end
-        local lt = ch:FindFirstChild("LowerTorso")
-        local j = lt and lt:FindFirstChild("Root")
-        if j and j:IsA("Motor6D") and (j.Part0 == eRoot or j.Part1 == eRoot) then
-            return j, (j.Part0 == eRoot) and 0 or 1
+    local function ensureTargetMap()
+        if type(Config.TargetPlayerNames) ~= "table" then
+            Config.TargetPlayerNames = {}
         end
-        local r6j = eRoot:FindFirstChild("RootJoint")
-        if r6j and r6j:IsA("Motor6D") and (r6j.Part0 == eRoot or r6j.Part1 == eRoot) then
-            return r6j, (r6j.Part0 == eRoot) and 0 or 1
-        end
-        for _, d in ipairs(ch:GetDescendants()) do
-            if d:IsA("Motor6D") and (d.Part0 == eRoot or d.Part1 == eRoot) and d.Part0 and d.Part1 and d.Part0 ~= d.Part1 then
-                return d, (d.Part0 == eRoot) and 0 or 1
-            end
-        end
-        return nil, nil
-    end
-
-    local function restoreOneHitboxRec(eRoot, rec)
-        if not rec then return end
-        if rec.selBox then
-            pcall(rec.selBox.Destroy, rec.selBox)
-            rec.selBox = nil
-        end
-        if rec.rootJoint and rec.rootJoint.Parent then
-            pcall(function()
-                if rec.origC0 then rec.rootJoint.C0 = rec.origC0 end
-                if rec.origC1 then rec.rootJoint.C1 = rec.origC1 end
-            end)
-        end
-        if eRoot and eRoot.Parent and eRoot:IsA("BasePart") then
-            pcall(function()
-                if rec.origSize then eRoot.Size = rec.origSize end
-                if rec.origCanCollide ~= nil then eRoot.CanCollide = rec.origCanCollide end
-                if rec.origMassless ~= nil then eRoot.Massless = rec.origMassless end
-                if rec.origCanTouch ~= nil then eRoot.CanTouch = rec.origCanTouch end
-                if rec.realRootCF then
-                    eRoot.AssemblyLinearVelocity = Vector3.zero
-                    eRoot.AssemblyAngularVelocity = Vector3.zero
-                    eRoot.CFrame = rec.realRootCF
-                end
-            end)
-        end
-    end
-
-    function PvP.restorePulledHitboxes()
-        for eRoot, rec in pairs(PvP.pulledBackup) do
-            restoreOneHitboxRec(eRoot, rec)
-            PvP.pulledBackup[eRoot] = nil
-        end
-        PvP.pulledEnemies = {}
-    end
-
-    function PvP.restoreSingleEnemyChar(ch)
-        if not ch then return end
-        for eRoot, rec in pairs(PvP.pulledBackup) do
-            if (not eRoot) or (not eRoot.Parent) or rec.char == ch or (eRoot.Parent and eRoot:IsDescendantOf(ch)) then
-                restoreOneHitboxRec(eRoot, rec)
-                PvP.pulledBackup[eRoot] = nil
-            end
-        end
-    end
-
-    function PvP.pullEnemyHitboxOnly(enemy, myRoot)
-        if not (enemy and enemy.part and enemy.part.Parent and myRoot and myRoot.Parent) then return end
-        local eRoot = enemy.part
-        local rec = PvP.pulledBackup[eRoot]
-        -- Alternate between directly overlapping player's punch hands (-0.8 studs) and just outside hand reach (-4.6 studs)
-        -- so Roblox's native physics engine fires brand-new RightHand/LeftHand.Touched contacts on EVERY strike!
-        local zOff = PvP.hitboxPulseIn and -0.85 or -4.60
-        local frontCF = myRoot.CFrame * CFrame.new(0, 0, zOff)
-
-        if not rec then
-            local rj, side = findEnemyRootJoint(enemy.char, eRoot)
-            local box = nil
-            local cam = workspace.CurrentCamera
-            if cam then
-                pcall(function()
-                    local sb = Instance.new("SelectionBox")
-                    sb.Name = Core.randomGuidName()
-                    sb.Adornee = eRoot
-                    sb.Color3 = Theme.HeaderAccent
-                    sb.SurfaceColor3 = Theme.HeaderAccent
-                    sb.LineThickness = 0.032
-                    sb.Transparency = 0.28
-                    sb.SurfaceTransparency = 0.88
-                    sb.Parent = cam
-                    box = sb
-                end)
-            end
-            rec = {
-                char = enemy.char,
-                rootJoint = rj,
-                jointSide = side or 0,
-                origC0 = rj and rj.C0 or nil,
-                origC1 = rj and rj.C1 or nil,
-                origSize = eRoot.Size,
-                origCanCollide = eRoot.CanCollide,
-                origMassless = eRoot.Massless,
-                origCanTouch = eRoot.CanTouch,
-                realRootCF = eRoot.CFrame,
-                lastFrontCF = frontCF,
-                selBox = box,
-            }
-            PvP.pulledBackup[eRoot] = rec
-        else
-            -- ONLY refresh realRootCF when Roblox genuinely replicated the enemy far from our bring zone (>14 studs)!
-            -- Prevents small gravity/walk drift (<14 studs) from EVER overwriting realRootCF and pulling their visible body!
-            local ePos = eRoot.Position
-            if ePos.Y > -120 and rec.lastFrontCF
-                and (ePos - rec.lastFrontCF.Position).Magnitude > 14.0
-                and (ePos - myRoot.Position).Magnitude > 14.0 then
-                rec.realRootCF = eRoot.CFrame
-            end
-            if (not rec.rootJoint) or (not rec.rootJoint.Parent) then
-                local rj, side = findEnemyRootJoint(enemy.char, eRoot)
-                if rj then
-                    rec.rootJoint = rj
-                    rec.jointSide = side or 0
-                    rec.origC0 = rj.C0
-                    rec.origC1 = rj.C1
-                end
-            end
-        end
-
-        rec.lastFrontCF = frontCF
-        pcall(function()
-            eRoot.CanCollide = false
-            eRoot.Massless = true
-            eRoot.CanTouch = true
-            if eRoot.Size.X < 6.0 then eRoot.Size = Vector3.new(6.2, 6.2, 6.2) end
-            eRoot.AssemblyLinearVelocity = Vector3.zero
-            eRoot.AssemblyAngularVelocity = Vector3.zero
-            eRoot.CFrame = frontCF
-            -- Exact inverse Motor6D compensation (supports BOTH Part0 == eRoot AND Part1 == eRoot!):
-            -- ONLY the invisible hitbox (HumanoidRootPart) moves to frontCF; visible character body stays at realRootCF!
-            if rec.rootJoint and rec.rootJoint.Parent and rec.realRootCF then
-                if rec.jointSide == 0 and rec.origC0 then
-                    rec.rootJoint.C0 = frontCF:ToObjectSpace(rec.realRootCF) * rec.origC0
-                elseif rec.jointSide == 1 and rec.origC1 then
-                    rec.rootJoint.C1 = frontCF:ToObjectSpace(rec.realRootCF) * rec.origC1
-                end
-            end
-        end)
-    end
-
-    function PvP.holdPulledHitboxesRender()
-        if not (Config.Active and Config.AutoKillAllPlayers and not Config.AutoKillBoss) then return end
-        if #PvP.pulledEnemies == 0 then return end
-        local char = Player.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not (root and root.Parent) then return end
-        for i = 1, #PvP.pulledEnemies do
-            local e = PvP.pulledEnemies[i]
-            if e and e.part and e.part.Parent and e.hum and e.hum.Health > 0 then
-                PvP.pullEnemyHitboxOnly(e, root)
-            end
-        end
-    end
-
-    ----------------------------------------------------------------
-    -- Visible Feet Aura Circle (Zero-Lag 28-Segment Neon Ring + Disc)
-    ----------------------------------------------------------------
-    function PvP.getAuraRadius()
-        local pct = M.clamp(tonumber(Config.KillAuraRangePct) or 0, 0, 100)
-        return (pct / 100) * PvP.MAX_AURA_STUDS
-    end
-
-    function PvP.destroyAuraVisual()
-        if PvP.ringModel then
-            pcall(PvP.ringModel.Destroy, PvP.ringModel)
-            PvP.ringModel = nil
-        end
-        PvP.ringSegs = {}
-        PvP.ringDisc = nil
-        PvP.lastRingRad = -1
-        PvP.lastRingColorMode = -1
-    end
-
-    local function ensureAuraVisual()
-        local cam = workspace.CurrentCamera
-        if not cam then return false end
-        if PvP.ringModel and PvP.ringModel.Parent == cam and #PvP.ringSegs == PvP.RING_SEGMENTS then
-            return true
-        end
-        PvP.destroyAuraVisual()
-        local mdl = Instance.new("Model")
-        mdl.Name = Core.randomGuidName()
-        local segs = {}
-        for i = 1, PvP.RING_SEGMENTS do
-            local p = Instance.new("Part")
-            p.Name = "S" .. tostring(i)
-            p.Anchored = true
-            p.CanCollide = false
-            p.CanQuery = false
-            p.CanTouch = false
-            p.CastShadow = false
-            p.Material = Enum.Material.Neon
-            p.Color = Theme.CyberCyan
-            p.Transparency = 0.14
-            p.TopSurface = Enum.SurfaceType.Smooth
-            p.BottomSurface = Enum.SurfaceType.Smooth
-            p.Parent = mdl
-            segs[i] = p
-        end
-        local disc = Instance.new("Part")
-        disc.Name = "D"
-        disc.Shape = Enum.PartType.Cylinder
-        disc.Anchored = true
-        disc.CanCollide = false
-        disc.CanQuery = false
-        disc.CanTouch = false
-        disc.CastShadow = false
-        disc.Material = Enum.Material.Neon
-        disc.Color = Theme.HeaderAccent
-        disc.Transparency = 0.90
-        disc.Parent = mdl
-        mdl.Parent = cam
-        PvP.ringModel = mdl
-        PvP.ringSegs = segs
-        PvP.ringDisc = disc
-        PvP.lastRingRad = -1
-        PvP.lastRingColorMode = -1
-        return true
-    end
-
-    function PvP.updateAuraVisual(now)
-        local rad = PvP.getAuraRadius()
-        local wantShow = Config.Active and (not Config.AutoKillBoss) and (rad > 0.25)
-            and (Config.KillAuraEnabled or (now < (PvP.previewUntil or 0)))
-        if not wantShow then
-            if PvP.ringModel then PvP.destroyAuraVisual() end
-            return
-        end
-        local char = Player.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not (root and root.Parent) then
-            if PvP.ringModel then PvP.destroyAuraVisual() end
-            return
-        end
-        if not ensureAuraVisual() then return end
-
-        local hip = (hum and hum.HipHeight and hum.HipHeight > 0) and hum.HipHeight or 2.0
-        local halfH = (root.Size and root.Size.Y or 2.0) * 0.5
-        local anchorPos = (PvP.auraAttacking and PvP.auraOriginCF) and PvP.auraOriginCF.Position or root.Position
-        local cx, cz = anchorPos.X, anchorPos.Z
-        local feetY = anchorPos.Y - (hip + halfH) + 0.14
-
-        local colorMode = PvP.auraAttacking and 2 or (Config.KillAuraEnabled and 1 or 0)
-        local radChanged = M.abs(rad - PvP.lastRingRad) >= 0.05
-        local colChanged = (colorMode ~= PvP.lastRingColorMode)
-        if radChanged or colChanged then
-            PvP.lastRingRad = rad
-            PvP.lastRingColorMode = colorMode
-            local segLen = 2 * rad * M.sin(M.pi / PvP.RING_SEGMENTS) + 0.20
-            local thick = M.clamp(0.18 + rad * 0.0022, 0.20, 0.58)
-            local segCol = (colorMode == 2) and Color3.fromRGB(255, 58, 118)
-                or ((colorMode == 1) and Theme.CyberCyan or Theme.SakuraPink)
-            local discCol = (colorMode == 2) and Color3.fromRGB(255, 45, 95) or Theme.HeaderAccent
-            for i = 1, PvP.RING_SEGMENTS do
-                local seg = PvP.ringSegs[i]
-                if seg then
-                    if radChanged then seg.Size = Vector3.new(thick, 0.16, segLen) end
-                    if colChanged then seg.Color = segCol end
-                end
-            end
-            if PvP.ringDisc then
-                if radChanged then PvP.ringDisc.Size = Vector3.new(0.06, rad * 2, rad * 2) end
-                if colChanged then
-                    PvP.ringDisc.Color = discCol
-                    PvP.ringDisc.Transparency = (colorMode == 2) and 0.84 or 0.91
-                end
-            end
-        end
-
-        for i = 1, PvP.RING_SEGMENTS do
-            local seg = PvP.ringSegs[i]
-            if seg then
-                local sx = cx + PvP.ringCos[i] * rad
-                local sz = cz + PvP.ringSin[i] * rad
-                seg.CFrame = CFrame.new(sx, feetY, sz) * CFrame.Angles(0, PvP.ringAng[i], 0)
-            end
-        end
-        if PvP.ringDisc then
-            PvP.ringDisc.CFrame = CFrame.new(cx, feetY - 0.05, cz) * CFrame.Angles(0, 0, M.pi * 0.5)
-        end
-    end
-
-    ----------------------------------------------------------------
-    -- Kill Aura Blink Return & Horizontal-Circle Enemy Targeting
-    ----------------------------------------------------------------
-    function PvP.returnFromAura()
-        local originCF = PvP.auraOriginCF
-        PvP.auraAttacking = false
-        PvP.auraTargetPlr = nil
-        PvP.auraOriginCF = nil
-        local char = Player.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if originCF then
-            PvP.auraReturnCF = originCF
-            PvP.auraReturnUntil = M.clock() + 0.14
-            if root and root.Parent then
-                pcall(function()
-                    root.AssemblyLinearVelocity = Vector3.zero
-                    root.AssemblyAngularVelocity = Vector3.zero
-                    root.CFrame = originCF
-                end)
-            end
-        end
-        if PvP.wasFrozenBeforeAura or CharPhysics.freezeEnabled then
-            PvP.wasFrozenBeforeAura = false
-            if CharPhysics.freezeEnabled and originCF then
-                CharPhysics.freezeCF = originCF
-                if root and root.Parent then pcall(function() root.Anchored = true end) end
-            end
-        end
-    end
-
-    local function flatDistXZ(a, b)
-        local dx = a.X - b.X
-        local dz = a.Z - b.Z
-        return M.sqrt(dx * dx + dz * dz), M.abs(a.Y - b.Y)
-    end
-
-    local function findNearestAuraEnemy(centerPos, radius, now)
-        if radius <= 0.25 or not centerPos then return nil end
-        local best, bestD = nil, radius
-        local fCnt, cCnt = 0, 0
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= Player then
-                local reason = PvP.getProtectionReason(plr)
-                if reason == "friend" then
-                    fCnt += 1
-                elseif reason == "clan" then
-                    cCnt += 1
-                else
-                    local ignU = PvP.tempIgnore[plr]
-                    if not (ignU and now < ignU) then
-                        local info = PvP.getValidEnemyInfo(plr)
-                        if info then
-                            local hd, dy = flatDistXZ(info.part.Position, centerPos)
-                            if hd <= bestD and dy <= 55 then
-                                bestD = hd
-                                best = info
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        PvP.protectedFriends = fCnt
-        PvP.protectedClans = cCnt
-        PvP.protectedCount = fCnt + cCnt
-        return best
-    end
-
-    -- Snap close enough (0.35 - 0.95 studs behind, alternating slightly on each strike) so BOTH hands
-    -- physically overlap the enemy's torso/HumanoidRootPart on client & server for instant guaranteed kills!
-    local function snapBehindEnemy(myRoot, enemyRoot)
-        local distBack = PvP.auraStrikePhase and 0.35 or 0.95
-        local backCF = enemyRoot.CFrame * CFrame.new(0, 0, distBack)
-        local goalPos = Vector3.new(backCF.Position.X, M.max(enemyRoot.Position.Y, -40), backCF.Position.Z)
-        local lookPt = Vector3.new(enemyRoot.Position.X, goalPos.Y, enemyRoot.Position.Z)
-        local cf = ((lookPt - goalPos).Magnitude > 0.15) and CFrame.new(goalPos, lookPt) or CFrame.new(goalPos)
-        myRoot.AssemblyLinearVelocity = Vector3.zero
-        myRoot.AssemblyAngularVelocity = Vector3.zero
-        myRoot.CFrame = cf
-    end
-
-    local function firePvPStrikes(dt, enemyList, rateSteady, rateLow)
-        local liveP = Telemetry.livePing or 0
-        local pingDelta = liveP - (Telemetry.baselinePing or 65)
-        local lowFps = (Telemetry.liveFrameMs or 16.6) > 22.0
-        local rate
-        if pingDelta > 110 or liveP > 300 then
-            rate = M.min(rateLow, 6.0)
-        elseif lowFps or pingDelta > 45 or liveP > 180 then
-            rate = rateLow
-        else
-            rate = rateSteady
-        end
-        PvP.pvpPunchAcc = M.min(PvP.pvpPunchAcc + rate * M.min(dt, 0.05), 1.5)
-        local now = M.clock()
-        if PvP.pvpPunchAcc >= 1.0 then
-            PvP.pvpPunchAcc -= 1.0
-            PvP.pvpRightHand = not PvP.pvpRightHand
-            PvP.auraStrikePhase = not PvP.auraStrikePhase
-            PvP.hitboxPulseIn = true
-            PvP.hitboxLastPulseT = now
-            if Combat.executeStrike(PvP.pvpRightHand, 1, lowFps, nil, enemyList) then
-                PvP.lastStrikeT = now
-                Telemetry.punchesTotal += 1
-                Telemetry.recordEvent(Telemetry.punchTracker, 1)
-                for i = 1, #enemyList do
-                    local e = enemyList[i]
-                    if e and e.hum then PvP.lastHitEnemies[e.hum] = now end
-                end
-            end
-        elseif Config.AutoKillAllPlayers and PvP.hitboxPulseIn and (now - (PvP.hitboxLastPulseT or 0)) >= 0.055 then
-            -- Step hitbox briefly out of hand overlap between strikes so next strike triggers fresh Touched!
-            PvP.hitboxPulseIn = false
-        end
+        return Config.TargetPlayerNames
     end
 
     function PvP.findPlayerByQuery(rawQuery)
@@ -13944,33 +13492,166 @@ end)()
         return exactMatch or prefixMatch or subMatch
     end
 
-    function PvP.setTargetPlayer(plr)
-        if plr and plr ~= Player and plr.Parent ~= nil then
-            PvP.targetPlayerObj = plr
-            Config.TargetPlayerName = plr.Name
+    function PvP.isPlayerSelected(plr)
+        if not (plr and plr ~= Player and plr.Parent ~= nil) then return false end
+        if Config.TargetAllPlayers then
+            if Config.IgnoreFriends and PvP.isProtected(plr) then return false end
+            return true
+        end
+        local map = ensureTargetMap()
+        return map[plr.Name:lower()] ~= nil
+    end
+
+    function PvP.syncTargetSummary()
+        local map = ensureTargetMap()
+        local cnt, onlyName = 0, ""
+        for _, v in pairs(map) do
+            if v then
+                cnt += 1
+                onlyName = tostring(v)
+            end
+        end
+        if Config.TargetAllPlayers then
+            Config.TargetPlayerName = "ALL"
+        elseif cnt == 1 then
+            Config.TargetPlayerName = onlyName
+        elseif cnt > 1 then
+            Config.TargetPlayerName = tostring(cnt) .. " Selected"
         else
-            PvP.targetPlayerObj = nil
             Config.TargetPlayerName = ""
         end
+    end
+
+    function PvP.clearAllTargets()
+        Config.TargetAllPlayers = false
+        Config.TargetPlayerNames = {}
+        Config.TargetPlayerName = ""
+        PvP.activeTargetPlr = nil
+        PvP.targetAttacking = false
         PvP.targetArrived = false
         PvP.targetEngagedHum = nil
         PvP.targetNextPunchAt = 0
         PvP.targetHoldCF = nil
+        PvP.activeEnemyCount = 0
     end
 
-    function PvP.resolveTargetPlayer()
-        if PvP.targetPlayerObj and PvP.targetPlayerObj.Parent ~= nil and PvP.targetPlayerObj ~= Player then
-            return PvP.targetPlayerObj
-        end
-        local q = tostring(Config.TargetPlayerName or "")
-        if q ~= "" then
-            local found = PvP.findPlayerByQuery(q)
-            if found then
-                PvP.targetPlayerObj = found
-                return found
+    function PvP.selectAllTargets()
+        local map = {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= Player and plr.Parent ~= nil then
+                if not (Config.IgnoreFriends and PvP.isProtected(plr)) then
+                    map[plr.Name:lower()] = plr.Name
+                end
             end
         end
-        return nil
+        Config.TargetPlayerNames = map
+        Config.TargetAllPlayers = true
+        PvP.syncTargetSummary()
+        PvP.targetArrived = false
+        PvP.targetNextPunchAt = 0
+    end
+
+    function PvP.toggleTargetPlayer(plr)
+        if not (plr and plr ~= Player and plr.Parent ~= nil) then return false end
+        local key = plr.Name:lower()
+        local map = ensureTargetMap()
+
+        -- If currently in Select All mode and user clicks a player, materialize current server list first then uncheck that player!
+        if Config.TargetAllPlayers then
+            Config.TargetAllPlayers = false
+            map = {}
+            for _, other in ipairs(Players:GetPlayers()) do
+                if other ~= Player and other.Parent ~= nil then
+                    if not (Config.IgnoreFriends and PvP.isProtected(other)) then
+                        map[other.Name:lower()] = other.Name
+                    end
+                end
+            end
+            map[key] = nil
+            Config.TargetPlayerNames = map
+            if PvP.activeTargetPlr == plr then
+                PvP.activeTargetPlr = nil
+                PvP.targetArrived = false
+                PvP.targetEngagedHum = nil
+                PvP.targetNextPunchAt = 0
+            end
+            PvP.syncTargetSummary()
+            return false
+        end
+
+        if map[key] ~= nil then
+            map[key] = nil
+            if PvP.activeTargetPlr == plr then
+                PvP.activeTargetPlr = nil
+                PvP.targetArrived = false
+                PvP.targetEngagedHum = nil
+                PvP.targetNextPunchAt = 0
+            end
+            PvP.syncTargetSummary()
+            return false
+        else
+            map[key] = plr.Name
+            PvP.syncTargetSummary()
+            return true
+        end
+    end
+
+    function PvP.addTargetPlayer(plr)
+        if not (plr and plr ~= Player and plr.Parent ~= nil) then return false end
+        local map = ensureTargetMap()
+        map[plr.Name:lower()] = plr.Name
+        PvP.syncTargetSummary()
+        return true
+    end
+
+    function PvP.getSelectedTargets()
+        local selected = {}
+        local fCnt, cCnt = 0, 0
+        local map = ensureTargetMap()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= Player and plr.Parent ~= nil then
+                local reason = PvP.getProtectionReason(plr)
+                if reason == "friend" then
+                    fCnt += 1
+                elseif reason == "clan" then
+                    cCnt += 1
+                end
+                if Config.TargetAllPlayers then
+                    if not reason then
+                        selected[#selected + 1] = plr
+                    end
+                elseif map[plr.Name:lower()] ~= nil then
+                    selected[#selected + 1] = plr
+                end
+            end
+        end
+        PvP.protectedFriends = fCnt
+        PvP.protectedClans = cCnt
+        PvP.protectedCount = fCnt + cCnt
+        return selected
+    end
+
+    function PvP.getTargetHeaderLabel()
+        local sel = PvP.getSelectedTargets()
+        local n = #sel
+        if Config.TargetAllPlayers then
+            return M.fmtStr("All (%d)", n)
+        end
+        if n == 0 then
+            -- Also check if offline/typed names are stored
+            local map = ensureTargetMap()
+            local storedCnt, storedOne = 0, nil
+            for _, v in pairs(map) do
+                if v then storedCnt += 1; storedOne = tostring(v) end
+            end
+            if storedCnt == 0 then return "None" end
+            if storedCnt == 1 then return storedOne end
+            return M.fmtStr("%d Selected", storedCnt)
+        elseif n == 1 then
+            return sel[1].Name
+        else
+            return M.fmtStr("%d Selected", n)
+        end
     end
 
     function PvP.getTargetPlayerInfo(plr)
@@ -13988,6 +13669,41 @@ end)()
             torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"),
             head = ch:FindFirstChild("Head"),
         }, hasFF
+    end
+
+    function PvP.pickNextAliveTarget(myRoot)
+        local selected = PvP.getSelectedTargets()
+        local totalSel = #selected
+        if totalSel == 0 then return nil, 0, 0, 0 end
+
+        -- Stay locked on the current selected target until they die or gain ForceField
+        if PvP.activeTargetPlr and PvP.isPlayerSelected(PvP.activeTargetPlr) then
+            local curInfo, curFF = PvP.getTargetPlayerInfo(PvP.activeTargetPlr)
+            if curInfo and not curFF then
+                return curInfo, totalSel, 0, 0
+            end
+        end
+
+        -- Otherwise immediately pick the nearest alive, non-shielded selected player!
+        local myPos = myRoot and myRoot.Position or Vector3.zero
+        local bestInfo, bestDist = nil, M.huge
+        local ffCnt, deadCnt = 0, 0
+        for i = 1, totalSel do
+            local plr = selected[i]
+            local info, hasFF = PvP.getTargetPlayerInfo(plr)
+            if not info then
+                deadCnt += 1
+            elseif hasFF then
+                ffCnt += 1
+            else
+                local d = (info.part.Position - myPos).Magnitude
+                if d < bestDist then
+                    bestDist = d
+                    bestInfo = info
+                end
+            end
+        end
+        return bestInfo, totalSel, ffCnt, deadCnt
     end
 
     function PvP.computeTargetFollowCF(myRoot, targetInfo, dt)
@@ -14025,8 +13741,8 @@ end)()
         local dist = delta.Magnitude
         local safeDt = M.clamp(tonumber(dt) or 0.016, 0.004, 0.05)
         local stepPos
-        if (not PvP.targetArrived) or dist > 32 then
-            -- Instant teleport on initial engage, respawn, or long-distance jump
+        if (not PvP.targetArrived) or dist > 30 then
+            -- Instant teleport on initial engage, target switch, respawn, or long-distance jump
             stepPos = goalPos
             PvP.targetArrived = true
         elseif dist <= 0.35 then
@@ -14042,62 +13758,35 @@ end)()
         return nextCF, (tPos - stepPos).Magnitude
     end
 
-    -- Stepped physics hold (keeps Target Player tween, decoupled hitboxes & Kill Aura glued with ZERO rubberband!)
+    -- Stepped physics hold (keeps Multi-Target Player teleport/tween glued with ZERO rubberband!)
     function PvP.stepPhysics(stepDt)
         if not Config.Active or Config.AutoKillBoss then return end
+        if not (Config.TargetPlayerEnabled and PvP.targetAttacking and PvP.activeTargetPlr) then return end
         local char = Player.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if not (root and root.Parent) then return end
 
-        if Config.TargetPlayerEnabled and PvP.targetAttacking then
-            local tPlr = PvP.resolveTargetPlayer()
-            local tInfo, hasFF = PvP.getTargetPlayerInfo(tPlr)
-            if tInfo and not hasFF then
-                if root.Anchored then pcall(function() root.Anchored = false end) end
-                local nextCF = PvP.computeTargetFollowCF(root, tInfo, stepDt)
-                PvP.targetHoldCF = nextCF
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-                root.CFrame = nextCF
-            end
-        elseif Config.KillAuraEnabled and PvP.auraAttacking and PvP.auraTargetPlr then
-            local info = PvP.getValidEnemyInfo(PvP.auraTargetPlr)
-            if info then
-                if root.Anchored then pcall(function() root.Anchored = false end) end
-                snapBehindEnemy(root, info.part)
-            end
-        elseif PvP.auraReturnCF and M.clock() < (PvP.auraReturnUntil or 0) then
+        local tInfo, hasFF = PvP.getTargetPlayerInfo(PvP.activeTargetPlr)
+        if tInfo and not hasFF then
+            if root.Anchored then pcall(function() root.Anchored = false end) end
+            local nextCF = PvP.computeTargetFollowCF(root, tInfo, stepDt)
+            PvP.targetHoldCF = nextCF
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
-            root.CFrame = PvP.auraReturnCF
-        elseif Config.AutoKillAllPlayers then
-            for i = 1, #PvP.pulledEnemies do
-                local e = PvP.pulledEnemies[i]
-                if e and e.part and e.part.Parent and e.hum and e.hum.Health > 0 then
-                    PvP.pullEnemyHitboxOnly(e, root)
-                end
-            end
+            root.CFrame = nextCF
         end
     end
 
-    -- Main Heartbeat step for Target Player, Kill Aura, and Auto Kill All Players
+    -- Main Heartbeat step for Multi-Target Player Kill (TP + Moving Tween + Single-Punch Verify)
     function PvP.step(dt)
         local now = M.clock()
         PvP.checkConfirmedKills(now)
-        if not Config.Active or Config.AutoKillBoss then
+        if not Config.Active or Config.AutoKillBoss or not Config.TargetPlayerEnabled then
+            PvP.activeTargetPlr = nil
             PvP.targetAttacking = false
             PvP.targetArrived = false
             PvP.targetEngagedHum = nil
-            if PvP.auraAttacking then PvP.returnFromAura() end
-            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
-            return
-        end
-        if not (Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.TargetPlayerEnabled) then
-            PvP.targetAttacking = false
-            PvP.targetArrived = false
-            PvP.targetEngagedHum = nil
-            if PvP.auraAttacking then PvP.returnFromAura() end
-            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
+            PvP.activeEnemyCount = 0
             return
         end
 
@@ -14106,219 +13795,74 @@ end)()
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not (root and root.Parent and hum and hum.Health > 0) then
-            if PvP.auraAttacking then PvP.returnFromAura() end
+            PvP.targetAttacking = false
             PvP.statusText = "Waiting for Character..."
             return
         end
 
-        -- MODE D: TARGET PLAYER (Teleport + Smooth Moving Tween + Single-Punch Verify Until Dead!)
-        if Config.TargetPlayerEnabled then
-            if PvP.auraAttacking then PvP.returnFromAura() end
-            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
-
-            local tPlr = PvP.resolveTargetPlayer()
-            if not tPlr then
-                PvP.targetAttacking = false
-                PvP.targetArrived = false
-                PvP.targetEngagedHum = nil
-                PvP.activeEnemyCount = 0
-                PvP.statusText = (tostring(Config.TargetPlayerName or "") ~= "")
-                    and ("Target Left: " .. tostring(Config.TargetPlayerName))
-                    or "Target Player: Select Target"
-                return
-            end
-
-            local tInfo, hasFF = PvP.getTargetPlayerInfo(tPlr)
-            if not tInfo then
-                PvP.targetAttacking = false
-                PvP.targetArrived = false
-                PvP.targetEngagedHum = nil
-                PvP.targetNextPunchAt = 0
-                PvP.activeEnemyCount = 0
-                PvP.statusText = "Target: " .. tPlr.Name .. " (Waiting Respawn)"
-                return
-            end
-            if hasFF then
-                PvP.targetAttacking = false
-                PvP.targetEngagedHum = nil
-                PvP.targetNextPunchAt = 0
-                PvP.activeEnemyCount = 0
-                PvP.statusText = "Target: " .. tPlr.Name .. " (Spawn Shield)"
-                return
-            end
-
-            -- Reset per-life single-punch check when target spawns fresh
-            if PvP.targetEngagedHum ~= tInfo.hum then
-                PvP.targetEngagedHum = tInfo.hum
-                PvP.targetArrived = false
-                PvP.targetNextPunchAt = 0
-            end
-
-            PvP.targetAttacking = true
-            PvP.activeEnemyCount = 1
-            if root.Anchored then pcall(function() root.Anchored = false end) end
-            local nextCF, distToTgt = PvP.computeTargetFollowCF(root, tInfo, dt)
-            PvP.targetHoldCF = nextCF
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-            root.CFrame = nextCF
-
-            -- Strictly ONE punch at a time: throw 1 punch -> wait & check if still alive -> punch 1 more time if NOT dead!
-            if distToTgt <= 9.0 and now >= (PvP.targetNextPunchAt or 0) then
-                PvP.pvpRightHand = not PvP.pvpRightHand
-                if Combat.executeStrike(PvP.pvpRightHand, 1, false, nil, {tInfo}, true) then
-                    PvP.lastStrikeT = now
-                    PvP.targetLastStrikeT = now
-                    PvP.lastHitEnemies[tInfo.hum] = now
-                    Telemetry.punchesTotal += 1
-                    Telemetry.recordEvent(Telemetry.punchTracker, 1)
-                    local pingSec = (tonumber(Telemetry.livePing) or 60) / 1000
-                    PvP.targetNextPunchAt = now + M.clamp(0.45 + pingSec * 1.25, 0.48, 0.90)
-                end
-            end
-
-            local waitStr = (now < (PvP.targetNextPunchAt or 0)) and "Checking" or "Striking"
-            PvP.statusText = M.fmtStr("Target: %s (HP: %s · %s)", tPlr.Name, Core.fmtCompact(tInfo.hum.Health), waitStr)
-            return
-        else
+        local tInfo, totalSel, ffCnt, deadCnt = PvP.pickNextAliveTarget(root)
+        if totalSel == 0 then
+            PvP.activeTargetPlr = nil
             PvP.targetAttacking = false
             PvP.targetArrived = false
             PvP.targetEngagedHum = nil
+            PvP.targetNextPunchAt = 0
+            PvP.activeEnemyCount = 0
+            PvP.statusText = "Target Player: None Selected"
+            return
         end
 
-        -- MODE A: KILL AURA (Fast Blink TP to Enemy in Feet Circle -> Overlapping Kill -> Instant Blink Back!)
-        if Config.KillAuraEnabled then
-            if next(PvP.pulledBackup) ~= nil then PvP.restorePulledHitboxes() end
-            local rad = PvP.getAuraRadius()
-            if rad <= 0.25 then
-                if PvP.auraAttacking then PvP.returnFromAura() end
-                PvP.activeEnemyCount = 0
-                PvP.statusText = "Kill Aura: 0% (Slide Range > 0%)"
-                return
-            end
-
-            if PvP.auraAttacking then
-                local curInfo = PvP.auraTargetPlr and PvP.getValidEnemyInfo(PvP.auraTargetPlr) or nil
-                local originPos = PvP.auraOriginCF and PvP.auraOriginCF.Position or root.Position
-                local dropTarget = false
-                if not curInfo then
-                    dropTarget = true
-                else
-                    local hd, dy = flatDistXZ(curInfo.part.Position, originPos)
-                    if hd > (rad + 25) or dy > 60 then
-                        dropTarget = true
-                    else
-                        local hpNow = curInfo.hum.Health
-                        if hpNow < (PvP.auraLastHp - 0.1) then
-                            PvP.auraLastHp = hpNow
-                            PvP.auraLastDmgT = now
-                        elseif (now - PvP.auraLastDmgT) >= 3.5 or (now - PvP.auraTargetStartT) >= 14.0 then
-                            -- SafeZone / invincible guard -> ignore briefly & blink right back to previous spot!
-                            PvP.tempIgnore[PvP.auraTargetPlr] = now + 3.0
-                            dropTarget = true
-                        end
-                    end
-                end
-
-                if dropTarget then
-                    local nextInfo = findNearestAuraEnemy(originPos, rad, now)
-                    if nextInfo then
-                        PvP.auraTargetPlr = nextInfo.plr
-                        PvP.auraTargetStartT = now
-                        PvP.auraLastHp = nextInfo.hum.Health
-                        PvP.auraLastDmgT = now
-                        PvP.pvpPunchAcc = 1.0
-                        curInfo = nextInfo
-                    else
-                        PvP.returnFromAura()
-                        PvP.activeEnemyCount = 0
-                        PvP.statusText = M.fmtStr("Kill Aura Armed (%d%% · %dst)", M.floor((tonumber(Config.KillAuraRangePct) or 0) + 0.5), M.floor(rad + 0.5))
-                        return
-                    end
-                end
-
-                if root.Anchored then pcall(function() root.Anchored = false end) end
-                snapBehindEnemy(root, curInfo.part)
-                PvP.activeEnemyCount = 1
-                firePvPStrikes(dt, {curInfo}, 9.5, 7.5)
-                PvP.statusText = M.fmtStr("Kill Aura -> %s (HP: %s)", curInfo.plr.Name, Core.fmtCompact(curInfo.hum.Health))
-                return
-            end
-
-            -- Briefly settle back at previous spot right after returning from a kill
-            if PvP.auraReturnCF and now < (PvP.auraReturnUntil or 0) then
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-                root.CFrame = PvP.auraReturnCF
-            end
-
-            local targetInfo = findNearestAuraEnemy(root.Position, rad, now)
-            if targetInfo then
-                PvP.auraOriginCF = (CharPhysics.freezeEnabled and CharPhysics.freezeCF) or root.CFrame
-                PvP.wasFrozenBeforeAura = (CharPhysics.freezeEnabled == true)
-                PvP.auraReturnCF = nil
-                PvP.auraReturnUntil = 0
-                if root.Anchored then pcall(function() root.Anchored = false end) end
-                PvP.auraAttacking = true
-                PvP.auraTargetPlr = targetInfo.plr
-                PvP.auraTargetStartT = now
-                PvP.auraLastHp = targetInfo.hum.Health
-                PvP.auraLastDmgT = now
-                PvP.pvpPunchAcc = 1.0
-                PvP.auraStrikePhase = true
-                snapBehindEnemy(root, targetInfo.part)
-                PvP.activeEnemyCount = 1
-                firePvPStrikes(dt, {targetInfo}, 9.5, 7.5)
-                PvP.statusText = M.fmtStr("Kill Aura -> %s", targetInfo.plr.Name)
+        if not tInfo then
+            PvP.activeTargetPlr = nil
+            PvP.targetAttacking = false
+            PvP.targetArrived = false
+            PvP.targetEngagedHum = nil
+            PvP.targetNextPunchAt = 0
+            PvP.activeEnemyCount = 0
+            if ffCnt > 0 and deadCnt == 0 then
+                PvP.statusText = M.fmtStr("Targets (%d): Spawn Shield", totalSel)
             else
-                PvP.activeEnemyCount = 0
-                PvP.statusText = M.fmtStr("Kill Aura Armed (%d%% · %dst)", M.floor((tonumber(Config.KillAuraRangePct) or 0) + 0.5), M.floor(rad + 0.5))
+                PvP.statusText = M.fmtStr("Targets (%d): Waiting Respawn", totalSel)
             end
             return
         end
 
-        -- MODE B: AUTO KILL ALL PLAYERS (True Hitbox-Only Bring — Body Stays At Real World Pos + Clean Strike Pulse!)
-        if Config.AutoKillAllPlayers then
-            if PvP.auraAttacking then PvP.returnFromAura() end
-            local enemies = {}
-            local fCnt, cCnt = 0, 0
-            local activeRoots = {}
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= Player then
-                    local reason = PvP.getProtectionReason(plr)
-                    if reason == "friend" then
-                        fCnt += 1
-                    elseif reason == "clan" then
-                        cCnt += 1
-                    else
-                        local info = PvP.getValidEnemyInfo(plr)
-                        if info then
-                            enemies[#enemies + 1] = info
-                            activeRoots[info.part] = true
-                            PvP.pullEnemyHitboxOnly(info, root)
-                        end
-                    end
-                end
-            end
-            -- Cleanly restore any hitbox whose owner died / got ForceField / became protected
-            for eRoot, rec in pairs(PvP.pulledBackup) do
-                if (not eRoot) or (not eRoot.Parent) or (not activeRoots[eRoot]) then
-                    restoreOneHitboxRec(eRoot, rec)
-                    PvP.pulledBackup[eRoot] = nil
-                end
-            end
-            PvP.pulledEnemies = enemies
-            PvP.protectedFriends = fCnt
-            PvP.protectedClans = cCnt
-            PvP.protectedCount = fCnt + cCnt
-            PvP.activeEnemyCount = #enemies
+        -- Switch cleanly onto new target (or fresh respawned Humanoid): instant TP + immediate 1st strike!
+        if PvP.activeTargetPlr ~= tInfo.plr or PvP.targetEngagedHum ~= tInfo.hum then
+            PvP.activeTargetPlr = tInfo.plr
+            PvP.targetEngagedHum = tInfo.hum
+            PvP.targetArrived = false
+            PvP.targetNextPunchAt = 0
+        end
 
-            if #enemies > 0 then
-                firePvPStrikes(dt, enemies, 9.5, 7.5)
-                PvP.statusText = M.fmtStr("Killing All (%d Hitboxes · Safe: %d)", #enemies, PvP.protectedCount)
-            else
-                PvP.statusText = M.fmtStr("Kill All: No Enemies (Safe: %d)", PvP.protectedCount)
+        PvP.targetAttacking = true
+        PvP.activeEnemyCount = totalSel
+        if root.Anchored then pcall(function() root.Anchored = false end) end
+        local nextCF, distToTgt = PvP.computeTargetFollowCF(root, tInfo, dt)
+        PvP.targetHoldCF = nextCF
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = nextCF
+
+        -- Strictly ONE punch at a time: throw 1 punch -> wait & check if still alive -> punch 1 more time if NOT dead!
+        if distToTgt <= 9.0 and now >= (PvP.targetNextPunchAt or 0) then
+            PvP.pvpRightHand = not PvP.pvpRightHand
+            if Combat.executeStrike(PvP.pvpRightHand, 1, false, nil, {tInfo}, true) then
+                PvP.lastStrikeT = now
+                PvP.targetLastStrikeT = now
+                PvP.lastHitEnemies[tInfo.hum] = now
+                Telemetry.punchesTotal += 1
+                Telemetry.recordEvent(Telemetry.punchTracker, 1)
+                local pingSec = (tonumber(Telemetry.livePing) or 60) / 1000
+                PvP.targetNextPunchAt = now + M.clamp(0.45 + pingSec * 1.25, 0.48, 0.88)
             end
+        end
+
+        local waitStr = (now < (PvP.targetNextPunchAt or 0)) and "Checking" or "Striking"
+        if totalSel > 1 then
+            PvP.statusText = M.fmtStr("Target [%d]: %s (HP: %s · %s)", totalSel, tInfo.plr.Name, Core.fmtCompact(tInfo.hum.Health), waitStr)
+        else
+            PvP.statusText = M.fmtStr("Target: %s (HP: %s · %s)", tInfo.plr.Name, Core.fmtCompact(tInfo.hum.Health), waitStr)
         end
     end
 
@@ -14331,28 +13875,19 @@ end)()
 
     function PvP.onPlayerRemoving(plr)
         if not plr then return end
-        if PvP.auraTargetPlr == plr then
-            PvP.returnFromAura()
-        end
-        if PvP.targetPlayerObj == plr then
-            PvP.targetPlayerObj = nil
+        if PvP.activeTargetPlr == plr then
+            PvP.activeTargetPlr = nil
             PvP.targetAttacking = false
             PvP.targetArrived = false
             PvP.targetEngagedHum = nil
             PvP.targetNextPunchAt = 0
         end
-        if plr.Character then PvP.restoreSingleEnemyChar(plr.Character) end
         PvP.clanCache[plr.UserId] = nil
         PvP.friendFirstSeen[plr.UserId] = nil
     end
 
     function PvP.onLocalRespawn()
-        PvP.auraAttacking = false
-        PvP.auraTargetPlr = nil
-        PvP.auraOriginCF = nil
-        PvP.auraReturnCF = nil
-        PvP.auraReturnUntil = 0
-        PvP.wasFrozenBeforeAura = false
+        PvP.activeTargetPlr = nil
         PvP.targetAttacking = false
         PvP.targetArrived = false
         PvP.targetEngagedHum = nil
@@ -14361,15 +13896,12 @@ end)()
     end
 
     function PvP.cleanupAll()
-        if PvP.auraAttacking then PvP.returnFromAura() end
-        PvP.auraReturnCF = nil
-        PvP.auraReturnUntil = 0
+        PvP.activeTargetPlr = nil
         PvP.targetAttacking = false
         PvP.targetArrived = false
         PvP.targetEngagedHum = nil
         PvP.targetNextPunchAt = 0
-        PvP.restorePulledHitboxes()
-        PvP.destroyAuraVisual()
+        PvP.targetHoldCF = nil
         PvP.activeEnemyCount = 0
         PvP.statusText = "Idle"
     end
@@ -14876,7 +14408,7 @@ local CharPhysics = {
         end
 
         -- When seated, flying, swimming, or in AutoKillBoss, do not override posture/vertical velocity
-        if Config.FlyEnabled or Config.AutoKillBoss or CharPhysics.freezeEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) or hum.Sit or curSt == Enum.HumanoidStateType.Swimming then
+        if Config.FlyEnabled or Config.AutoKillBoss or CharPhysics.freezeEnabled or (Combat.PvP and Combat.PvP.targetAttacking) or hum.Sit or curSt == Enum.HumanoidStateType.Swimming then
             return
         end
 
@@ -14981,7 +14513,7 @@ local CharPhysics = {
             pcall(function() root.RotVelocity = Vector3.zero end)
         end
 
-        if Config.AutoKillBoss or CharPhysics.freezeEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) or not (okV and linVel) then
+        if Config.AutoKillBoss or CharPhysics.freezeEnabled or (Combat.PvP and Combat.PvP.targetAttacking) or not (okV and linVel) then
             return
         end
 
@@ -19541,8 +19073,8 @@ local UIBuilders = {}
 
     function UIBuilders.Kills(P, ctx)
         local UI = ctx.UI
-        local createStatusLabel, createSmallBtn, createToggle, createSlider, nextOrder =
-            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.createSlider, ctx.nextOrder
+        local createStatusLabel, createSmallBtn, createToggle, nextOrder =
+            ctx.createStatusLabel, ctx.createSmallBtn, ctx.createToggle, ctx.nextOrder
         UI.punStatus  = createStatusLabel(P, "Status: Inactive", Theme.Red, true, 10)
         UI.punRuntime = createStatusLabel(P, "Runtime: 0d 0h 0m 0s | Player Kills: 0", Theme.Text, false, 9)
         UI.punValLine = createStatusLabel(P, "Punches: 0 | Rate: 0/s | Safe Friends/Clan: 0", Theme.Text, false, 9)
@@ -19552,7 +19084,7 @@ local UIBuilders = {}
         end)
 
         local function anyCombatActive()
-            return Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.TargetPlayerEnabled or Config.AutoKillBoss
+            return Config.AutoPunch or Config.TargetPlayerEnabled or Config.AutoKillBoss
         end
 
         local function onPunchChanged()
@@ -19573,73 +19105,20 @@ local UIBuilders = {}
         createToggle(P, "Kills", "Lock Position", "FreezeCharacter", nil, function(on)
             CharPhysics.applyFreeze(on)
         end)
+
+        local refreshTargetHeaderText = nil
         createToggle(P, "Kills", "Ignore Friends", "IgnoreFriends", nil, function(on)
             if on then
                 Combat.PvP.refreshSocialCaches()
-                for _, plr in ipairs(Players:GetPlayers()) do
-                    if plr ~= Player and Combat.PvP.isProtected(plr) and plr.Character then
-                        Combat.PvP.restoreSingleEnemyChar(plr.Character)
-                    end
-                end
             else
                 Combat.PvP.protectedCount = 0
                 Combat.PvP.protectedFriends = 0
                 Combat.PvP.protectedClans = 0
-                Combat.PvP.tempIgnore = setmetatable({}, {__mode = "k"})
             end
-        end)
-        local pvpExclusive = {"AutoKillAllPlayers", "KillAuraEnabled", "TargetPlayerEnabled"}
-        createToggle(P, "Kills", "Auto Kill All Players", "AutoKillAllPlayers", pvpExclusive, function(on)
-            Runtime.SessionTokens.pun += 1
-            if on then
-                Telemetry.punStartTime = M.clock()
-                if Config.IgnoreFriends then Combat.PvP.refreshSocialCaches() end
-                Combat.PvP.pvpPunchAcc = 1.0
-                Combat.PvP.hitboxPulseIn = true
-            else
-                Combat.PvP.restorePulledHitboxes()
-                Combat.PvP.activeEnemyCount = 0
-                if not anyCombatActive() then
-                    for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
-                    Combat.restorePunchTool()
-                    Combat.restoreJoints()
-                end
-            end
-        end)
-        createToggle(P, "Kills", "Kill Aura", "KillAuraEnabled", pvpExclusive, function(on)
-            Runtime.SessionTokens.pun += 1
-            if on then
-                Telemetry.punStartTime = M.clock()
-                Combat.PvP.tempIgnore = setmetatable({}, {__mode = "k"})
-                if Config.IgnoreFriends then Combat.PvP.refreshSocialCaches() end
-                Combat.PvP.pvpPunchAcc = 1.0
-                Combat.PvP.updateAuraVisual(M.clock())
-            else
-                if Combat.PvP.auraAttacking then Combat.PvP.returnFromAura() end
-                Combat.PvP.previewUntil = 0
-                Combat.PvP.destroyAuraVisual()
-                Combat.PvP.activeEnemyCount = 0
-                if not anyCombatActive() then
-                    for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
-                    Combat.restorePunchTool()
-                    Combat.restoreJoints()
-                end
-            end
-        end)
-        UI.killAuraSlider = createSlider(P, "Kills", "Kill Aura Range", "KillAuraRangePct", 0, 100, function(pct)
-            local studs = M.floor((pct / 100) * Combat.PvP.MAX_AURA_STUDS + 0.5)
-            return M.fmtStr("%d%% (%d studs)", pct, studs)
-        end, function(pct, isDragging)
-            local nowS = M.clock()
-            if isDragging then
-                Combat.PvP.previewUntil = nowS + 2.0
-            elseif not Config.KillAuraEnabled then
-                Combat.PvP.previewUntil = nowS + 1.2
-            end
-            Combat.PvP.updateAuraVisual(nowS)
+            if refreshTargetHeaderText then refreshTargetHeaderText() end
         end)
 
-        -- Inline Target Player Selection Button + Typeable Drawer (NO extra popup/tab!)
+        -- Inline Multi-Target Player Selection Button + Typeable Drawer (NO extra popup/tab!)
         local targetDrawerOpen = false
         local TargetSelectBtn = UILib.new("TextButton", {
             Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
@@ -19652,7 +19131,7 @@ local UIBuilders = {}
         UILib.attachPressSpring(TargetSelectBtn)
 
         local TargetDrawerFrame = UILib.new("Frame", {
-            Size = UDim2.new(1, -6, 0, 144),
+            Size = UDim2.new(1, -6, 0, 154),
             BackgroundColor3 = Theme.BgGlass, BackgroundTransparency = Runtime.UI.HasBgImage and 0.42 or 0,
             BorderSizePixel = 0, Visible = false, LayoutOrder = nextOrder(), ZIndex = 4,
         }, P)
@@ -19664,8 +19143,8 @@ local UIBuilders = {}
             BackgroundTransparency = 1, ZIndex = 5,
         }, TargetDrawerFrame)
         local TargetNameBox = UILib.new("TextBox", {
-            Size = UDim2.new(1, -28, 1, 0), Position = UDim2.fromScale(0, 0),
-            BackgroundColor3 = Theme.Bg, Text = tostring(Config.TargetPlayerName or ""),
+            Size = UDim2.new(1, -116, 1, 0), Position = UDim2.fromScale(0, 0),
+            BackgroundColor3 = Theme.Bg, Text = "",
             PlaceholderText = "Type player name...", PlaceholderColor3 = Theme.Muted,
             TextColor3 = Theme.Text, Font = Enum.Font.GothamSemibold, TextSize = 9,
             TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 6,
@@ -19673,6 +19152,24 @@ local UIBuilders = {}
         UILib.corner(TargetNameBox, UDim.new(0, 5))
         local targetBoxStroke = UILib.stroke(TargetNameBox, Theme.Stroke, 1)
         UILib.new("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 4)}, TargetNameBox)
+
+        local TargetAllBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(36, 22), Position = UDim2.new(1, -112, 0, 0),
+            BackgroundColor3 = Color3.fromRGB(32, 64, 54), Text = "All",
+            TextColor3 = Theme.Green, Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 6,
+        }, TargetSearchRow)
+        UILib.corner(TargetAllBtn, UDim.new(0, 5))
+        UILib.stroke(TargetAllBtn, Theme.Stroke, 1)
+        UILib.attachPressSpring(TargetAllBtn)
+
+        local TargetNoneBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(44, 22), Position = UDim2.new(1, -72, 0, 0),
+            BackgroundColor3 = Color3.fromRGB(76, 24, 38), Text = "None",
+            TextColor3 = Theme.Red, Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 6,
+        }, TargetSearchRow)
+        UILib.corner(TargetNoneBtn, UDim.new(0, 5))
+        UILib.stroke(TargetNoneBtn, Theme.Stroke, 1)
+        UILib.attachPressSpring(TargetNoneBtn)
 
         local TargetRefreshBtn = UILib.new("TextButton", {
             Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, -24, 0, 0),
@@ -19693,12 +19190,13 @@ local UIBuilders = {}
         UILib.new("UIPadding", {PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 4), PaddingTop = UDim.new(0, 1), PaddingBottom = UDim.new(0, 2)}, TargetPlrScroll)
 
         local targetRowRefs = {}
-        local function refreshTargetHeaderText()
-            local curPlr = Combat.PvP.resolveTargetPlayer()
-            local labelName = (curPlr and curPlr.Name) or (tostring(Config.TargetPlayerName or "") ~= "" and tostring(Config.TargetPlayerName) or "None")
+        refreshTargetHeaderText = function()
+            local labelName = Combat.PvP.getTargetHeaderLabel()
             TargetSelectBtn.Text = M.fmtStr("🎯 Select Target: %s  %s", labelName, targetDrawerOpen and "^" or "v")
+            TargetAllBtn.BackgroundColor3 = Config.TargetAllPlayers and Theme.TabPill or Color3.fromRGB(32, 64, 54)
+            TargetAllBtn.TextColor3 = Config.TargetAllPlayers and Theme.Text or Theme.Green
             for _, item in ipairs(targetRowRefs) do
-                local isSel = (curPlr ~= nil and item.plr == curPlr)
+                local isSel = Combat.PvP.isPlayerSelected(item.plr)
                 item.row.BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(24, 18, 38)
                 item.stroke.Color = isSel and Theme.CyberCyan or Theme.Stroke
                 item.nameLbl.TextColor3 = isSel and Theme.Text or Theme.SakuraSoft
@@ -19722,7 +19220,12 @@ local UIBuilders = {}
                     end
                 end
             end
-            table.sort(list, function(a, b) return a.Name:lower() < b.Name:lower() end)
+            table.sort(list, function(a, b)
+                local sa = Combat.PvP.isPlayerSelected(a)
+                local sb = Combat.PvP.isPlayerSelected(b)
+                if sa ~= sb then return sa end
+                return a.Name:lower() < b.Name:lower()
+            end)
 
             if #list == 0 then
                 UILib.new("TextLabel", {
@@ -19762,8 +19265,7 @@ local UIBuilders = {}
                     targetRowRefs[#targetRowRefs + 1] = {plr = plr, row = row, stroke = rst, nameLbl = nLbl, markLbl = mLbl}
                     row.MouseButton1Click:Connect(function()
                         Core.playMeowSFX()
-                        Combat.PvP.setTargetPlayer(plr)
-                        TargetNameBox.Text = plr.Name
+                        Combat.PvP.toggleTargetPlayer(plr)
                         refreshTargetHeaderText()
                     end)
                 end
@@ -19777,6 +19279,18 @@ local UIBuilders = {}
             TargetDrawerFrame.Visible = targetDrawerOpen
             if targetDrawerOpen then rebuildTargetPlayerRows() else refreshTargetHeaderText() end
         end)
+        TargetAllBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            if Config.IgnoreFriends then Combat.PvP.refreshSocialCaches() end
+            Combat.PvP.selectAllTargets()
+            rebuildTargetPlayerRows()
+        end)
+        TargetNoneBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            Combat.PvP.clearAllTargets()
+            TargetNameBox.Text = ""
+            rebuildTargetPlayerRows()
+        end)
         TargetRefreshBtn.MouseButton1Click:Connect(function()
             Core.playMeowSFX()
             TargetNameBox.Text = ""
@@ -19788,43 +19302,47 @@ local UIBuilders = {}
         TargetNameBox:GetPropertyChangedSignal("Text"):Connect(function()
             if targetDrawerOpen then rebuildTargetPlayerRows() end
         end)
-        TargetNameBox.FocusLost:Connect(function()
+        TargetNameBox.FocusLost:Connect(function(enterPressed)
             TweenService:Create(targetBoxStroke, TweenInfo.new(0.14), {Color = Theme.Stroke}):Play()
             local typed = tostring(TargetNameBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-            if typed == "" then
-                Combat.PvP.setTargetPlayer(nil)
-            else
+            local low = typed:lower()
+            if low == "none" or low == "clear" then
+                Combat.PvP.clearAllTargets()
+                TargetNameBox.Text = ""
+            elseif low == "all" then
+                Combat.PvP.selectAllTargets()
+                TargetNameBox.Text = ""
+            elseif typed ~= "" and enterPressed then
                 local matched = Combat.PvP.findPlayerByQuery(typed)
                 if matched then
-                    Combat.PvP.setTargetPlayer(matched)
-                    TargetNameBox.Text = matched.Name
-                else
-                    Combat.PvP.targetPlayerObj = nil
-                    Config.TargetPlayerName = typed
+                    Combat.PvP.addTargetPlayer(matched)
+                    TargetNameBox.Text = ""
                 end
             end
             if targetDrawerOpen then rebuildTargetPlayerRows() else refreshTargetHeaderText() end
         end)
         Core.track(Players.PlayerAdded:Connect(function()
-            if targetDrawerOpen then task.defer(rebuildTargetPlayerRows) end
+            if targetDrawerOpen then task.defer(rebuildTargetPlayerRows) else task.defer(refreshTargetHeaderText) end
         end))
         Core.track(Players.PlayerRemoving:Connect(function()
             if targetDrawerOpen then task.defer(rebuildTargetPlayerRows) else task.defer(refreshTargetHeaderText) end
         end))
 
-        createToggle(P, "Kills", "Target Player", "TargetPlayerEnabled", pvpExclusive, function(on)
+        createToggle(P, "Kills", "Target Player", "TargetPlayerEnabled", nil, function(on)
             Runtime.SessionTokens.pun += 1
             if on then
                 Telemetry.punStartTime = M.clock()
+                Combat.PvP.activeTargetPlr = nil
                 Combat.PvP.targetArrived = false
                 Combat.PvP.targetEngagedHum = nil
                 Combat.PvP.targetNextPunchAt = 0
-                if not Combat.PvP.resolveTargetPlayer() then
+                if #(Combat.PvP.getSelectedTargets()) == 0 then
                     targetDrawerOpen = true
                     TargetDrawerFrame.Visible = true
                     rebuildTargetPlayerRows()
                 end
             else
+                Combat.PvP.activeTargetPlr = nil
                 Combat.PvP.targetAttacking = false
                 Combat.PvP.targetArrived = false
                 Combat.PvP.targetEngagedHum = nil
@@ -20043,7 +19561,7 @@ local UIBuilders = {}
                 if root then
                     pcall(function() root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero end)
                 end
-                if not (Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled) then Combat.restorePunchTool() end
+                if not (Config.AutoPunch or Config.TargetPlayerEnabled) then Combat.restorePunchTool() end
                 Combat.restoreJoints()
             end
         end)
@@ -21292,7 +20810,7 @@ local function startLoops()
             end
             return
         elseif cn == "Sound" then
-            if (Config.AutoKillBoss and BossEngine.currentBossModel) or Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and Combat.PvP.auraAttacking) then
+            if (Config.AutoKillBoss and BossEngine.currentBossModel) or Config.AutoPunch or (Combat.PvP and Combat.PvP.targetAttacking) then
                 local nowSnd = M.clock()
                 if (nowSnd - lastBossSoundAllowT) < 0.32 then
                     pcall(function() d.Volume = 0; if d.IsPlaying then d:Stop() end end)
@@ -22218,7 +21736,7 @@ local function startLoops()
 
         function HudUpdaters.Kills(UI, now, hudDt)
             local pvp = Combat.PvP
-            local anyKillMode = Config.AutoPunch or Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.TargetPlayerEnabled
+            local anyKillMode = Config.AutoPunch or Config.TargetPlayerEnabled
             local smoothPunchRate = Telemetry.sampleRate(Telemetry.punchTracker, hudDt, anyKillMode)
             local punEl = M.max(0.01, now - Telemetry.punStartTime)
             local rInt = M.floor(smoothPunchRate + 0.5)
@@ -22227,11 +21745,6 @@ local function startLoops()
                 if Config.TargetPlayerEnabled then
                     local stCol = (pvp and pvp.targetAttacking) and Theme.HeaderAccent or Theme.CyberCyan
                     setLbl(UI.punStatus, M.fmtStr("Status: %s", pvp and pvp.statusText or "Target Player"), stCol)
-                elseif Config.KillAuraEnabled then
-                    local stCol = (pvp and pvp.auraAttacking) and Theme.HeaderAccent or Theme.Green
-                    setLbl(UI.punStatus, M.fmtStr("Status: %s | %s/s", pvp and pvp.statusText or "Kill Aura", Core.fmtExactInt(rInt)), stCol)
-                elseif Config.AutoKillAllPlayers then
-                    setLbl(UI.punStatus, M.fmtStr("Status: %s | %s/s", pvp and pvp.statusText or "Killing All", Core.fmtExactInt(rInt)), Theme.Green)
                 elseif Config.AutoPunch then
                     setLbl(UI.punStatus, M.fmtStr(CharPhysics.freezeEnabled and "Status: Punching (Frozen) | %s/s | Ping: %d ms" or "Status: Punching | %s/s | Ping: %d ms", Core.fmtExactInt(rInt), Telemetry.livePing), Theme.Green)
                 elseif CharPhysics.freezeEnabled then
@@ -22412,13 +21925,13 @@ local function startLoops()
             if Config.AntiRagdoll then CharPhysics.stepAntiRagdoll() end
             if Config.AntiFling then CharPhysics.stepAntiFling() end
             if Config.AutoKillBoss then BossEngine.maintainHold(stepDt) end
-            if (Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.TargetPlayerEnabled or (Combat.PvP and Combat.PvP.auraReturnCF and M.clock() < (Combat.PvP.auraReturnUntil or 0))) and not Config.AutoKillBoss then
+            if Config.TargetPlayerEnabled and not Config.AutoKillBoss then
                 Combat.PvP.stepPhysics(stepDt)
             end
-            if CharPhysics.freezeEnabled and not Config.AutoKillBoss and not (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) then
+            if CharPhysics.freezeEnabled and not Config.AutoKillBoss and not (Combat.PvP and Combat.PvP.targetAttacking) then
                 CharPhysics.stepFreeze()
             end
-            if Config.AutoPunch or Config.AutoKillAllPlayers or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking)) or Config.AutoKillBoss or Combat.swingProgress < 1 then
+            if Config.AutoPunch or (Combat.PvP and Combat.PvP.targetAttacking) or Config.AutoKillBoss or Combat.swingProgress < 1 then
                 Combat.stepKinematics(stepDt)
             end
         end))
@@ -22541,14 +22054,7 @@ local function startLoops()
             end
 
             if Config.FlyEnabled or CharPhysics.bodyVel then CharPhysics.stepFly() end
-            if Combat.PvP then
-                if Config.KillAuraEnabled or Combat.PvP.ringModel or now < (Combat.PvP.previewUntil or 0) then
-                    Combat.PvP.updateAuraVisual(now)
-                end
-                if Config.AutoKillAllPlayers and not Config.AutoKillBoss then
-                    Combat.PvP.holdPulledHitboxesRender()
-                end
-            end
+
 
             if renderDt > 0 and renderDt < 0.5 then
                 local instFPS, instMs = 1 / renderDt, renderDt * 1000
@@ -22805,10 +22311,10 @@ local function startLoops()
                 if Config.AutoRebirth or Config.RebirthTargetEnabled or Telemetry.rebCooldownLeft > 0 then
                     stepRebirthEngine()
                 end
-                if (Config.AutoKillAllPlayers or Config.KillAuraEnabled or Config.TargetPlayerEnabled or (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking or next(Combat.PvP.pulledBackup) ~= nil))) then
+                if Config.TargetPlayerEnabled or (Combat.PvP and Combat.PvP.targetAttacking) then
                     Combat.PvP.step(dt)
                 end
-                if Config.AutoKillBoss or (Config.AutoPunch and not Config.TargetPlayerEnabled and not (Combat.PvP and (Combat.PvP.auraAttacking or Combat.PvP.targetAttacking or (Config.AutoKillAllPlayers and (Combat.PvP.activeEnemyCount or 0) > 0)))) then
+                if Config.AutoKillBoss or (Config.AutoPunch and not Config.TargetPlayerEnabled and not (Combat.PvP and Combat.PvP.targetAttacking)) then
                     stepPunchEngine(dt)
                 end
 
