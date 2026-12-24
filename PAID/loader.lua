@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v75 - Upgraded Multi-Target Player Kill [Multi-Select · Select All · Clear/None · TP + Moving Tween + Single-Punch Verify] · Removed Auto Kill All & Kill Aura · Exact-Count One-Click Gift Protein Eggs) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v76 - Fixed Auto Spin Reward [Timeout-Safe Wheel Remote + Live Button Remote Extraction + ImageButton SPIN & EXIT Auto-Dismiss + Nil-Safe Spin Counter] · Multi-Target Player Kill · Exact-Count Gift Protein Eggs) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan, Gingerbread Wanderer)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded boss hitbox + reliable All-6 Beach & 5 Christmas Boss Chest + 0ms Wanderer Key auto-claim
@@ -2495,16 +2495,21 @@ local RewardEngine = {
     lastRewardLabel = "None",
     lastSpinLabel = "None",
     lastSpinAttempt = 0,
+    spinStartedAt = 0,
+    nextSpinReadyAt = 0,
     isWheelSpinning = false,
     questPassBusy = false,
     giftPassBusy = false,
     dailyPassBusy = false,
     guiCacheDirty = true,
+    workingSpinRemote = nil,
     workingSpinArgs = nil,
     workingGiftRemote = nil,
     workingGiftArgs = nil,
     timedOutRemotes = setmetatable({}, {__mode = "k"}),
     cachedWheelBtn = nil,
+    cachedWheelGui = nil,
+    cachedWheelExitBtn = nil,
     claimedGiftCooldown = {},
     claimedQuestCooldown = {},
     lastDailyAttempt = -10,
@@ -4727,11 +4732,7 @@ Runtime.RewardEngine = RewardEngine
     end
 
     local function readAvailableSpinsCount()
-        if RewardEngine.cachedSpinsLabel and RewardEngine.cachedSpinsLabel.Parent then
-            local n = parseWheelSpinsText(RewardEngine.cachedSpinsLabel.Text)
-            if n ~= nil then return n end
-        end
-
+        -- Prefer live authoritative ValueBase on Player FIRST (updates instantly even when Wheel GUI is closed!)
         if RewardEngine.cachedSpinsVal and RewardEngine.cachedSpinsVal.Parent and not isBadSpinValueObj(RewardEngine.cachedSpinsVal) then
             local n = tonumber(RewardEngine.cachedSpinsVal.Value)
             if n ~= nil then return n end
@@ -4754,8 +4755,16 @@ Runtime.RewardEngine = RewardEngine
             end
         end
 
+        -- Fallback to Wheel GUI "You Have: N Spins" label
+        if RewardEngine.cachedSpinsLabel and RewardEngine.cachedSpinsLabel.Parent then
+            local n = parseWheelSpinsText(RewardEngine.cachedSpinsLabel.Text)
+            if n ~= nil then return n end
+        else
+            RewardEngine.cachedSpinsLabel = nil
+        end
+
         local now = M.clock()
-        if now - RewardEngine.lastFullGuiScan < 15.0 then
+        if now - RewardEngine.lastFullGuiScan < 12.0 then
             return RewardEngine.spinsLeftCached
         end
         RewardEngine.lastFullGuiScan = now
@@ -4767,67 +4776,254 @@ Runtime.RewardEngine = RewardEngine
             local scannedS = 0
             for _, gui in ipairs(pGui:GetChildren()) do
                 if gui:IsA("ScreenGui") and not SKIP_GUI_NAMES[gui.Name] and not isOwnGui(gui) then
-                    local gl = gui.Name:lower()
-                    if gl:find("wheel", 1, true) or gl:find("spin", 1, true) or gl:find("fortune", 1, true) or gl:find("%d+", 1, true) or true then
-                        walkBounded(gui, 5, 180, function(desc)
-                            scannedS += 1
-                            local cn = desc.ClassName
-                            if (cn == "TextLabel" or cn == "TextButton") and desc.Text and #desc.Text >= 4 and #desc.Text <= 42 then
-                                local num = parseWheelSpinsText(desc.Text)
-                                if num ~= nil then
-                                    RewardEngine.cachedSpinsLabel = desc
-                                    foundSpinNum = num
-                                    return true
-                                end
+                    walkBounded(gui, 6, 240, function(desc)
+                        scannedS += 1
+                        local cn = desc.ClassName
+                        if (cn == "TextLabel" or cn == "TextButton") and desc.Text and #desc.Text >= 4 and #desc.Text <= 48 then
+                            local num = parseWheelSpinsText(desc.Text)
+                            if num ~= nil then
+                                RewardEngine.cachedSpinsLabel = desc
+                                foundSpinNum = num
+                                return true
                             end
-                            if (scannedS % 40 == 0) and (M.clock() - sliceS0 >= 0.0010) then
-                                task.wait()
-                                sliceS0 = M.clock()
-                            end
-                        end)
-                        if foundSpinNum ~= nil then return foundSpinNum end
-                    end
+                        end
+                        if (scannedS % 40 == 0) and (M.clock() - sliceS0 >= 0.0010) then
+                            task.wait()
+                            sliceS0 = M.clock()
+                        end
+                    end)
+                    if foundSpinNum ~= nil then return foundSpinNum end
                 end
             end
         end
         return nil
     end
 
+    local function readButtonDisplayText(btn)
+        if not btn then return "" end
+        if btn:IsA("TextButton") and type(btn.Text) == "string" then
+            local t = cleanGuiText(btn.Text)
+            if t ~= "" then return t end
+        end
+        for _, ch in ipairs(btn:GetDescendants()) do
+            if (ch:IsA("TextLabel") or ch:IsA("TextButton")) and type(ch.Text) == "string" and #ch.Text <= 28 then
+                local t = cleanGuiText(ch.Text)
+                if t ~= "" then return t end
+            end
+        end
+        return ""
+    end
+
+    local function isBadSpinButtonTextOrName(tl, nl)
+        return tl:find("buy", 1, true) ~= nil or tl:find("shop", 1, true) ~= nil or tl:find("store", 1, true) ~= nil
+            or tl:find("robux", 1, true) ~= nil or tl:find("r%$") ~= nil or tl:find("purchase", 1, true) ~= nil
+            or tl:find("odds", 1, true) ~= nil or tl:find("gift", 1, true) ~= nil
+            or tl == "close" or tl == "x" or tl == "exit"
+            or nl:find("buy", 1, true) ~= nil or nl:find("shop", 1, true) ~= nil or nl:find("robux", 1, true) ~= nil
+            or nl:find("purchase", 1, true) ~= nil or nl:find("close", 1, true) ~= nil or nl:find("odds", 1, true) ~= nil
+            or nl:find("exit", 1, true) ~= nil
+    end
+
     local function findWheelSpinButton()
         if RewardEngine.cachedWheelBtn and RewardEngine.cachedWheelBtn.Parent then
-            return RewardEngine.cachedWheelBtn
+            return RewardEngine.cachedWheelBtn, RewardEngine.cachedWheelGui
         end
-        local items, pGui = getCachedGuiTextItems()
-        if not pGui then return nil end
-        for i = 1, #items do
-            local entry = items[i]
-            local gui, d = entry.gui, entry.inst
-            if d:IsA("GuiButton") and not isTemplateAncestor(d, gui) then
-                local tl = d:IsA("TextButton") and cleanGuiText(d.Text) or ""
-                local nl = d.Name:lower()
-                local badSpinBtn = tl:find("buy") or tl:find("shop") or tl:find("store") or tl:find("robux")
-                    or tl:find("r%$") or tl:find("purchase") or tl == "close" or tl == "x"
-                    or nl:find("buy") or nl:find("shop") or nl:find("close")
-                if not badSpinBtn and (tl == "spin" or tl == "spin!" or nl == "spinbutton" or nl == "spinbtn") then
-                    local ancMatch = false
-                    local cur = d
-                    for _ = 1, 6 do
-                        if not cur or cur == pGui then break end
-                        local cl = cur.Name:lower()
-                        if cl:find("wheel") or cl:find("spin") or cl:find("fortune") then
-                            ancMatch = true
+        RewardEngine.cachedWheelBtn = nil
+        RewardEngine.cachedWheelGui = nil
+
+        local pGui = Player:FindFirstChildOfClass("PlayerGui")
+        if not pGui then return nil, nil end
+
+        local bestBtn, bestGui, bestScore = nil, nil, -1
+        local function evaluateBtn(d, gui)
+            if not (d and d:IsA("GuiButton")) or isTemplateAncestor(d, gui) then return end
+            local nl = d.Name:lower()
+            local tl = readButtonDisplayText(d)
+            if isBadSpinButtonTextOrName(tl, nl) then return end
+
+            local isExactSpinTxt = (tl == "spin" or tl == "spin!" or tl == "free spin" or tl == "spin wheel")
+            local isSpinName = (nl == "spinbutton" or nl == "spinbtn" or nl == "spin" or nl == "freespinbutton" or nl == "freespinbtn" or nl == "spinwheelbutton" or nl == "spinwheelbtn")
+            if not (isExactSpinTxt or isSpinName) then return end
+
+            -- Check ancestor chain for Fortune Wheel / Spin GUI context (prevents matching HUD side icon!)
+            local inWheelContext, isTopBarIcon = false, false
+            local cur = d
+            for _ = 1, 7 do
+                if not cur or cur == pGui then break end
+                local cl = cur.Name:lower()
+                if cl:find("wheel", 1, true) or cl:find("fortune", 1, true) or cl:find("roulette", 1, true) then
+                    inWheelContext = true
+                end
+                if cl:find("topbar", 1, true) or cl:find("hud", 1, true) or cl:find("sidebar", 1, true) or cl:find("menu", 1, true) then
+                    isTopBarIcon = true
+                end
+                cur = cur.Parent
+            end
+            -- Also check if a sibling/cousin in the same GUI says "buy spins" or "you have:" or "see odds"
+            local hasWheelSibling = false
+            local par = d.Parent
+            if par then
+                for _, sib in ipairs(par:GetChildren()) do
+                    if sib ~= d then
+                        local st = readButtonDisplayText(sib)
+                        local sl = sib.Name:lower()
+                        if st:find("buy spin", 1, true) or st:find("you have", 1, true) or st:find("see odds", 1, true)
+                            or sl:find("buyspin", 1, true) or sl:find("wheel", 1, true) or sl:find("spins", 1, true) then
+                            hasWheelSibling = true
                             break
                         end
-                        cur = cur.Parent
                     end
-                    if ancMatch or tl == "spin" or tl == "spin!" then
-                        RewardEngine.cachedWheelBtn = d
-                        return d
+                end
+            end
+
+            if isTopBarIcon and not inWheelContext and not hasWheelSibling then return end
+            local sc = (isExactSpinTxt and 100 or 40) + (inWheelContext and 60 or 0) + (hasWheelSibling and 80 or 0) + (isSpinName and 30 or 0)
+            if sc > bestScore then
+                bestScore = sc
+                bestBtn = d
+                bestGui = gui
+            end
+        end
+
+        -- Direct scan of Wheel/Fortune/Spin ScreenGuis first (catches ImageButton + child TextLabel "SPIN"!)
+        local otherGuis = {}
+        for _, gui in ipairs(pGui:GetChildren()) do
+            if gui:IsA("ScreenGui") and not SKIP_GUI_NAMES[gui.Name] and not isOwnGui(gui) then
+                local gl = gui.Name:lower()
+                if gl:find("wheel", 1, true) or gl:find("fortune", 1, true) or gl:find("spin", 1, true) then
+                    for _, d in ipairs(gui:GetDescendants()) do
+                        if d:IsA("GuiButton") then evaluateBtn(d, gui) end
                     end
+                elseif not (gl:find("shop", 1, true) or gl:find("store", 1, true) or gl:find("pet", 1, true) or gl:find("trade", 1, true) or gl:find("clan", 1, true)) then
+                    otherGuis[#otherGuis + 1] = gui
+                end
+            end
+        end
+        if not bestBtn then
+            for _, gui in ipairs(otherGuis) do
+                walkBounded(gui, 6, 260, function(d)
+                    if d:IsA("GuiButton") then evaluateBtn(d, gui) end
+                end)
+            end
+        end
+        if bestBtn then
+            RewardEngine.cachedWheelBtn = bestBtn
+            RewardEngine.cachedWheelGui = bestGui
+        end
+        return bestBtn, bestGui
+    end
+
+    local function findWheelExitButton(wheelGui)
+        if RewardEngine.cachedWheelExitBtn and RewardEngine.cachedWheelExitBtn.Parent then
+            return RewardEngine.cachedWheelExitBtn
+        end
+        if not (wheelGui and wheelGui.Parent) then return nil end
+        for _, d in ipairs(wheelGui:GetDescendants()) do
+            if d:IsA("GuiButton") and d.Visible then
+                local tl = readButtonDisplayText(d)
+                local nl = d.Name:lower()
+                if tl == "exit" or tl == "ok" or tl == "continue" or nl == "exitbutton" or nl == "exitbtn" then
+                    RewardEngine.cachedWheelExitBtn = d
+                    return d
                 end
             end
         end
         return nil
+    end
+
+    local function scoreSpinRemote(inst)
+        local nl = inst.Name:lower()
+        local pl = (inst.Parent and inst.Parent.Name or ""):lower()
+        if nl:find("buy", 1, true) or nl:find("shop", 1, true) or nl:find("purchase", 1, true)
+            or nl:find("robux", 1, true) or nl:find("odds", 1, true) or nl:find("info", 1, true)
+            or nl:find("chance", 1, true) or nl:find("preview", 1, true) or nl:find("gift", 1, true)
+            or nl:find("close", 1, true) or nl:find("exit", 1, true) then
+            return -1
+        end
+        if nl == "openfortunewheelremote" then return 150 end
+        if nl == "fortunewheelremote" or nl == "spinwheelremote" or nl == "spinfortunewheelremote" then return 135 end
+        if nl == "wheelremote" or nl == "spinremote" or nl == "fortunewheelevent" or nl == "spinwheelevent" then return 120 end
+        if nl:find("fortunewheel", 1, true) or nl:find("spinwheel", 1, true) then return 110 end
+        if nl:find("wheel", 1, true) or nl:find("spin", 1, true) or pl:find("wheel", 1, true) then return 75 end
+        return 10
+    end
+
+    local function collectOrderedSpinRemotes(wheelBtn)
+        local scored, seenR = {}, {}
+        local function addR(r, bonus)
+            if not (r and r.Parent and (r:IsA("RemoteFunction") or r:IsA("RemoteEvent"))) then return end
+            local cr = cloneref(r)
+            if seenR[cr] then return end
+            local sc = scoreSpinRemote(r)
+            if sc < 0 and (bonus or 0) < 200 then return end
+            seenR[cr] = true
+            scored[#scored + 1] = {rem = cr, score = M.max(sc, 0) + (bonus or 0)}
+        end
+
+        if RewardEngine.workingSpinRemote and RewardEngine.workingSpinRemote.Parent then
+            addR(RewardEngine.workingSpinRemote, 500)
+        end
+
+        -- Extract the EXACT remote(s) connected to the game's real green SPIN button!
+        if wheelBtn and wheelBtn.Parent then
+            local btnRems, btnSeen = {}, {}
+            extractRemotesFromButton(wheelBtn, btnRems, btnSeen)
+            for i = 1, #btnRems do
+                addR(btnRems[i], 320 - i)
+            end
+        end
+
+        -- Direct lookup for official Muscle Legends & copy Fortune Wheel remotes
+        local rEv = ReplicatedStorage:FindFirstChild("rEvents")
+        if rEv then
+            for _, rName in ipairs({"openFortuneWheelRemote", "fortuneWheelRemote", "spinWheelRemote", "wheelRemote", "spinRemote"}) do
+                addR(rEv:FindFirstChild(rName), 40)
+            end
+        end
+        for _, rName in ipairs({"openFortuneWheelRemote", "fortuneWheelRemote", "spinWheelRemote", "spinFortuneWheelRemote"}) do
+            local d = ReplicatedStorage:FindFirstChild(rName, true)
+            if d then addR(d, 30) end
+        end
+        for _, r in ipairs(Remotes.wheelRemotes) do
+            addR(r, 0)
+        end
+
+        table.sort(scored, function(a, b) return a.score > b.score end)
+        local out = {}
+        for i = 1, M.min(#scored, 8) do out[i] = scored[i].rem end
+        return out
+    end
+
+    local function waitSpinDecrement(spinsBefore, maxWaitSec, isAliveFn)
+        if spinsBefore == nil then
+            task.wait(M.min(maxWaitSec or 0.25, 0.25))
+            return false, readAvailableSpinsCount()
+        end
+        local t0 = M.clock()
+        local cap = maxWaitSec or 0.35
+        while (M.clock() - t0) < cap do
+            if isAliveFn and not isAliveFn() then break end
+            local cur = readAvailableSpinsCount()
+            if cur ~= nil and cur < spinsBefore then
+                return true, cur
+            end
+            task.wait(0.04)
+        end
+        local finalN = readAvailableSpinsCount()
+        return (finalN ~= nil and finalN < spinsBefore), finalN
+    end
+
+    local function formatSpinPrize(res)
+        if type(res) == "table" then
+            local nm = res.Name or res.name or res.Reward or res.reward or res.Item or res.item or res.Prize or res.prize
+            if typeof(nm) == "Instance" then return nm.Name end
+            if type(nm) == "string" and nm ~= "" then return nm end
+        elseif typeof(res) == "Instance" then
+            return res.Name
+        elseif type(res) == "string" and res ~= "" then
+            return res
+        end
+        return "Fortune Wheel Spin"
     end
 
     function RewardEngine.refreshSpinsCache()
@@ -4838,134 +5034,177 @@ Runtime.RewardEngine = RewardEngine
     function RewardEngine.stepAutoSpin()
         if not (Config.Active and Config.AutoSpinReward) then return end
         local now = M.clock()
-        if RewardEngine.isWheelSpinning or (RewardEngine.lastSpinAttempt > 0 and (now - RewardEngine.lastSpinAttempt < 1.8)) then return end
+        -- Watchdog: never allow isWheelSpinning to stay stuck true > 14s
+        if RewardEngine.isWheelSpinning then
+            if (now - (RewardEngine.spinStartedAt or 0)) < 14.0 then return end
+            RewardEngine.isWheelSpinning = false
+        end
+        if now < (RewardEngine.nextSpinReadyAt or 0) then return end
 
         Remotes.refresh(false)
         local spinsBefore = readAvailableSpinsCount()
         RewardEngine.spinsLeftCached = spinsBefore
-        if spinsBefore ~= nil and spinsBefore <= 0 then return end
-        -- If spinsBefore is nil ("Spins Left: --"), still attempt the spin below
+        if spinsBefore ~= nil and spinsBefore <= 0 then
+            RewardEngine.nextSpinReadyAt = now + 2.0
+            return
+        end
 
-        local wheelRems = {}
-        for _, r in ipairs(Remotes.wheelRemotes) do
-            if r and r.Parent then
-                local rn = r.Name:lower()
-                if not (rn:find("buy") or rn:find("shop") or rn:find("purchase")) then
-                    wheelRems[#wheelRems + 1] = r
-                end
-            end
+        local wheelBtn, wheelGui = findWheelSpinButton()
+        local wheelRems = collectOrderedSpinRemotes(wheelBtn)
+        if #wheelRems == 0 and not wheelBtn then
+            RewardEngine.nextSpinReadyAt = now + 2.0
+            return
         end
-        if #wheelRems == 0 then
-            local directW = ReplicatedStorage:FindFirstChild("openFortuneWheelRemote", true)
-            if directW and (directW:IsA("RemoteFunction") or directW:IsA("RemoteEvent")) then
-                local cw = cloneref(directW)
-                Remotes.wheelRemotes[1] = cw
-                wheelRems[1] = cw
-            end
-        end
-        local wheelBtn = findWheelSpinButton()
-        if #wheelRems == 0 and not wheelBtn then return end
 
         local myGen, tok = Runtime.Gen, Runtime.SessionTokens.spin
         RewardEngine.lastSpinAttempt = now
+        RewardEngine.spinStartedAt = now
         RewardEngine.isWheelSpinning = true
+
         task.spawn(function()
             local function isAlive()
                 return Config.Active and Config.AutoSpinReward and myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin
             end
-            local chanceItem = Remotes.wheelChanceItems[1]
-            if not (chanceItem and chanceItem.Parent) then
+            local usedGuiSpin, consumed, prizeRes = false, false, nil
+            local spinsAfter = spinsBefore
+
+            pcall(function()
+                -- Collect all valid Fortune Wheel chance objects (e.g. ReplicatedStorage.fortuneWheelChances["Fortune Wheel"])
+                local chanceItems = {}
+                local seenCh = {}
+                local function addCh(c)
+                    if c and c.Parent and not seenCh[c] then
+                        seenCh[c] = true
+                        chanceItems[#chanceItems + 1] = c
+                    end
+                end
                 local cf = ReplicatedStorage:FindFirstChild("fortuneWheelChances") or ReplicatedStorage:FindFirstChild("fortuneWheelChances", true)
                 if cf then
-                    chanceItem = cf:FindFirstChild("Fortune Wheel") or cf:GetChildren()[1]
-                    if chanceItem then Remotes.wheelChanceItems[1] = chanceItem end
+                    addCh(cf:FindFirstChild("Fortune Wheel"))
+                    for _, ch in ipairs(cf:GetChildren()) do addCh(ch) end
                 end
-            end
-            local ok, res, spunOk = false, nil, false
-            local attempts = {}
-            if RewardEngine.workingSpinArgs then
-                attempts[#attempts + 1] = RewardEngine.workingSpinArgs
-            end
-            if chanceItem then
-                attempts[#attempts + 1] = {"openFortuneWheel", chanceItem}
-                attempts[#attempts + 1] = {chanceItem}
-                attempts[#attempts + 1] = {"spin", chanceItem}
-            end
-            attempts[#attempts + 1] = {"openFortuneWheel", "Fortune Wheel"}
-            attempts[#attempts + 1] = {"openFortuneWheel"}
-            attempts[#attempts + 1] = {"spin"}
-            attempts[#attempts + 1] = {"Spin"}
-            attempts[#attempts + 1] = {"Fortune Wheel"}
-            attempts[#attempts + 1] = {}
+                for _, ch in ipairs(Remotes.wheelChanceItems) do addCh(ch) end
 
-            for _, wheelRem in ipairs(wheelRems) do
-                if not isAlive() or spunOk then break end
-                if wheelRem and wheelRem.Parent then
-                    if wheelRem:IsA("RemoteFunction") then
-                        for _, args in ipairs(attempts) do
-                            if not isAlive() then
-                                if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then RewardEngine.isWheelSpinning = false end
-                                return
+                local attempts = {}
+                if RewardEngine.workingSpinArgs then
+                    attempts[#attempts + 1] = RewardEngine.workingSpinArgs
+                end
+                for i = 1, M.min(#chanceItems, 3) do
+                    local ci = chanceItems[i]
+                    attempts[#attempts + 1] = {"openFortuneWheel", ci}
+                    attempts[#attempts + 1] = {ci}
+                    attempts[#attempts + 1] = {"spin", ci}
+                    attempts[#attempts + 1] = {"Spin", ci}
+                end
+                attempts[#attempts + 1] = {"openFortuneWheel", "Fortune Wheel"}
+                attempts[#attempts + 1] = {"openFortuneWheel"}
+                attempts[#attempts + 1] = {"Fortune Wheel"}
+                attempts[#attempts + 1] = {"spin"}
+                attempts[#attempts + 1] = {"Spin"}
+                attempts[#attempts + 1] = {"spinWheel"}
+                attempts[#attempts + 1] = {"SpinWheel"}
+                attempts[#attempts + 1] = {"freeSpin"}
+                attempts[#attempts + 1] = {"FreeSpin"}
+                attempts[#attempts + 1] = {}
+
+                -- LAYER A: Timeout-safe direct remote spin (instant & silent, works even while Wheel UI is closed!)
+                for _, wheelRem in ipairs(wheelRems) do
+                    if not isAlive() or consumed then break end
+                    if wheelRem and wheelRem.Parent then
+                        local remTimedOut = false
+                        if wheelRem:IsA("RemoteFunction") then
+                            for _, args in ipairs(attempts) do
+                                if not isAlive() or remTimedOut or consumed then break end
+                                local okI, resI, tOut = invokeSafeTimeout(wheelRem, args, 2.2)
+                                if tOut then
+                                    remTimedOut = true
+                                    break
+                                end
+                                local dropped, curS = waitSpinDecrement(spinsBefore, isClaimSuccess(okI, resI) and 0.35 or 0.14, isAlive)
+                                spinsAfter = curS
+                                if dropped or (spinsBefore == nil and isClaimSuccess(okI, resI)) then
+                                    RewardEngine.workingSpinRemote = wheelRem
+                                    RewardEngine.workingSpinArgs = args
+                                    prizeRes = resI
+                                    consumed = true
+                                    break
+                                end
                             end
-                            ok, res = invokeSafe(wheelRem, args)
-                            local curSpins = readAvailableSpinsCount()
-                            if isClaimSuccess(ok, res) or (curSpins and curSpins < spinsBefore) then
-                                RewardEngine.workingSpinArgs = args
-                                spunOk = true
-                                break
-                            end
-                        end
-                    else
-                        for _, args in ipairs(attempts) do
-                            if not isAlive() then
-                                if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then RewardEngine.isWheelSpinning = false end
-                                return
-                            end
-                            local fired = fireSafe(wheelRem, args)
-                            if fired then ok = true end
-                            task.wait(0.08)
-                            if not isAlive() then
-                                if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then RewardEngine.isWheelSpinning = false end
-                                return
-                            end
-                            local curSpins = readAvailableSpinsCount()
-                            if curSpins and curSpins < spinsBefore then
-                                RewardEngine.workingSpinArgs = args
-                                spunOk = true
-                                break
+                        else
+                            for _, args in ipairs(attempts) do
+                                if not isAlive() or consumed then break end
+                                fireSafe(wheelRem, args)
+                                local dropped, curS = waitSpinDecrement(spinsBefore, 0.24, isAlive)
+                                spinsAfter = curS
+                                if dropped then
+                                    RewardEngine.workingSpinRemote = wheelRem
+                                    RewardEngine.workingSpinArgs = args
+                                    consumed = true
+                                    break
+                                end
                             end
                         end
                     end
                 end
-            end
 
-            task.wait(0.45)
-            if not isAlive() then
-                if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then RewardEngine.isWheelSpinning = false end
-                return
-            end
-            local spinsAfter = readAvailableSpinsCount()
-            if (spinsAfter == nil or spinsAfter >= spinsBefore) and not spunOk and wheelBtn then
-                RewardEngine.fireGuiButton(wheelBtn)
-                task.wait(0.35)
-                if not isAlive() then
-                    if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then RewardEngine.isWheelSpinning = false end
-                    return
+                -- LAYER B: Native green SPIN button fallback (handles games that gate spins on client button handlers!)
+                if (not consumed) and isAlive() and wheelBtn and wheelBtn.Parent then
+                    -- First dismiss any lingering prize EXIT overlay if visible
+                    local preExit = findWheelExitButton(wheelGui)
+                    if preExit and preExit.Visible and isAncestorVisible(preExit, wheelGui) then
+                        RewardEngine.fireGuiButton(preExit)
+                        task.wait(0.20)
+                    end
+                    local firedBtn = RewardEngine.fireGuiButton(wheelBtn)
+                    if firedBtn then
+                        local dropped, curS = waitSpinDecrement(spinsBefore, 0.70, isAlive)
+                        spinsAfter = curS
+                        if dropped then
+                            consumed = true
+                            usedGuiSpin = true
+                        end
+                    end
+                    -- If button is visibly open on screen & uncovered, also try a clean VIM tap fallback
+                    if (not consumed) and isAlive() and wheelGui and tapVisibleGuiButtonVIM(wheelBtn, wheelGui) then
+                        local dropped, curS = waitSpinDecrement(spinsBefore, 0.75, isAlive)
+                        spinsAfter = curS
+                        if dropped then
+                            consumed = true
+                            usedGuiSpin = true
+                        end
+                    end
                 end
-                spinsAfter = readAvailableSpinsCount()
-            end
 
-            RewardEngine.spinsLeftCached = spinsAfter
-            local consumed = spunOk or (spinsAfter ~= nil and spinsAfter < spinsBefore) or isClaimSuccess(ok, res)
-            if consumed then
-                RewardEngine.spinsCompleted += 1
-                if type(res) == "table" and res.Name then RewardEngine.lastSpinLabel = tostring(res.Name)
-                elseif typeof(res) == "Instance" then RewardEngine.lastSpinLabel = res.Name
-                elseif type(res) == "string" and res ~= "" then RewardEngine.lastSpinLabel = res
-                else RewardEngine.lastSpinLabel = "Fortune Wheel Spin" end
+                if spinsAfter ~= nil then
+                    RewardEngine.spinsLeftCached = spinsAfter
+                end
+                if consumed then
+                    RewardEngine.spinsCompleted += 1
+                    RewardEngine.lastSpinLabel = formatSpinPrize(prizeRes)
+                    if usedGuiSpin and wheelGui then
+                        -- Wait for client wheel animation to show the EXIT prize button and dismiss it automatically!
+                        local w0 = M.clock()
+                        while isAlive() and (M.clock() - w0) < 11.0 do
+                            local exBtn = findWheelExitButton(wheelGui)
+                            if exBtn and exBtn.Parent and exBtn.Visible and isAncestorVisible(exBtn, wheelGui) then
+                                task.wait(0.25)
+                                if isAlive() then RewardEngine.fireGuiButton(exBtn) end
+                                break
+                            end
+                            task.wait(0.30)
+                        end
+                    end
+                else
+                    -- Clear cached remote if it stopped working so next attempt re-calibrates cleanly
+                    RewardEngine.workingSpinRemote = nil
+                    RewardEngine.workingSpinArgs = nil
+                end
+            end)
+
+            if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then
+                RewardEngine.nextSpinReadyAt = M.clock() + (consumed and (usedGuiSpin and 0.65 or 0.70) or 2.2)
+                RewardEngine.isWheelSpinning = false
             end
-            task.wait(1.3)
-            if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then RewardEngine.isWheelSpinning = false end
         end)
     end
 end)()
@@ -19593,11 +19832,17 @@ local UIBuilders = {}
             end
         end)
         createToggle(P, "Reward", "Auto Spin Reward", "AutoSpinReward", nil, function(on)
-            Runtime.SessionTokens.spin += 1; RewardEngine.isWheelSpinning = false
+            Runtime.SessionTokens.spin += 1
+            RewardEngine.isWheelSpinning = false
+            RewardEngine.nextSpinReadyAt = 0
             if on then
                 RewardEngine.lastSpinAttempt = 0
                 RewardEngine.lastFullGuiScan = 0
                 RewardEngine.spinsLeftCached = nil
+                RewardEngine.cachedWheelBtn = nil
+                RewardEngine.cachedWheelGui = nil
+                RewardEngine.cachedWheelExitBtn = nil
+                RewardEngine.timedOutRemotes = setmetatable({}, {__mode = "k"})
                 RewardEngine.invalidateGuiCache(true)
                 task.spawn(RewardEngine.stepAutoSpin)
             end
@@ -22352,7 +22597,7 @@ local function startLoops()
                 end
                 if Config.AutoSpinReward then
                     spinAcc += dt
-                    if spinAcc >= 2.5 then spinAcc = 0; task.spawn(RewardEngine.stepAutoSpin) end
+                    if spinAcc >= 0.85 then spinAcc = 0; task.spawn(RewardEngine.stepAutoSpin) end
                 elseif spinAcc ~= 0 then
                     spinAcc = 0
                 end
@@ -22402,11 +22647,16 @@ local function resetAllFeaturesToNormal()
     RewardEngine.giftPassBusy = false
     RewardEngine.dailyPassBusy = false
     RewardEngine.guiCacheDirty = true
+    RewardEngine.workingSpinRemote = nil
     RewardEngine.workingSpinArgs = nil
+    RewardEngine.nextSpinReadyAt = 0
+    RewardEngine.spinStartedAt = 0
     RewardEngine.workingGiftRemote = nil
     RewardEngine.workingGiftArgs = nil
     RewardEngine.timedOutRemotes = setmetatable({}, {__mode = "k"})
     RewardEngine.cachedWheelBtn = nil
+    RewardEngine.cachedWheelGui = nil
+    RewardEngine.cachedWheelExitBtn = nil
     RewardEngine.claimedGiftCooldown = {}
     RewardEngine.claimedQuestCooldown = {}
     RewardEngine.lastDailyAttempt = -10
