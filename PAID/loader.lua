@@ -1,5 +1,5 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v76 - Fixed Auto Spin Reward [Timeout-Safe Wheel Remote + Live Button Remote Extraction + ImageButton SPIN & EXIT Auto-Dismiss + Nil-Safe Spin Counter] · Multi-Target Player Kill · Exact-Count Gift Protein Eggs) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (PAID ACCESS v78 - Fixed Zero-Spam Auto Spin Reward [Hard 0-Stop + Stale-Label Guard + Circuit Breaker + Reliable Remote Spin] · New Trading Tab [Server Player Selector + Locked/Trade-Off Block + Always Accept / Reject All Trade Requests] · Multi-Target Player Kill · Gift Protein Eggs) 💖🐾🌸
 - Boss Tab (Auto Kill Boss + Mobile Boss Selector + Late Yellow-Ultimate Evade):
   * Separate 2-column selectors: Beach Bosses (Common->Rainbow + All Beach Bosses Auto) & Christmas Event Bosses (Cookie Crusher, Frostfang Yeti, Peppermint Commander, Krampus Warlord, North Star Titan, Gingerbread Wanderer)
   * Instant teleport behind boss's back head on engage (smooth tween after landing) + expanded boss hitbox + reliable All-6 Beach & 5 Christmas Boss Chest + 0ms Wanderer Key auto-claim
@@ -7,7 +7,9 @@
 - Kills & Turbo Punch Tab:
   * Low-ping Auto Punch, Lock Position, Ignore Friends toggle, and Multi-Target Player Kill (inline multi-select / Select All / Clear to None + TP/tween + single-punch verify)
 - Reward Tab:
-  * Auto Collect Rewards, Auto Spin Reward, and One-Click Gift Protein Eggs (2-panel split popup with exact 1..Inf count)
+  * Auto Collect Rewards, Zero-Spam Remote Auto Spin Reward, and One-Click Gift Protein Eggs (2-panel split popup with exact 1..Inf count)
+- Trading Tab:
+  * Select any server player + Send Trade Request (blocks players who haven't unlocked or turned off trading) + mutually exclusive Always Accept / Reject All Trade Requests
 - Zero-Lag / Zero-Freeze Engine & Upgraded Perf Stats Tab:
   * 4-Layer Strength/Durability/Agility Popup Shield, OLED Pitch-Black 3D Render Battery Saver & Chunked FPSBoost
   * Full Perf Stats live dashboard: FPS + 1% Low + Peak, Ping + Jitter, Net I/O KB/s, Total & Lua Heap Memory & Purge GC
@@ -560,6 +562,10 @@ local DefaultConfig = {
     AutoCollectRewards = false,
     AutoSpinReward = false,
 
+    TradeTargetName = "",
+    AutoAcceptTrade = false,
+    AutoRejectTrade = false,
+
     KorbloxRight = false,
     Headless = false,
     AmbientLightEnabled = false,
@@ -617,7 +623,7 @@ local Runtime = {
     conns = {},
     RepGateOpen = false,
     ActiveRepWorkers = {},
-    SessionTokens = {rep = 0, reb = 0, pun = 0, boss = 0, rew = 0, spin = 0},
+    SessionTokens = {rep = 0, reb = 0, pun = 0, boss = 0, rew = 0, spin = 0, trade = 0},
     UI = {},
     Setters = {},
     Pages = {},
@@ -1647,7 +1653,7 @@ local UILib = {}
         UI.TabBar = UILib.new("Frame", {Size = UDim2.new(1, -16, 0, 28), Position = UDim2.fromOffset(8, 39), BackgroundColor3 = Theme.TabBar, BorderSizePixel = 0, ZIndex = 2}, UI.Main)
         UILib.corner(UI.TabBar, UDim.new(0, 7)); UILib.stroke(UI.TabBar, Theme.Stroke, 1, 0.35)
 
-        local ActiveTabPill = UILib.new("Frame", {Size = UDim2.new(1 / 9, -4, 1, -4), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Theme.TabPill, BorderSizePixel = 0, ZIndex = 3}, UI.TabBar)
+        local ActiveTabPill = UILib.new("Frame", {Size = UDim2.new(1 / 10, -4, 1, -4), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Theme.TabPill, BorderSizePixel = 0, ZIndex = 3}, UI.TabBar)
         UILib.corner(ActiveTabPill, UDim.new(0, 5)); UILib.gradient(ActiveTabPill, Theme.HeaderAccent, Color3.fromRGB(168, 48, 128), 45)
 
         local TabBtnHolder = UILib.new("Frame", {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 4}, UI.TabBar)
@@ -2497,6 +2503,11 @@ local RewardEngine = {
     lastSpinAttempt = 0,
     spinStartedAt = 0,
     nextSpinReadyAt = 0,
+    serverConfirmedZeroAt = -100,
+    spinFailStreak = 0,
+    spinExhausted = false,
+    exhaustedAtCount = nil,
+    spinValVerified = false,
     isWheelSpinning = false,
     questPassBusy = false,
     giftPassBusy = false,
@@ -2645,15 +2656,15 @@ Runtime.RewardEngine = RewardEngine
         return pcall(rem.InvokeServer, rem, table.unpack(args, 1, #args))
     end
 
-    local function invokeSafeTimeout(rem, args, timeoutSec)
+    local function invokeSafeTimeout(rem, args, timeoutSec, penaltySec)
         local now = M.clock()
         local blockedUntil = RewardEngine.timedOutRemotes[rem]
         if blockedUntil and now < blockedUntil then
-            return false, nil, true
+            return false, nil, true, nil
         end
-        local done, ok, res = false, false, nil
+        local done, ok, res, res2 = false, false, nil, nil
         local co = task.spawn(function()
-            ok, res = invokeSafe(rem, args)
+            ok, res, res2 = invokeSafe(rem, args)
             done = true
         end)
         local t0 = M.clock()
@@ -2662,11 +2673,11 @@ Runtime.RewardEngine = RewardEngine
             task.wait(0.03)
         end
         if not done then
-            pcall(task.cancel, co)
-            RewardEngine.timedOutRemotes[rem] = M.clock() + 45
-            return false, nil, true
+            if task.cancel then pcall(task.cancel, co) end
+            RewardEngine.timedOutRemotes[rem] = M.clock() + (penaltySec or 45)
+            return false, nil, true, nil
         end
-        return ok, res, false
+        return ok, res, false, res2
     end
 
     local function fireSafe(rem, args)
@@ -4704,17 +4715,21 @@ Runtime.RewardEngine = RewardEngine
     local function isBadSpinValueObj(obj)
         local nl = obj.Name:lower()
         if not nl:find("spin", 1, true) then return true end
-        if nl:find("cooldown") or nl:find("timer") or nl:find("last") or nl:find("cost")
-            or nl:find("price") or nl:find("max") or nl:find("reward") or nl:find("total")
-            or nl:find("used") or nl:find("needed") or nl:find("req") or nl:find("goal")
-            or nl:find("progress") or nl:find("bought") or nl:find("daily") then
+        if nl:find("cooldown", 1, true) or nl:find("timer", 1, true) or nl:find("last", 1, true)
+            or nl:find("cost", 1, true) or nl:find("price", 1, true) or nl:find("max", 1, true)
+            or nl:find("reward", 1, true) or nl:find("total", 1, true) or nl:find("used", 1, true)
+            or nl:find("needed", 1, true) or nl:find("req", 1, true) or nl:find("goal", 1, true)
+            or nl:find("progress", 1, true) or nl:find("daily", 1, true) or nl:find("streak", 1, true)
+            or nl:find("auto", 1, true) or nl:find("chance", 1, true) or nl:find("odds", 1, true)
+            or nl:find("mult", 1, true) or nl:find("boost", 1, true) or nl:find("speed", 1, true) then
             return true
         end
         local cur = obj.Parent
         while cur and cur ~= Player and cur ~= game do
             local cl = cur.Name:lower()
-            if cl:find("quest") or cl:find("gift") or cl:find("reward") or cl:find("shop")
-                or cl:find("pack") or cl:find("gui") or cl:find("backpack") then
+            if cl:find("quest", 1, true) or cl:find("gift", 1, true) or cl:find("reward", 1, true)
+                or cl:find("shop", 1, true) or cl:find("pack", 1, true) or cl:find("gui", 1, true)
+                or cl:find("backpack", 1, true) or cl:find("ultimate", 1, true) then
                 return true
             end
             cur = cur.Parent
@@ -4724,211 +4739,165 @@ Runtime.RewardEngine = RewardEngine
 
     local function parseWheelSpinsText(rawTxt)
         local low = cleanGuiText(rawTxt)
+        if low == "" then return nil end
+        if low:find("buy", 1, true) or low:find("robux", 1, true) or low:find("max spin", 1, true) or low:find("get ", 1, true) then
+            return nil
+        end
         local m = low:match("you%s+have:?%s*(%d+)%s*spin")
             or low:match("spins?%s*left:?%s*(%d+)")
             or low:match("(%d+)%s*spins?%s*left")
             or low:match("^spins?:?%s*(%d+)$")
+            or low:match("^free%s+spins?:?%s*(%d+)$")
         return m and tonumber(m) or nil
     end
 
-    local function readAvailableSpinsCount()
-        -- Prefer live authoritative ValueBase on Player FIRST (updates instantly even when Wheel GUI is closed!)
-        if RewardEngine.cachedSpinsVal and RewardEngine.cachedSpinsVal.Parent and not isBadSpinValueObj(RewardEngine.cachedSpinsVal) then
-            local n = tonumber(RewardEngine.cachedSpinsVal.Value)
-            if n ~= nil then return n end
-        else
-            RewardEngine.cachedSpinsVal = nil
-        end
-
-        for _, root in ipairs(getExpandedPlayerRoots()) do
-            for _, obj in ipairs(root:GetChildren()) do
-                if obj:IsA("ValueBase") and tonumber(obj.Value) and not isBadSpinValueObj(obj) then
-                    RewardEngine.cachedSpinsVal = obj
-                    return tonumber(obj.Value)
-                end
-            end
-        end
-        for attrName, attrVal in pairs(Player:GetAttributes()) do
-            local al = tostring(attrName):lower()
-            if (al == "spins" or al == "freespins" or al == "wheelspins" or al == "fortunespins") and tonumber(attrVal) then
-                return tonumber(attrVal)
-            end
-        end
-
-        -- Fallback to Wheel GUI "You Have: N Spins" label
+    local function readWheelGuiSpinsLabel(allowScan)
         if RewardEngine.cachedSpinsLabel and RewardEngine.cachedSpinsLabel.Parent then
             local n = parseWheelSpinsText(RewardEngine.cachedSpinsLabel.Text)
             if n ~= nil then return n end
         else
             RewardEngine.cachedSpinsLabel = nil
         end
-
+        if not allowScan then return nil end
         local now = M.clock()
-        if now - RewardEngine.lastFullGuiScan < 12.0 then
-            return RewardEngine.spinsLeftCached
+        if RewardEngine.lastFullGuiScan > 0 and (now - RewardEngine.lastFullGuiScan < 4.0) then
+            return nil
         end
         RewardEngine.lastFullGuiScan = now
 
         local pGui = Player:FindFirstChildOfClass("PlayerGui")
-        if pGui then
-            local foundSpinNum = nil
-            local sliceS0 = M.clock()
-            local scannedS = 0
-            for _, gui in ipairs(pGui:GetChildren()) do
-                if gui:IsA("ScreenGui") and not SKIP_GUI_NAMES[gui.Name] and not isOwnGui(gui) then
-                    walkBounded(gui, 6, 240, function(desc)
-                        scannedS += 1
-                        local cn = desc.ClassName
-                        if (cn == "TextLabel" or cn == "TextButton") and desc.Text and #desc.Text >= 4 and #desc.Text <= 48 then
-                            local num = parseWheelSpinsText(desc.Text)
-                            if num ~= nil then
-                                RewardEngine.cachedSpinsLabel = desc
-                                foundSpinNum = num
-                                return true
-                            end
-                        end
-                        if (scannedS % 40 == 0) and (M.clock() - sliceS0 >= 0.0010) then
-                            task.wait()
-                            sliceS0 = M.clock()
-                        end
-                    end)
-                    if foundSpinNum ~= nil then return foundSpinNum end
-                end
-            end
-        end
-        return nil
-    end
-
-    local function readButtonDisplayText(btn)
-        if not btn then return "" end
-        if btn:IsA("TextButton") and type(btn.Text) == "string" then
-            local t = cleanGuiText(btn.Text)
-            if t ~= "" then return t end
-        end
-        for _, ch in ipairs(btn:GetDescendants()) do
-            if (ch:IsA("TextLabel") or ch:IsA("TextButton")) and type(ch.Text) == "string" and #ch.Text <= 28 then
-                local t = cleanGuiText(ch.Text)
-                if t ~= "" then return t end
-            end
-        end
-        return ""
-    end
-
-    local function isBadSpinButtonTextOrName(tl, nl)
-        return tl:find("buy", 1, true) ~= nil or tl:find("shop", 1, true) ~= nil or tl:find("store", 1, true) ~= nil
-            or tl:find("robux", 1, true) ~= nil or tl:find("r%$") ~= nil or tl:find("purchase", 1, true) ~= nil
-            or tl:find("odds", 1, true) ~= nil or tl:find("gift", 1, true) ~= nil
-            or tl == "close" or tl == "x" or tl == "exit"
-            or nl:find("buy", 1, true) ~= nil or nl:find("shop", 1, true) ~= nil or nl:find("robux", 1, true) ~= nil
-            or nl:find("purchase", 1, true) ~= nil or nl:find("close", 1, true) ~= nil or nl:find("odds", 1, true) ~= nil
-            or nl:find("exit", 1, true) ~= nil
-    end
-
-    local function findWheelSpinButton()
-        if RewardEngine.cachedWheelBtn and RewardEngine.cachedWheelBtn.Parent then
-            return RewardEngine.cachedWheelBtn, RewardEngine.cachedWheelGui
-        end
-        RewardEngine.cachedWheelBtn = nil
-        RewardEngine.cachedWheelGui = nil
-
-        local pGui = Player:FindFirstChildOfClass("PlayerGui")
-        if not pGui then return nil, nil end
-
-        local bestBtn, bestGui, bestScore = nil, nil, -1
-        local function evaluateBtn(d, gui)
-            if not (d and d:IsA("GuiButton")) or isTemplateAncestor(d, gui) then return end
-            local nl = d.Name:lower()
-            local tl = readButtonDisplayText(d)
-            if isBadSpinButtonTextOrName(tl, nl) then return end
-
-            local isExactSpinTxt = (tl == "spin" or tl == "spin!" or tl == "free spin" or tl == "spin wheel")
-            local isSpinName = (nl == "spinbutton" or nl == "spinbtn" or nl == "spin" or nl == "freespinbutton" or nl == "freespinbtn" or nl == "spinwheelbutton" or nl == "spinwheelbtn")
-            if not (isExactSpinTxt or isSpinName) then return end
-
-            -- Check ancestor chain for Fortune Wheel / Spin GUI context (prevents matching HUD side icon!)
-            local inWheelContext, isTopBarIcon = false, false
-            local cur = d
-            for _ = 1, 7 do
-                if not cur or cur == pGui then break end
-                local cl = cur.Name:lower()
-                if cl:find("wheel", 1, true) or cl:find("fortune", 1, true) or cl:find("roulette", 1, true) then
-                    inWheelContext = true
-                end
-                if cl:find("topbar", 1, true) or cl:find("hud", 1, true) or cl:find("sidebar", 1, true) or cl:find("menu", 1, true) then
-                    isTopBarIcon = true
-                end
-                cur = cur.Parent
-            end
-            -- Also check if a sibling/cousin in the same GUI says "buy spins" or "you have:" or "see odds"
-            local hasWheelSibling = false
-            local par = d.Parent
-            if par then
-                for _, sib in ipairs(par:GetChildren()) do
-                    if sib ~= d then
-                        local st = readButtonDisplayText(sib)
-                        local sl = sib.Name:lower()
-                        if st:find("buy spin", 1, true) or st:find("you have", 1, true) or st:find("see odds", 1, true)
-                            or sl:find("buyspin", 1, true) or sl:find("wheel", 1, true) or sl:find("spins", 1, true) then
-                            hasWheelSibling = true
-                            break
-                        end
-                    end
-                end
-            end
-
-            if isTopBarIcon and not inWheelContext and not hasWheelSibling then return end
-            local sc = (isExactSpinTxt and 100 or 40) + (inWheelContext and 60 or 0) + (hasWheelSibling and 80 or 0) + (isSpinName and 30 or 0)
-            if sc > bestScore then
-                bestScore = sc
-                bestBtn = d
-                bestGui = gui
-            end
-        end
-
-        -- Direct scan of Wheel/Fortune/Spin ScreenGuis first (catches ImageButton + child TextLabel "SPIN"!)
-        local otherGuis = {}
+        if not pGui then return nil end
+        local wheelGuis, otherGuis = {}, {}
         for _, gui in ipairs(pGui:GetChildren()) do
             if gui:IsA("ScreenGui") and not SKIP_GUI_NAMES[gui.Name] and not isOwnGui(gui) then
                 local gl = gui.Name:lower()
                 if gl:find("wheel", 1, true) or gl:find("fortune", 1, true) or gl:find("spin", 1, true) then
-                    for _, d in ipairs(gui:GetDescendants()) do
-                        if d:IsA("GuiButton") then evaluateBtn(d, gui) end
-                    end
+                    wheelGuis[#wheelGuis + 1] = gui
                 elseif not (gl:find("shop", 1, true) or gl:find("store", 1, true) or gl:find("pet", 1, true) or gl:find("trade", 1, true) or gl:find("clan", 1, true)) then
                     otherGuis[#otherGuis + 1] = gui
                 end
             end
         end
-        if not bestBtn then
-            for _, gui in ipairs(otherGuis) do
-                walkBounded(gui, 6, 260, function(d)
-                    if d:IsA("GuiButton") then evaluateBtn(d, gui) end
+
+        local function scanGuiList(list)
+            local foundNum = nil
+            local sliceS0 = M.clock()
+            local scannedS = 0
+            for _, gui in ipairs(list) do
+                walkBounded(gui, 7, 320, function(desc)
+                    scannedS += 1
+                    local cn = desc.ClassName
+                    if (cn == "TextLabel" or cn == "TextButton") and desc.Text and #desc.Text >= 4 and #desc.Text <= 56 then
+                        local num = parseWheelSpinsText(desc.Text)
+                        if num ~= nil then
+                            RewardEngine.cachedSpinsLabel = desc
+                            foundNum = num
+                            return true
+                        end
+                    end
+                    if (scannedS % 48 == 0) and (M.clock() - sliceS0 >= 0.0012) then
+                        task.wait()
+                        sliceS0 = M.clock()
+                    end
                 end)
+                if foundNum ~= nil then return foundNum end
             end
+            return nil
         end
-        if bestBtn then
-            RewardEngine.cachedWheelBtn = bestBtn
-            RewardEngine.cachedWheelGui = bestGui
-        end
-        return bestBtn, bestGui
+
+        return scanGuiList(wheelGuis) or scanGuiList(otherGuis)
     end
 
-    local function findWheelExitButton(wheelGui)
-        if RewardEngine.cachedWheelExitBtn and RewardEngine.cachedWheelExitBtn.Parent then
-            return RewardEngine.cachedWheelExitBtn
+    local function readSpinSources(allowGuiScan)
+        -- Reads BOTH authoritative Player ValueBases/Attributes AND Wheel GUI label cleanly!
+        local bestValObj, maxValNum = nil, nil
+        local freeNum, paidNum = nil, nil
+        local seenObj = {}
+
+        local function considerSpinNum(n, nameLow, objRef)
+            if n == nil or n < 0 then return end
+            if maxValNum == nil or n > maxValNum then
+                maxValNum = n
+                bestValObj = objRef
+            end
+            if nameLow:find("free", 1, true) then
+                freeNum = M.max(freeNum or 0, n)
+            elseif nameLow:find("paid", 1, true) or nameLow:find("bought", 1, true) or nameLow:find("purch", 1, true) or nameLow:find("bonus", 1, true) or nameLow:find("extra", 1, true) then
+                paidNum = M.max(paidNum or 0, n)
+            end
         end
-        if not (wheelGui and wheelGui.Parent) then return nil end
-        for _, d in ipairs(wheelGui:GetDescendants()) do
-            if d:IsA("GuiButton") and d.Visible then
-                local tl = readButtonDisplayText(d)
-                local nl = d.Name:lower()
-                if tl == "exit" or tl == "ok" or tl == "continue" or nl == "exitbutton" or nl == "exitbtn" then
-                    RewardEngine.cachedWheelExitBtn = d
-                    return d
+
+        if RewardEngine.cachedSpinsVal and RewardEngine.cachedSpinsVal.Parent and not isBadSpinValueObj(RewardEngine.cachedSpinsVal) then
+            local cn = tonumber(RewardEngine.cachedSpinsVal.Value)
+            if cn ~= nil and cn >= 0 then
+                seenObj[RewardEngine.cachedSpinsVal] = true
+                considerSpinNum(cn, RewardEngine.cachedSpinsVal.Name:lower(), RewardEngine.cachedSpinsVal)
+            end
+        else
+            RewardEngine.cachedSpinsVal = nil
+        end
+
+        for _, root in ipairs(getExpandedPlayerRoots()) do
+            for _, obj in ipairs(root:GetChildren()) do
+                if not seenObj[obj] and obj:IsA("ValueBase") and not isBadSpinValueObj(obj) then
+                    local v = tonumber(obj.Value)
+                    if v ~= nil then
+                        seenObj[obj] = true
+                        considerSpinNum(v, obj.Name:lower(), obj)
+                    end
+                elseif obj:IsA("Folder") or obj:IsA("Configuration") then
+                    local fnl = obj.Name:lower()
+                    if fnl:find("wheel", 1, true) or fnl:find("spin", 1, true) or fnl:find("fortune", 1, true) then
+                        for _, sub in ipairs(obj:GetChildren()) do
+                            if not seenObj[sub] and sub:IsA("ValueBase") and not isBadSpinValueObj(sub) then
+                                local sv = tonumber(sub.Value)
+                                if sv ~= nil then
+                                    seenObj[sub] = true
+                                    considerSpinNum(sv, sub.Name:lower(), sub)
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
-        return nil
+
+        for attrName, attrVal in pairs(Player:GetAttributes()) do
+            local al = tostring(attrName):lower()
+            if (al == "spins" or al == "freespins" or al == "wheelspins" or al == "fortunespins" or al == "fortunewheelspins" or al == "paidspins") and tonumber(attrVal) then
+                considerSpinNum(tonumber(attrVal), al, nil)
+            end
+        end
+
+        local valNum = maxValNum
+        if freeNum ~= nil and paidNum ~= nil then
+            valNum = M.max(valNum or 0, freeNum + paidNum)
+        end
+        if bestValObj and (maxValNum or 0) > 0 then
+            RewardEngine.cachedSpinsVal = bestValObj
+        end
+
+        local guiNum = readWheelGuiSpinsLabel(allowGuiScan ~= false)
+        return valNum, guiNum
+    end
+
+    local function readAvailableSpinsCount(allowGuiScan)
+        local valNum, guiNum = readSpinSources(allowGuiScan)
+        if valNum ~= nil then
+            if valNum > 0 then
+                return valNum
+            end
+            -- valNum == 0: If we already verified this live Player ValueBase decrements OR server confirmed exhaustion,
+            -- NEVER let a stale hidden Wheel GUI label ("24 Spins") override the live 0 and cause infinite spam!
+            if RewardEngine.spinValVerified or RewardEngine.spinExhausted then
+                return 0
+            end
+            if guiNum ~= nil and guiNum > 0 then
+                return guiNum
+            end
+            return 0
+        end
+        return guiNum
     end
 
     local function scoreSpinRemote(inst)
@@ -4940,119 +4909,195 @@ Runtime.RewardEngine = RewardEngine
             or nl:find("close", 1, true) or nl:find("exit", 1, true) then
             return -1
         end
-        if nl == "openfortunewheelremote" then return 150 end
-        if nl == "fortunewheelremote" or nl == "spinwheelremote" or nl == "spinfortunewheelremote" then return 135 end
-        if nl == "wheelremote" or nl == "spinremote" or nl == "fortunewheelevent" or nl == "spinwheelevent" then return 120 end
-        if nl:find("fortunewheel", 1, true) or nl:find("spinwheel", 1, true) then return 110 end
-        if nl:find("wheel", 1, true) or nl:find("spin", 1, true) or pl:find("wheel", 1, true) then return 75 end
-        return 10
+        if nl == "openfortunewheelremote" then return 900 end
+        if nl == "fortunewheelremote" or nl == "spinwheelremote" or nl == "spinfortunewheelremote" then return 500 end
+        if nl == "wheelremote" or nl == "spinremote" or nl == "fortunewheelevent" or nl == "spinwheelevent" then return 420 end
+        if nl:find("fortunewheel", 1, true) or nl:find("spinwheel", 1, true) then return 360 end
+        if nl:find("wheel", 1, true) or nl:find("spin", 1, true) or pl:find("wheel", 1, true) then return 200 end
+        return -1
     end
 
-    local function collectOrderedSpinRemotes(wheelBtn)
+    local function collectRawSpinRemotesAndWheels()
+        local rawRS = game:GetService("ReplicatedStorage")
         local scored, seenR = {}, {}
         local function addR(r, bonus)
             if not (r and r.Parent and (r:IsA("RemoteFunction") or r:IsA("RemoteEvent"))) then return end
-            local cr = cloneref(r)
-            if seenR[cr] then return end
+            if seenR[r] then return end
             local sc = scoreSpinRemote(r)
-            if sc < 0 and (bonus or 0) < 200 then return end
-            seenR[cr] = true
-            scored[#scored + 1] = {rem = cr, score = M.max(sc, 0) + (bonus or 0)}
+            if sc < 0 and (bonus or 0) <= 0 then return end
+            seenR[r] = true
+            scored[#scored + 1] = {rem = r, score = M.max(sc, 0) + (bonus or 0)}
         end
 
         if RewardEngine.workingSpinRemote and RewardEngine.workingSpinRemote.Parent then
-            addR(RewardEngine.workingSpinRemote, 500)
+            addR(RewardEngine.workingSpinRemote, 1200)
         end
 
-        -- Extract the EXACT remote(s) connected to the game's real green SPIN button!
-        if wheelBtn and wheelBtn.Parent then
-            local btnRems, btnSeen = {}, {}
-            extractRemotesFromButton(wheelBtn, btnRems, btnSeen)
-            for i = 1, #btnRems do
-                addR(btnRems[i], 320 - i)
+        local rawREv = rawRS:FindFirstChild("rEvents")
+        if rawREv then
+            addR(rawREv:FindFirstChild("openFortuneWheelRemote"), 100)
+            for _, ch in ipairs(rawREv:GetChildren()) do
+                addR(ch, 50)
             end
         end
-
-        -- Direct lookup for official Muscle Legends & copy Fortune Wheel remotes
-        local rEv = ReplicatedStorage:FindFirstChild("rEvents")
-        if rEv then
-            for _, rName in ipairs({"openFortuneWheelRemote", "fortuneWheelRemote", "spinWheelRemote", "wheelRemote", "spinRemote"}) do
-                addR(rEv:FindFirstChild(rName), 40)
-            end
-        end
-        for _, rName in ipairs({"openFortuneWheelRemote", "fortuneWheelRemote", "spinWheelRemote", "spinFortuneWheelRemote"}) do
-            local d = ReplicatedStorage:FindFirstChild(rName, true)
-            if d then addR(d, 30) end
+        for _, rName in ipairs({"openFortuneWheelRemote", "fortuneWheelRemote", "spinWheelRemote", "spinFortuneWheelRemote", "wheelRemote", "spinRemote"}) do
+            local d = rawRS:FindFirstChild(rName, true)
+            if d then addR(d, 40) end
         end
         for _, r in ipairs(Remotes.wheelRemotes) do
             addR(r, 0)
         end
 
         table.sort(scored, function(a, b) return a.score > b.score end)
-        local out = {}
-        for i = 1, M.min(#scored, 8) do out[i] = scored[i].rem end
-        return out
+        local outRems = {}
+        for i = 1, M.min(#scored, 5) do outRems[i] = scored[i].rem end
+
+        local wheelObjs, seenW = {}, {}
+        local function addW(w)
+            if w and w.Parent and not seenW[w] then
+                seenW[w] = true
+                wheelObjs[#wheelObjs + 1] = w
+            end
+        end
+        local rawCF = rawRS:FindFirstChild("fortuneWheelChances") or rawRS:FindFirstChild("fortuneWheelChances", true)
+        if rawCF then
+            addW(rawCF:FindFirstChild("Fortune Wheel"))
+            for _, ch in ipairs(rawCF:GetChildren()) do addW(ch) end
+        end
+        local wsWheels = workspace:FindFirstChild("FortuneWheels") or workspace:FindFirstChild("fortuneWheels")
+        if wsWheels then
+            addW(wsWheels:FindFirstChild("Fortune Wheel"))
+            for _, ch in ipairs(wsWheels:GetChildren()) do addW(ch) end
+        end
+        for _, ch in ipairs(Remotes.wheelChanceItems) do addW(ch) end
+
+        return outRems, wheelObjs
     end
 
-    local function waitSpinDecrement(spinsBefore, maxWaitSec, isAliveFn)
-        if spinsBefore == nil then
-            task.wait(M.min(maxWaitSec or 0.25, 0.25))
-            return false, readAvailableSpinsCount()
+    local function isSpinErrorString(v)
+        if type(v) ~= "string" then return false end
+        local rl = v:lower()
+        return rl:find("not enough", 1, true) ~= nil or rl:find("no spin", 1, true) ~= nil
+            or rl:find("out of spin", 1, true) ~= nil or rl:find("need spin", 1, true) ~= nil
+            or rl:find("cooldown", 1, true) ~= nil or rl:find("locked", 1, true) ~= nil
+            or rl:find("already", 1, true) ~= nil or rl:find("not ready", 1, true) ~= nil
+            or rl:find("fail", 1, true) ~= nil or rl:find("error", 1, true) ~= nil
+            or rl:find("invalid", 1, true) ~= nil or rl:find("wait", 1, true) ~= nil
+            or rl:find("cannot", 1, true) ~= nil or rl:find("can't", 1, true) ~= nil
+            or rl:find("0 spin", 1, true) ~= nil or rl:find("zero spin", 1, true) ~= nil
+            or rl:find("buy", 1, true) ~= nil or rl:find("robux", 1, true) ~= nil
+    end
+
+    local function isSpinResponseReward(ok, res1, res2)
+        if not ok or res1 == false or res1 == nil then return false end
+        if isSpinErrorString(res1) or isSpinErrorString(res2) then return false end
+        if typeof(res1) == "Instance" or typeof(res2) == "Instance" then return true end
+        if type(res1) == "table" then
+            if res1.success == false or res1.ok == false or res1.error ~= nil then return false end
+            return (res1.Name ~= nil or res1.name ~= nil or res1.Reward ~= nil or res1.reward ~= nil or res1.Item ~= nil or res1.item ~= nil or res1.Prize ~= nil or res1.prize ~= nil or res1.success == true or res1.ok == true)
+        end
+        if res1 == true and res2 ~= nil and res2 ~= false then return true end
+        return false
+    end
+
+    local function formatSpinPrize(res1, res2)
+        local function extract(v)
+            if v == nil or type(v) == "boolean" then return nil end
+            if typeof(v) == "Instance" then return v.Name end
+            if type(v) == "string" and v ~= "" and not isSpinErrorString(v) then return v end
+            if type(v) == "table" then
+                local nm = v.Name or v.name or v.Reward or v.reward or v.Item or v.item or v.Prize or v.prize
+                if typeof(nm) == "Instance" then return nm.Name end
+                if type(nm) == "string" and nm ~= "" then return nm end
+            end
+            return nil
+        end
+        return extract(res2) or extract(res1) or "Fortune Wheel Spin"
+    end
+
+    local function waitSpinDrop(spinsBefore, maxWaitSec, isAliveFn)
+        if spinsBefore == nil or spinsBefore <= 0 then
+            return false, readAvailableSpinsCount(false)
         end
         local t0 = M.clock()
         local cap = maxWaitSec or 0.35
         while (M.clock() - t0) < cap do
             if isAliveFn and not isAliveFn() then break end
-            local cur = readAvailableSpinsCount()
+            local cur = readAvailableSpinsCount(false)
             if cur ~= nil and cur < spinsBefore then
                 return true, cur
             end
             task.wait(0.04)
         end
-        local finalN = readAvailableSpinsCount()
+        local finalN = readAvailableSpinsCount(false)
         return (finalN ~= nil and finalN < spinsBefore), finalN
     end
 
-    local function formatSpinPrize(res)
-        if type(res) == "table" then
-            local nm = res.Name or res.name or res.Reward or res.reward or res.Item or res.item or res.Prize or res.prize
-            if typeof(nm) == "Instance" then return nm.Name end
-            if type(nm) == "string" and nm ~= "" then return nm end
-        elseif typeof(res) == "Instance" then
-            return res.Name
-        elseif type(res) == "string" and res ~= "" then
-            return res
-        end
-        return "Fortune Wheel Spin"
-    end
-
     function RewardEngine.refreshSpinsCache()
-        RewardEngine.spinsLeftCached = readAvailableSpinsCount()
+        local cur = readAvailableSpinsCount(true)
+        -- If the player earned brand-new spins after exhaustion, automatically re-arm Auto Spin!
+        if RewardEngine.spinExhausted and cur ~= nil then
+            local prevEx = tonumber(RewardEngine.exhaustedAtCount) or 0
+            if cur > prevEx then
+                RewardEngine.spinExhausted = false
+                RewardEngine.spinFailStreak = 0
+                RewardEngine.exhaustedAtCount = nil
+                RewardEngine.nextSpinReadyAt = 0
+            end
+        end
+        if RewardEngine.spinExhausted and (cur == nil or cur <= (tonumber(RewardEngine.exhaustedAtCount) or 0)) then
+            RewardEngine.spinsLeftCached = 0
+        else
+            RewardEngine.spinsLeftCached = cur
+        end
         return RewardEngine.spinsLeftCached
     end
 
     function RewardEngine.stepAutoSpin()
         if not (Config.Active and Config.AutoSpinReward) then return end
         local now = M.clock()
-        -- Watchdog: never allow isWheelSpinning to stay stuck true > 14s
         if RewardEngine.isWheelSpinning then
-            if (now - (RewardEngine.spinStartedAt or 0)) < 14.0 then return end
+            if (now - (RewardEngine.spinStartedAt or 0)) < 10.0 then return end
             RewardEngine.isWheelSpinning = false
         end
         if now < (RewardEngine.nextSpinReadyAt or 0) then return end
 
-        Remotes.refresh(false)
-        local spinsBefore = readAvailableSpinsCount()
+        local valNum, guiNum = readSpinSources(true)
+        local spinsBefore = readAvailableSpinsCount(false)
+
+        -- If exhausted earlier (server confirmed 0 spins), STAY COMPLETELY SILENT (ZERO SPAM!) until a spin count increases!
+        if RewardEngine.spinExhausted then
+            local prevEx = tonumber(RewardEngine.exhaustedAtCount) or 0
+            local liveMax = M.max(valNum or 0, (not RewardEngine.spinValVerified and guiNum) or 0)
+            if liveMax > prevEx then
+                RewardEngine.spinExhausted = false
+                RewardEngine.spinFailStreak = 0
+                RewardEngine.exhaustedAtCount = nil
+                spinsBefore = liveMax
+            else
+                RewardEngine.spinsLeftCached = 0
+                RewardEngine.nextSpinReadyAt = now + 2.0
+                return
+            end
+        end
+
         RewardEngine.spinsLeftCached = spinsBefore
+        -- HARD ZERO-SPAM GATE: Whenever confirmed spins == 0, NEVER fire any wheel remote!
         if spinsBefore ~= nil and spinsBefore <= 0 then
+            RewardEngine.spinExhausted = true
+            RewardEngine.exhaustedAtCount = 0
+            RewardEngine.spinsLeftCached = 0
             RewardEngine.nextSpinReadyAt = now + 2.0
             return
         end
 
-        local wheelBtn, wheelGui = findWheelSpinButton()
-        local wheelRems = collectOrderedSpinRemotes(wheelBtn)
-        if #wheelRems == 0 and not wheelBtn then
-            RewardEngine.nextSpinReadyAt = now + 2.0
+        local wheelRems, wheelObjs = collectRawSpinRemotesAndWheels()
+        if #wheelRems == 0 then
+            Remotes.refresh(true)
+            wheelRems, wheelObjs = collectRawSpinRemotesAndWheels()
+        end
+        if #wheelRems == 0 then
+            RewardEngine.nextSpinReadyAt = now + 3.0
             return
         end
 
@@ -5065,80 +5110,83 @@ Runtime.RewardEngine = RewardEngine
             local function isAlive()
                 return Config.Active and Config.AutoSpinReward and myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin
             end
-            local usedGuiSpin, consumed, prizeRes = false, false, nil
+            local consumed, prize1, prize2 = false, nil, nil
+            local serverExplicitNoSpins = false
             local spinsAfter = spinsBefore
 
             pcall(function()
-                -- Collect all valid Fortune Wheel chance objects (e.g. ReplicatedStorage.fortuneWheelChances["Fortune Wheel"])
-                local chanceItems = {}
-                local seenCh = {}
-                local function addCh(c)
-                    if c and c.Parent and not seenCh[c] then
-                        seenCh[c] = true
-                        chanceItems[#chanceItems + 1] = c
-                    end
-                end
-                local cf = ReplicatedStorage:FindFirstChild("fortuneWheelChances") or ReplicatedStorage:FindFirstChild("fortuneWheelChances", true)
-                if cf then
-                    addCh(cf:FindFirstChild("Fortune Wheel"))
-                    for _, ch in ipairs(cf:GetChildren()) do addCh(ch) end
-                end
-                for _, ch in ipairs(Remotes.wheelChanceItems) do addCh(ch) end
-
                 local attempts = {}
-                if RewardEngine.workingSpinArgs then
-                    attempts[#attempts + 1] = RewardEngine.workingSpinArgs
+                if RewardEngine.workingSpinRemote and RewardEngine.workingSpinRemote.Parent and RewardEngine.workingSpinArgs then
+                    attempts[1] = RewardEngine.workingSpinArgs
+                else
+                    for i = 1, M.min(#wheelObjs, 2) do
+                        local wo = wheelObjs[i]
+                        attempts[#attempts + 1] = {"openFortuneWheel", wo}
+                        attempts[#attempts + 1] = {wo}
+                        attempts[#attempts + 1] = {"spin", wo}
+                    end
+                    attempts[#attempts + 1] = {"openFortuneWheel", "Fortune Wheel"}
+                    attempts[#attempts + 1] = {"openFortuneWheel"}
+                    attempts[#attempts + 1] = {"spin"}
+                    attempts[#attempts + 1] = {}
                 end
-                for i = 1, M.min(#chanceItems, 3) do
-                    local ci = chanceItems[i]
-                    attempts[#attempts + 1] = {"openFortuneWheel", ci}
-                    attempts[#attempts + 1] = {ci}
-                    attempts[#attempts + 1] = {"spin", ci}
-                    attempts[#attempts + 1] = {"Spin", ci}
-                end
-                attempts[#attempts + 1] = {"openFortuneWheel", "Fortune Wheel"}
-                attempts[#attempts + 1] = {"openFortuneWheel"}
-                attempts[#attempts + 1] = {"Fortune Wheel"}
-                attempts[#attempts + 1] = {"spin"}
-                attempts[#attempts + 1] = {"Spin"}
-                attempts[#attempts + 1] = {"spinWheel"}
-                attempts[#attempts + 1] = {"SpinWheel"}
-                attempts[#attempts + 1] = {"freeSpin"}
-                attempts[#attempts + 1] = {"FreeSpin"}
-                attempts[#attempts + 1] = {}
 
-                -- LAYER A: Timeout-safe direct remote spin (instant & silent, works even while Wheel UI is closed!)
-                for _, wheelRem in ipairs(wheelRems) do
-                    if not isAlive() or consumed then break end
+                local targetRems = (RewardEngine.workingSpinRemote and RewardEngine.workingSpinRemote.Parent)
+                    and {RewardEngine.workingSpinRemote} or wheelRems
+
+                for _, wheelRem in ipairs(targetRems) do
+                    if not isAlive() or consumed or serverExplicitNoSpins then break end
                     if wheelRem and wheelRem.Parent then
+                        local isOfficial = (wheelRem.Name:lower() == "openfortunewheelremote")
+                        local penalty = isOfficial and 2.5 or 30.0
                         local remTimedOut = false
                         if wheelRem:IsA("RemoteFunction") then
-                            for _, args in ipairs(attempts) do
-                                if not isAlive() or remTimedOut or consumed then break end
-                                local okI, resI, tOut = invokeSafeTimeout(wheelRem, args, 2.2)
+                            for aIdx = 1, #attempts do
+                                local args = attempts[aIdx]
+                                if not isAlive() or remTimedOut or consumed or serverExplicitNoSpins then break end
+                                local okI, r1, tOut, r2 = invokeSafeTimeout(wheelRem, args, 3.5, penalty)
                                 if tOut then
                                     remTimedOut = true
                                     break
                                 end
-                                local dropped, curS = waitSpinDecrement(spinsBefore, isClaimSuccess(okI, resI) and 0.35 or 0.14, isAlive)
-                                spinsAfter = curS
-                                if dropped or (spinsBefore == nil and isClaimSuccess(okI, resI)) then
+                                -- Server explicitly told us "no spins / not enough" -> STOP IMMEDIATELY (zero extra spam!)
+                                if okI and (isSpinErrorString(r1) or isSpinErrorString(r2)) then
+                                    serverExplicitNoSpins = true
+                                    break
+                                end
+                                local rewardOk = isSpinResponseReward(okI, r1, r2)
+                                local dropped, curS = waitSpinDrop(spinsBefore, rewardOk and 0.40 or 0.16, isAlive)
+                                if curS ~= nil then spinsAfter = curS end
+                                if dropped then
                                     RewardEngine.workingSpinRemote = wheelRem
                                     RewardEngine.workingSpinArgs = args
-                                    prizeRes = resI
+                                    if valNum ~= nil then RewardEngine.spinValVerified = true end
+                                    prize1, prize2 = r1, r2
                                     consumed = true
+                                    break
+                                elseif rewardOk and (spinsAfter == nil or spinsAfter > 0) then
+                                    RewardEngine.workingSpinRemote = wheelRem
+                                    RewardEngine.workingSpinArgs = args
+                                    prize1, prize2 = r1, r2
+                                    consumed = true
+                                    break
+                                elseif isOfficial and aIdx == 1 and okI and r1 == false then
+                                    -- Official openFortuneWheelRemote returned `false` on its exact official payload -> 0 spins left!
+                                    serverExplicitNoSpins = true
                                     break
                                 end
                             end
                         else
-                            for _, args in ipairs(attempts) do
+                            for aIdx = 1, #attempts do
+                                local args = attempts[aIdx]
                                 if not isAlive() or consumed then break end
                                 fireSafe(wheelRem, args)
-                                local dropped, curS = waitSpinDecrement(spinsBefore, 0.24, isAlive)
-                                spinsAfter = curS
+                                local dropped, curS = waitSpinDrop(spinsBefore, 0.30, isAlive)
+                                if curS ~= nil then spinsAfter = curS end
                                 if dropped then
                                     RewardEngine.workingSpinRemote = wheelRem
                                     RewardEngine.workingSpinArgs = args
+                                    if valNum ~= nil then RewardEngine.spinValVerified = true end
                                     consumed = true
                                     break
                                 end
@@ -5147,62 +5195,48 @@ Runtime.RewardEngine = RewardEngine
                     end
                 end
 
-                -- LAYER B: Native green SPIN button fallback (handles games that gate spins on client button handlers!)
-                if (not consumed) and isAlive() and wheelBtn and wheelBtn.Parent then
-                    -- First dismiss any lingering prize EXIT overlay if visible
-                    local preExit = findWheelExitButton(wheelGui)
-                    if preExit and preExit.Visible and isAncestorVisible(preExit, wheelGui) then
-                        RewardEngine.fireGuiButton(preExit)
-                        task.wait(0.20)
-                    end
-                    local firedBtn = RewardEngine.fireGuiButton(wheelBtn)
-                    if firedBtn then
-                        local dropped, curS = waitSpinDecrement(spinsBefore, 0.70, isAlive)
-                        spinsAfter = curS
-                        if dropped then
-                            consumed = true
-                            usedGuiSpin = true
-                        end
-                    end
-                    -- If button is visibly open on screen & uncovered, also try a clean VIM tap fallback
-                    if (not consumed) and isAlive() and wheelGui and tapVisibleGuiButtonVIM(wheelBtn, wheelGui) then
-                        local dropped, curS = waitSpinDecrement(spinsBefore, 0.75, isAlive)
-                        spinsAfter = curS
-                        if dropped then
-                            consumed = true
-                            usedGuiSpin = true
-                        end
-                    end
-                end
-
-                if spinsAfter ~= nil then
-                    RewardEngine.spinsLeftCached = spinsAfter
-                end
                 if consumed then
+                    RewardEngine.spinFailStreak = 0
+                    RewardEngine.spinExhausted = false
+                    RewardEngine.exhaustedAtCount = nil
+                    RewardEngine.serverConfirmedZeroAt = -100
                     RewardEngine.spinsCompleted += 1
-                    RewardEngine.lastSpinLabel = formatSpinPrize(prizeRes)
-                    if usedGuiSpin and wheelGui then
-                        -- Wait for client wheel animation to show the EXIT prize button and dismiss it automatically!
-                        local w0 = M.clock()
-                        while isAlive() and (M.clock() - w0) < 11.0 do
-                            local exBtn = findWheelExitButton(wheelGui)
-                            if exBtn and exBtn.Parent and exBtn.Visible and isAncestorVisible(exBtn, wheelGui) then
-                                task.wait(0.25)
-                                if isAlive() then RewardEngine.fireGuiButton(exBtn) end
-                                break
-                            end
-                            task.wait(0.30)
+                    RewardEngine.lastSpinLabel = formatSpinPrize(prize1, prize2)
+                    -- Update displayed Spins Left accurately
+                    local postV = readAvailableSpinsCount(false)
+                    if postV ~= nil then
+                        RewardEngine.spinsLeftCached = postV
+                        if postV <= 0 then
+                            RewardEngine.spinExhausted = true
+                            RewardEngine.exhaustedAtCount = 0
+                        end
+                    elseif spinsBefore ~= nil and spinsBefore > 0 then
+                        local est = M.max(0, spinsBefore - 1)
+                        RewardEngine.spinsLeftCached = est
+                        if est <= 0 then
+                            RewardEngine.spinExhausted = true
+                            RewardEngine.exhaustedAtCount = 0
                         end
                     end
                 else
-                    -- Clear cached remote if it stopped working so next attempt re-calibrates cleanly
-                    RewardEngine.workingSpinRemote = nil
-                    RewardEngine.workingSpinArgs = nil
+                    RewardEngine.spinFailStreak = (RewardEngine.spinFailStreak or 0) + 1
+                    if serverExplicitNoSpins or RewardEngine.spinFailStreak >= 2 then
+                        RewardEngine.spinExhausted = true
+                        RewardEngine.exhaustedAtCount = M.max(valNum or 0, (not RewardEngine.spinValVerified and guiNum) or 0)
+                        RewardEngine.spinsLeftCached = 0
+                        RewardEngine.serverConfirmedZeroAt = M.clock()
+                    end
+                    if RewardEngine.spinFailStreak >= 3 then
+                        RewardEngine.workingSpinRemote = nil
+                        RewardEngine.workingSpinArgs = nil
+                    end
                 end
             end)
 
             if myGen == Runtime.Gen and tok == Runtime.SessionTokens.spin then
-                RewardEngine.nextSpinReadyAt = M.clock() + (consumed and (usedGuiSpin and 0.65 or 0.70) or 2.2)
+                -- Smooth 1.15s spacing between confirmed spins (never trips Muscle Legends' server spin debounce!)
+                local nextDelay = consumed and 1.15 or (RewardEngine.spinExhausted and 2.5 or 1.6)
+                RewardEngine.nextSpinReadyAt = M.clock() + nextDelay
                 RewardEngine.isWheelSpinning = false
             end
         end)
@@ -5792,6 +5826,691 @@ Runtime.GiftEggEngine = GiftEggEngine
         return true
     end
 end)()
+
+----------------------------------------------------------------
+-- Trading Engine v78 (TradeEngine):
+--   * Raw-Remote tradingEvent Integration (Send · Always Accept · Reject All)
+--   * Strict Eligibility Guard (Blocks Players With Trading Locked or Turned Off)
+--   * 3-Layer Incoming Trade Request Guard (OnClientEvent · Request Popup GUI · Player Folder)
+--   * Safety Guard: NEVER Auto-Confirms Active Pet-Offer Windows!
+----------------------------------------------------------------
+local TradeEngine = {
+    selectedPlayer = nil,
+    selectedName = "",
+    sentCount = 0,
+    acceptedCount = 0,
+    rejectedCount = 0,
+    statusText = "Idle",
+    lastSendAt = 0,
+    lastTargetSendAt = 0,
+    lastTargetSentPlr = nil,
+    workingTradeRemote = nil,
+    -- Native TRADE MENU cache (refreshed gently every 1.5s or on Refresh click)
+    nativeMenuOpen = false,
+    nativeListedPlayers = {},     -- [userId or lowName] = {btn = GuiButton, enabled = bool, reason = str}
+    nativeListedCount = 0,
+    lastNativeScanT = -100,
+    -- Server rejection cache: [userId] = {code = "off"|"locked", label = "...", t = clock()}
+    ineligibleCache = {},
+    -- Dedup recent auto-handled incoming requests so we never spam accept/decline
+    handledIncomingT = {},
+    boundRemotes = setmetatable({}, {__mode = "k"}),
+    remoteConns = {},
+    lastReqGuiScanT = -100,
+}
+Runtime.TradeEngine = TradeEngine
+
+;(function()
+    local function cleanStr(txt)
+        return tostring(txt or ""):gsub("<[^>]+>", " "):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    end
+
+    local function isOwnHubGui(gui)
+        if not gui then return false end
+        return (Runtime.UI.GUI and (gui == Runtime.UI.GUI or gui:IsDescendantOf(Runtime.UI.GUI)))
+            or (Runtime.UI.ToggleGui and (gui == Runtime.UI.ToggleGui or gui:IsDescendantOf(Runtime.UI.ToggleGui)))
+    end
+
+    local function isAncestorVisible(inst, rootGui)
+        local cur = inst
+        while cur and cur ~= rootGui and cur ~= game do
+            if cur:IsA("GuiObject") and cur.Visible == false then return false end
+            cur = cur.Parent
+        end
+        return true
+    end
+
+    local function readBtnText(btn)
+        if not btn then return "" end
+        if btn:IsA("TextButton") and type(btn.Text) == "string" then
+            local t = cleanStr(btn.Text)
+            if t ~= "" then return t end
+        end
+        for _, d in ipairs(btn:GetDescendants()) do
+            if (d:IsA("TextLabel") or d:IsA("TextButton")) and type(d.Text) == "string" and #d.Text <= 36 then
+                local t = cleanStr(d.Text)
+                if t ~= "" then return t end
+            end
+        end
+        return ""
+    end
+
+    local function scoreTradeRemote(inst)
+        local nl = inst.Name:lower()
+        local fl = inst:GetFullName():lower()
+        if nl:find("ban", 1, true) or nl:find("kick", 1, true) or nl:find("anti", 1, true)
+            or nl:find("shop", 1, true) or nl:find("robux", 1, true) or nl:find("gamepass", 1, true)
+            or nl:find("buy", 1, true) or nl:find("purchase", 1, true) or nl:find("history", 1, true)
+            or fl:find("shop", 1, true) or fl:find("gamepass", 1, true) then
+            return -1
+        end
+        if nl == "tradingevent" then return 500 end
+        if nl == "tradingremote" or nl == "tradeevent" or nl == "traderemote" then return 420 end
+        if nl == "traderequestevent" or nl == "traderequestremote" or nl == "sendtraderemote" then return 360 end
+        if nl:find("trading", 1, true) or nl:find("trade", 1, true) then return 220 end
+        return -1
+    end
+
+    function TradeEngine.getTradeRemotes()
+        local rawRS = game:GetService("ReplicatedStorage")
+        local scored, seen = {}, {}
+        local function addR(r, bonus)
+            if not (r and r.Parent and (r:IsA("RemoteEvent") or r:IsA("RemoteFunction"))) then return end
+            if seen[r] then return end
+            local sc = scoreTradeRemote(r)
+            if sc < 0 and (bonus or 0) <= 0 then return end
+            seen[r] = true
+            scored[#scored + 1] = {rem = r, score = M.max(sc, 0) + (bonus or 0)}
+        end
+
+        if TradeEngine.workingTradeRemote and TradeEngine.workingTradeRemote.Parent then
+            addR(TradeEngine.workingTradeRemote, 800)
+        end
+        local rawREv = rawRS:FindFirstChild("rEvents")
+        if rawREv then
+            addR(rawREv:FindFirstChild("tradingEvent"), 120)
+            for _, ch in ipairs(rawREv:GetChildren()) do
+                addR(ch, 60)
+            end
+        end
+        for _, rName in ipairs({"tradingEvent", "tradingRemote", "tradeEvent", "tradeRemote", "tradeRequestEvent", "tradeRequestRemote"}) do
+            local d = rawRS:FindFirstChild(rName, true)
+            if d then addR(d, 40) end
+        end
+        for _, d in ipairs(rawRS:GetDescendants()) do
+            if (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) then
+                local nl = d.Name:lower()
+                if nl:find("trade", 1, true) or nl:find("trading", 1, true) then
+                    addR(d, 0)
+                end
+            end
+        end
+        table.sort(scored, function(a, b) return a.score > b.score end)
+        local out = {}
+        for i = 1, M.min(#scored, 6) do out[i] = scored[i].rem end
+        return out
+    end
+
+    -- Scan native Muscle Legends "TRADE MENU" -> "Players" list (matching screenshot!)
+    function TradeEngine.refreshNativeTradeMenu(force)
+        local now = M.clock()
+        if (not force) and (now - (TradeEngine.lastNativeScanT or -100)) < 1.5 then
+            return
+        end
+        TradeEngine.lastNativeScanT = now
+
+        local listed = {}
+        local listCount = 0
+        local menuVisible = false
+        local pGui = Player:FindFirstChildOfClass("PlayerGui")
+        if not pGui then
+            TradeEngine.nativeListedPlayers = listed
+            TradeEngine.nativeListedCount = 0
+            TradeEngine.nativeMenuOpen = false
+            return
+        end
+
+        local plrByLowName, plrByLowDisp = {}, {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= Player then
+                plrByLowName[p.Name:lower()] = p
+                if p.DisplayName and p.DisplayName ~= "" then
+                    plrByLowDisp[p.DisplayName:lower()] = p
+                end
+            end
+        end
+
+        for _, gui in ipairs(pGui:GetChildren()) do
+            if gui:IsA("ScreenGui") and not isOwnHubGui(gui) then
+                local gl = gui.Name:lower()
+                local isTradeGui = gl:find("trade", 1, true) ~= nil or gl:find("trading", 1, true) ~= nil
+                if not isTradeGui and gui.Enabled ~= false then
+                    -- Light header check for generically named ScreenGuis hosting "TRADE MENU"
+                    for _, ch in ipairs(gui:GetChildren()) do
+                        local cl = ch.Name:lower()
+                        if cl:find("trade", 1, true) or cl:find("trading", 1, true) then
+                            isTradeGui = true
+                            break
+                        end
+                    end
+                end
+                if isTradeGui then
+                    for _, d in ipairs(gui:GetDescendants()) do
+                        if d:IsA("TextLabel") and type(d.Text) == "string" and #d.Text <= 28 then
+                            local tl = cleanStr(d.Text)
+                            if tl == "trade menu" and d.Visible and gui.Enabled ~= false and isAncestorVisible(d, gui) then
+                                menuVisible = true
+                            end
+                        elseif d:IsA("GuiButton") then
+                            local bt = readBtnText(d)
+                            local bn = d.Name:lower()
+                            if bt == "trade" or bt == "send trade" or bn == "tradebutton" or bn == "tradebtn" or bn == "sendtrade" then
+                                -- Walk up 1..3 levels to find the player row card
+                                local row = d.Parent
+                                local matchedPlr = nil
+                                for _ = 1, 3 do
+                                    if not row or row == gui or row:IsA("ScrollingFrame") then break end
+                                    local rn = row.Name:lower()
+                                    if plrByLowName[rn] then
+                                        matchedPlr = plrByLowName[rn]; break
+                                    end
+                                    for _, sub in ipairs(row:GetDescendants()) do
+                                        if (sub:IsA("TextLabel") or sub:IsA("TextButton")) and sub ~= d and type(sub.Text) == "string" and #sub.Text <= 48 then
+                                            local st = cleanStr(sub.Text)
+                                            local atName = st:match("^@([%w_]+)$")
+                                            if atName and plrByLowName[atName] then
+                                                matchedPlr = plrByLowName[atName]; break
+                                            elseif plrByLowName[st] then
+                                                matchedPlr = plrByLowName[st]; break
+                                            elseif plrByLowDisp[st] then
+                                                matchedPlr = plrByLowDisp[st]; break
+                                            end
+                                        end
+                                    end
+                                    if matchedPlr then break end
+                                    row = row.Parent
+                                end
+
+                                if matchedPlr and row then
+                                    local rowLow = (row.Name or ""):lower()
+                                    local isTemplate = rowLow:find("template", 1, true) ~= nil or rowLow:find("sample", 1, true) ~= nil or rowLow:find("example", 1, true) ~= nil
+                                    if not isTemplate then
+                                        local btnEnabled = (d.Active ~= false) and (d.Visible ~= false)
+                                        local blockReason = nil
+                                        if bt:find("lock", 1, true) then btnEnabled = false; blockReason = "locked"
+                                        elseif bt:find("off", 1, true) or bt:find("disabl", 1, true) then btnEnabled = false; blockReason = "off" end
+                                        if not listed[matchedPlr.UserId] then
+                                            listCount += 1
+                                        end
+                                        listed[matchedPlr.UserId] = {
+                                            btn = d,
+                                            enabled = btnEnabled,
+                                            reason = blockReason,
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        TradeEngine.nativeListedPlayers = listed
+        TradeEngine.nativeListedCount = listCount
+        TradeEngine.nativeMenuOpen = menuVisible
+    end
+
+    local TRADE_DATA_BOXES = {
+        "Settings", "settings", "Data", "data", "Stats", "stats",
+        "PlayerData", "playerData", "Values", "Profile", "HiddenStats",
+        "Trading", "trading", "TradeData", "tradeData", "Info", "leaderstats",
+    }
+
+    local function inspectPlayerTradeFlags(plr)
+        if not (plr and plr.Parent) then return nil, nil end
+        local roots = {plr}
+        for _, bName in ipairs(TRADE_DATA_BOXES) do
+            local f = plr:FindFirstChild(bName)
+            if f then roots[#roots + 1] = f end
+        end
+
+        local function evalFlag(kRaw, vRaw)
+            local kl = tostring(kRaw or ""):lower():gsub("[%s_%-]", "")
+            if not (kl:find("trade", 1, true) or kl:find("trading", 1, true)) then return nil, nil end
+            if type(vRaw) == "boolean" then
+                if kl == "tradingunlocked" or kl == "tradeunlocked" or kl == "hastrading" or kl == "unlockedtrading"
+                    or kl == "canusetrading" or kl == "tradeaccess" or kl == "tradingaccess" then
+                    if vRaw == false then return "locked", "Trade Not Unlocked" end
+                elseif kl == "tradinglocked" or kl == "tradelocked" or kl == "tradebanned" or kl == "tradingbanned" then
+                    if vRaw == true then return "locked", "Trade Locked" end
+                elseif kl == "tradingenabled" or kl == "tradeenabled" or kl == "allowtrades" or kl == "allowtrading"
+                    or kl == "tradesenabled" or kl == "traderequests" or kl == "cantrade" or kl == "acceptingtrades"
+                    or kl == "tradeson" or kl == "tradingon" or kl == "trading" or kl == "trades" then
+                    if vRaw == false then return "off", "Trading Turned Off" end
+                elseif kl == "tradingdisabled" or kl == "tradedisabled" or kl == "disabletrading" or kl == "disabletrades"
+                    or kl == "tradesoff" or kl == "tradingoff" or kl == "blocktrades" then
+                    if vRaw == true then return "off", "Trading Turned Off" end
+                end
+            elseif type(vRaw) == "string" then
+                local vl = cleanStr(vRaw)
+                if vl == "off" or vl == "disabled" or vl == "nobody" or vl == "none" or vl == "no one" or vl == "false" or vl == "closed" then
+                    return "off", "Trading Turned Off"
+                elseif vl == "locked" or vl == "banned" or vl == "unavailable" then
+                    return "locked", "Trade Not Unlocked"
+                elseif (vl == "friends" or vl == "friends only" or vl == "friendsonly") and plr ~= Player then
+                    local isFr = (Combat.PvP and Combat.PvP.isFriend and Combat.PvP.isFriend(plr)) or false
+                    if not isFr then
+                        return "off", "Friends-Only Trades"
+                    end
+                end
+            end
+            return nil, nil
+        end
+
+        for _, box in ipairs(roots) do
+            for ak, av in pairs(box:GetAttributes()) do
+                local c, lbl = evalFlag(ak, av)
+                if c then return c, lbl end
+            end
+            for _, ch in ipairs(box:GetChildren()) do
+                if ch:IsA("ValueBase") then
+                    local okV, v = pcall(function() return ch.Value end)
+                    if okV then
+                        local c, lbl = evalFlag(ch.Name, v)
+                        if c then return c, lbl end
+                    end
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    -- Authoritative Eligibility Check: blocks anyone who hasn't unlocked trading OR turned trading off!
+    function TradeEngine.getPlayerTradeStatus(plr, forceNativeScan)
+        if not plr then return false, "none", "No Player Selected", nil end
+        if plr == Player then return false, "self", "Cannot Trade Self", nil end
+        if plr.Parent == nil then return false, "left", "Player Left", nil end
+
+        local now = M.clock()
+        -- 1. Check explicit player flags (Settings / Data / Attributes) first — distinguishes Locked vs Turned Off!
+        local flagCode, flagLbl = inspectPlayerTradeFlags(plr)
+        if flagCode then
+            return false, flagCode, flagLbl, nil
+        end
+
+        -- 2. Check server rejection cache (30s TTL)
+        local rej = TradeEngine.ineligibleCache[plr.UserId]
+        if rej and (now - rej.t) < 30.0 then
+            return false, rej.code, rej.label, nil
+        end
+
+        -- 3. Cross-check against native Muscle Legends "TRADE MENU -> Players" list!
+        TradeEngine.refreshNativeTradeMenu(forceNativeScan == true)
+        local nativeEntry = TradeEngine.nativeListedPlayers[plr.UserId]
+        if nativeEntry then
+            if nativeEntry.enabled then
+                return true, "ready", "Ready to Trade", nativeEntry.btn
+            else
+                local c = nativeEntry.reason or "off"
+                return false, c, (c == "locked" and "Trade Not Unlocked" or "Trading Turned Off"), nativeEntry.btn
+            end
+        end
+
+        -- If native TRADE MENU is actively populated with tradable players (or open), any server player NOT listed
+        -- either hasn't unlocked trading or has trading turned OFF -> strictly block!
+        if TradeEngine.nativeListedCount > 0 or TradeEngine.nativeMenuOpen then
+            return false, "locked_or_off", "Locked / Trade Off", nil
+        end
+
+        return true, "ready", "Ready to Trade", nil
+    end
+
+    function TradeEngine.sendTradeRequest(plr)
+        if not (plr and plr.Parent and plr ~= Player) then
+            TradeEngine.statusText = "⚠️ Select a player first!"
+            return false, TradeEngine.statusText
+        end
+
+        -- Check if LocalPlayer themselves has trading disabled/locked
+        local selfCode, selfLbl = inspectPlayerTradeFlags(Player)
+        if selfCode then
+            TradeEngine.statusText = "🚫 Your Trading is " .. (selfCode == "locked" and "Locked" or "Turned Off") .. "!"
+            return false, TradeEngine.statusText
+        end
+
+        -- Strict Eligibility Gate: NEVER send trade request to a player with trading locked or turned off!
+        local canTrade, code, reason, nativeBtn = TradeEngine.getPlayerTradeStatus(plr, true)
+        if not canTrade then
+            TradeEngine.statusText = M.fmtStr("🚫 Blocked: %s (%s)", plr.Name, reason)
+            return false, TradeEngine.statusText
+        end
+
+        local now = M.clock()
+        if (now - (TradeEngine.lastSendAt or 0)) < 1.0 then
+            TradeEngine.statusText = "⏳ Wait 1s before sending again..."
+            return false, TradeEngine.statusText
+        end
+        TradeEngine.lastSendAt = now
+        TradeEngine.lastTargetSendAt = now
+        TradeEngine.lastTargetSentPlr = plr
+
+        local rems = TradeEngine.getTradeRemotes()
+        local sent = false
+        local primaryRem = rems[1]
+
+        if primaryRem and primaryRem.Parent then
+            if primaryRem:IsA("RemoteFunction") then
+                task.spawn(function()
+                    local ok, res = pcall(primaryRem.InvokeServer, primaryRem, "sendTradeRequest", plr)
+                    if ok and (res == false or type(res) == "string") then
+                        local rl = tostring(res or ""):lower()
+                        if rl:find("off", 1, true) or rl:find("disabl", 1, true) or rl:find("turn", 1, true) then
+                            TradeEngine.ineligibleCache[plr.UserId] = {code = "off", label = "Trading Turned Off", t = M.clock()}
+                            TradeEngine.statusText = M.fmtStr("🚫 %s has Trading Turned Off", plr.Name)
+                        elseif rl:find("unlock", 1, true) or rl:find("lock", 1, true) or rl:find("rebirth", 1, true) then
+                            TradeEngine.ineligibleCache[plr.UserId] = {code = "locked", label = "Trade Not Unlocked", t = M.clock()}
+                            TradeEngine.statusText = M.fmtStr("🚫 %s hasn't Unlocked Trading", plr.Name)
+                        end
+                    end
+                end)
+                sent = true
+            else
+                -- Exact Muscle Legends official call: ReplicatedStorage.rEvents.tradingEvent:FireServer("sendTradeRequest", targetPlayer)
+                local okF = pcall(primaryRem.FireServer, primaryRem, "sendTradeRequest", plr)
+                if okF then
+                    TradeEngine.workingTradeRemote = primaryRem
+                    sent = true
+                end
+            end
+        end
+
+        -- Backup: if native TRADE MENU has a live green Trade button for this exact player and no remote was found
+        if (not sent) and nativeBtn and nativeBtn.Parent and RewardEngine.fireGuiButton then
+            sent = RewardEngine.fireGuiButton(nativeBtn)
+        end
+
+        if sent then
+            TradeEngine.sentCount += 1
+            TradeEngine.statusText = M.fmtStr("✅ Sent Trade Request -> %s", plr.Name)
+            return true, TradeEngine.statusText
+        else
+            TradeEngine.statusText = "⚠️ Trading remote not found!"
+            return false, TradeEngine.statusText
+        end
+    end
+
+    -- Safe Incoming Trade Request Responder (NEVER auto-confirms an active item-offer trade window!)
+    local function respondToIncomingRequestRemote(senderPlr, acceptMode)
+        if not (Config.Active and (Config.AutoAcceptTrade or Config.AutoRejectTrade)) then return false end
+        local now = M.clock()
+        local key = (senderPlr and senderPlr.UserId) or 0
+        if TradeEngine.handledIncomingT[key] and (now - TradeEngine.handledIncomingT[key]) < 1.2 then
+            return false
+        end
+        TradeEngine.handledIncomingT[key] = now
+
+        local rems = TradeEngine.getTradeRemotes()
+        local rem = rems[1]
+        if not (rem and rem.Parent) then return false end
+
+        local actionList = acceptMode
+            and {"acceptTradeRequest", "acceptRequest"}
+            or  {"declineTradeRequest", "rejectTradeRequest", "declineRequest", "cancelTradeRequest"}
+
+        local acted = false
+        for i = 1, #actionList do
+            local act = actionList[i]
+            if rem:IsA("RemoteFunction") then
+                if senderPlr then task.spawn(pcall, rem.InvokeServer, rem, act, senderPlr) end
+                task.spawn(pcall, rem.InvokeServer, rem, act)
+                acted = true
+            else
+                if senderPlr then pcall(rem.FireServer, rem, act, senderPlr) end
+                pcall(rem.FireServer, rem, act)
+                acted = true
+            end
+        end
+
+        if acted then
+            local sName = senderPlr and senderPlr.Name or "Player"
+            if acceptMode then
+                TradeEngine.acceptedCount += 1
+                TradeEngine.statusText = M.fmtStr("✅ Auto-Accepted Request from %s", sName)
+            else
+                TradeEngine.rejectedCount += 1
+                TradeEngine.statusText = M.fmtStr("🚫 Auto-Rejected Request from %s", sName)
+            end
+        end
+        return acted
+    end
+
+    local function scanAndRespondIncomingTradeGui(acceptMode)
+        local pGui = Player:FindFirstChildOfClass("PlayerGui")
+        if not pGui then return false end
+        local now = M.clock()
+        for _, gui in ipairs(pGui:GetChildren()) do
+            if gui:IsA("ScreenGui") and gui.Enabled ~= false and not isOwnHubGui(gui) then
+                local gl = gui.Name:lower()
+                if not (gl:find("shop", 1, true) or gl:find("store", 1, true) or gl:find("boss", 1, true)
+                    or gl:find("wheel", 1, true) or gl:find("quest", 1, true) or gl:find("chat", 1, true) or gl:find("touchgui", 1, true)) then
+                    for _, d in ipairs(gui:GetDescendants()) do
+                        if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and type(d.Text) == "string" and #d.Text >= 6 and #d.Text <= 110 then
+                            local tl = cleanStr(d.Text)
+                            local isReqPrompt = (tl:find("trade request", 1, true) ~= nil)
+                                or (tl:find("wants to trade", 1, true) ~= nil)
+                                or (tl:find("sent you a trade", 1, true) ~= nil)
+                                or (tl:find("invited you to trade", 1, true) ~= nil)
+                                or (tl:find("trade with you", 1, true) ~= nil)
+                            if isReqPrompt and isAncestorVisible(d, gui) then
+                                -- Walk up to find the popup container holding BOTH Accept and Decline/Reject buttons
+                                local scope = d.Parent
+                                for _ = 1, 5 do
+                                    if not scope or scope == gui then break end
+                                    local acceptBtn, rejectBtn, looksLikeActiveOffer = nil, nil, false
+                                    for _, sub in ipairs(scope:GetDescendants()) do
+                                        if sub:IsA("TextLabel") and sub.Visible and type(sub.Text) == "string" then
+                                            local sl = cleanStr(sub.Text)
+                                            if sl:find("your offer", 1, true) or sl:find("their offer", 1, true)
+                                                or sl:find("add pets", 1, true) or sl:find("your items", 1, true) or sl:find("their items", 1, true) then
+                                                looksLikeActiveOffer = true
+                                                break
+                                            end
+                                        elseif sub:IsA("GuiButton") and sub.Visible then
+                                            local bt = readBtnText(sub)
+                                            local bn = sub.Name:lower()
+                                            if bt == "accept" or bt == "yes" or bt == "✓" or bt == "✔" or bn:find("accept", 1, true) then
+                                                acceptBtn = acceptBtn or sub
+                                            elseif bt == "decline" or bt == "reject" or bt == "deny" or bt == "no" or bt == "cancel" or bt == "x"
+                                                or bn:find("decline", 1, true) or bn:find("reject", 1, true) or bn:find("deny", 1, true) then
+                                                rejectBtn = rejectBtn or sub
+                                            end
+                                        end
+                                    end
+                                    if not looksLikeActiveOffer and acceptBtn and rejectBtn then
+                                        local targetBtn = acceptMode and acceptBtn or rejectBtn
+                                        if TradeEngine.handledIncomingT[scope] and (now - TradeEngine.handledIncomingT[scope]) < 1.2 then
+                                            return false
+                                        end
+                                        TradeEngine.handledIncomingT[scope] = now
+                                        -- Try extracting sender Player from popup text too so remote + GUI both fire cleanly!
+                                        local senderPlr = nil
+                                        for _, p in ipairs(Players:GetPlayers()) do
+                                            if p ~= Player then
+                                                if tl:find(p.Name:lower(), 1, true) or (p.DisplayName and p.DisplayName ~= "" and tl:find(p.DisplayName:lower(), 1, true)) then
+                                                    senderPlr = p; break
+                                                end
+                                            end
+                                        end
+                                        local firedGui = RewardEngine.fireGuiButton and RewardEngine.fireGuiButton(targetBtn) or false
+                                        if senderPlr then
+                                            respondToIncomingRequestRemote(senderPlr, acceptMode)
+                                        elseif firedGui then
+                                            if acceptMode then
+                                                TradeEngine.acceptedCount += 1
+                                                TradeEngine.statusText = "✅ Auto-Accepted Incoming Trade Request"
+                                            else
+                                                TradeEngine.rejectedCount += 1
+                                                TradeEngine.statusText = "🚫 Auto-Rejected Incoming Trade Request"
+                                            end
+                                        end
+                                        return true
+                                    end
+                                    scope = scope.Parent
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function scanPendingRequestFolders(acceptMode)
+        local folders = {"tradeRequests", "TradeRequests", "incomingTrades", "IncomingTrades", "pendingTrades", "PendingTrades"}
+        for _, fn in ipairs(folders) do
+            local f = Player:FindFirstChild(fn)
+            if f then
+                for _, ch in ipairs(f:GetChildren()) do
+                    local senderPlr = nil
+                    if ch:IsA("ObjectValue") and typeof(ch.Value) == "Instance" and ch.Value:IsA("Player") and ch.Value ~= Player then
+                        senderPlr = ch.Value
+                    elseif ch:IsA("StringValue") then
+                        senderPlr = Players:FindFirstChild(ch.Value)
+                    else
+                        senderPlr = Players:FindFirstChild(ch.Name)
+                    end
+                    if senderPlr and senderPlr ~= Player then
+                        respondToIncomingRequestRemote(senderPlr, acceptMode)
+                    end
+                end
+            end
+        end
+    end
+
+    function TradeEngine.bindIncomingListeners()
+        local rems = TradeEngine.getTradeRemotes()
+        for _, rem in ipairs(rems) do
+            if rem and rem.Parent and rem:IsA("RemoteEvent") and not TradeEngine.boundRemotes[rem] then
+                TradeEngine.boundRemotes[rem] = true
+                local conn = rem.OnClientEvent:Connect(function(...)
+                    if not Config.Active then return end
+                    local args = {...}
+                    local senderPlr, actStr = nil, ""
+                    for i = 1, #args do
+                        local v = args[i]
+                        if typeof(v) == "Instance" and v:IsA("Player") and v ~= Player then
+                            senderPlr = v
+                        elseif type(v) == "string" then
+                            local low = v:lower()
+                            if actStr == "" then actStr = low else actStr = actStr .. " " .. low end
+                        end
+                    end
+
+                    -- Catch server trade-rejected notifications right after sending so we mark target ineligible!
+                    if TradeEngine.lastTargetSentPlr and (M.clock() - (TradeEngine.lastTargetSendAt or 0)) <= 3.0 then
+                        if actStr:find("off", 1, true) or actStr:find("disabl", 1, true) or actStr:find("not accepting", 1, true) then
+                            local tp = TradeEngine.lastTargetSentPlr
+                            TradeEngine.ineligibleCache[tp.UserId] = {code = "off", label = "Trading Turned Off", t = M.clock()}
+                            TradeEngine.statusText = M.fmtStr("🚫 %s has Trading Turned Off", tp.Name)
+                        elseif actStr:find("unlock", 1, true) or actStr:find("lock", 1, true) then
+                            local tp = TradeEngine.lastTargetSentPlr
+                            TradeEngine.ineligibleCache[tp.UserId] = {code = "locked", label = "Trade Not Unlocked", t = M.clock()}
+                            TradeEngine.statusText = M.fmtStr("🚫 %s hasn't Unlocked Trading", tp.Name)
+                        end
+                    end
+
+                    if not (Config.AutoAcceptTrade or Config.AutoRejectTrade) then return end
+                    -- Ignore non-request events (cancel/decline/finish/item-update/chat)
+                    if actStr:find("cancel", 1, true) or actStr:find("decline", 1, true) or actStr:find("reject", 1, true)
+                        or actStr:find("complete", 1, true) or actStr:find("finish", 1, true) or actStr:find("end", 1, true)
+                        or actStr:find("item", 1, true) or actStr:find("offer", 1, true) or actStr:find("ready", 1, true)
+                        or actStr:find("history", 1, true) then
+                        return
+                    end
+                    local isIncomingReq = (actStr:find("request", 1, true) ~= nil)
+                        or (actStr:find("invite", 1, true) ~= nil)
+                        or (actStr:find("incoming", 1, true) ~= nil)
+                        or (senderPlr ~= nil and actStr == "")
+                    if isIncomingReq and senderPlr then
+                        local acceptMode = (Config.AutoAcceptTrade == true)
+                        task.defer(function()
+                            respondToIncomingRequestRemote(senderPlr, acceptMode)
+                            task.wait(0.08)
+                            scanAndRespondIncomingTradeGui(acceptMode)
+                        end)
+                    end
+                end)
+                TradeEngine.remoteConns[#TradeEngine.remoteConns + 1] = conn
+                Core.track(conn)
+            end
+        end
+    end
+
+    function TradeEngine.onGuiDescendantAdded(d)
+        if not Config.Active then return end
+        -- Detect error/status popup right after user sends a trade request
+        if TradeEngine.lastTargetSentPlr and (M.clock() - (TradeEngine.lastTargetSendAt or 0)) <= 2.5 and d:IsA("TextLabel") then
+            local tl = cleanStr(d.Text)
+            if tl ~= "" and (tl:find("trade", 1, true) or tl:find("trading", 1, true)) then
+                local tp = TradeEngine.lastTargetSentPlr
+                if tl:find("off", 1, true) or tl:find("disabl", 1, true) or tl:find("not accepting", 1, true) then
+                    TradeEngine.ineligibleCache[tp.UserId] = {code = "off", label = "Trading Turned Off", t = M.clock()}
+                    TradeEngine.statusText = M.fmtStr("🚫 %s has Trading Turned Off", tp.Name)
+                elseif tl:find("unlock", 1, true) or tl:find("lock", 1, true) then
+                    TradeEngine.ineligibleCache[tp.UserId] = {code = "locked", label = "Trade Not Unlocked", t = M.clock()}
+                    TradeEngine.statusText = M.fmtStr("🚫 %s hasn't Unlocked Trading", tp.Name)
+                end
+            end
+        end
+        if not (Config.AutoAcceptTrade or Config.AutoRejectTrade) then return end
+        if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("Frame") then
+            local now = M.clock()
+            if (now - (TradeEngine.lastReqGuiScanT or -100)) >= 0.15 then
+                TradeEngine.lastReqGuiScanT = now
+                local acceptMode = (Config.AutoAcceptTrade == true)
+                task.defer(scanAndRespondIncomingTradeGui, acceptMode)
+            end
+        end
+    end
+
+    function TradeEngine.step()
+        if not (Config.Active and (Config.AutoAcceptTrade or Config.AutoRejectTrade)) then return end
+        local acceptMode = (Config.AutoAcceptTrade == true)
+        scanPendingRequestFolders(acceptMode)
+        scanAndRespondIncomingTradeGui(acceptMode)
+    end
+
+    function TradeEngine.onPlayerRemoving(plr)
+        if not plr then return end
+        if TradeEngine.selectedPlayer == plr then
+            TradeEngine.selectedPlayer = nil
+            TradeEngine.selectedName = ""
+            Config.TradeTargetName = ""
+        end
+        TradeEngine.ineligibleCache[plr.UserId] = nil
+        TradeEngine.nativeListedPlayers[plr.UserId] = nil
+    end
+
+    function TradeEngine.cleanupAll()
+        for i = #TradeEngine.remoteConns, 1, -1 do
+            pcall(function() TradeEngine.remoteConns[i]:Disconnect() end)
+            TradeEngine.remoteConns[i] = nil
+        end
+        TradeEngine.boundRemotes = setmetatable({}, {__mode = "k"})
+        TradeEngine.selectedPlayer = nil
+        TradeEngine.selectedName = ""
+        TradeEngine.workingTradeRemote = nil
+        TradeEngine.nativeListedPlayers = {}
+        TradeEngine.nativeListedCount = 0
+        TradeEngine.nativeMenuOpen = false
+        TradeEngine.ineligibleCache = {}
+        TradeEngine.handledIncomingT = {}
+        TradeEngine.statusText = "Idle"
+    end
+end)()
+
 ----------------------------------------------------------------
 -- Forward-Declared Perf & Telemetry State Tables
 ----------------------------------------------------------------
@@ -19835,13 +20554,17 @@ local UIBuilders = {}
             Runtime.SessionTokens.spin += 1
             RewardEngine.isWheelSpinning = false
             RewardEngine.nextSpinReadyAt = 0
+            RewardEngine.serverConfirmedZeroAt = -100
+            RewardEngine.spinFailStreak = 0
+            RewardEngine.spinExhausted = false
+            RewardEngine.exhaustedAtCount = nil
             if on then
                 RewardEngine.lastSpinAttempt = 0
                 RewardEngine.lastFullGuiScan = 0
                 RewardEngine.spinsLeftCached = nil
-                RewardEngine.cachedWheelBtn = nil
-                RewardEngine.cachedWheelGui = nil
-                RewardEngine.cachedWheelExitBtn = nil
+                RewardEngine.cachedSpinsVal = nil
+                RewardEngine.cachedSpinsLabel = nil
+                RewardEngine.spinValVerified = false
                 RewardEngine.timedOutRemotes = setmetatable({}, {__mode = "k"})
                 RewardEngine.invalidateGuiCache(true)
                 task.spawn(RewardEngine.stepAutoSpin)
@@ -20248,6 +20971,292 @@ local UIBuilders = {}
         GiftProceedBtn.MouseButton1Click:Connect(function()
             Core.playMeowSFX()
             triggerOneClickGift()
+        end)
+    end
+
+    function UIBuilders.Trading(P, ctx)
+        local UI = ctx.UI
+        local createStatusLabel, createToggle, nextOrder = ctx.createStatusLabel, ctx.createToggle, ctx.nextOrder
+
+        UI.tradeStatusLine = createStatusLabel(P, "Status: Idle | Sent: 0", Theme.CyberCyan, true, 10)
+        UI.tradeStatsLine  = createStatusLabel(P, "Incoming: Manual | Accepted: 0 | Rejected: 0", Theme.SakuraSoft, false, 9)
+        UI.tradeTargetLine = createStatusLabel(P, "Selected: None | Eligibility: --", Theme.Text, false, 9)
+
+        -- Inline Server Player Selector Drawer (Select ANY server player · live Ready / Locked / Trade Off check!)
+        local tradeDrawerOpen = false
+        local TradeSelectBtn = UILib.new("TextButton", {
+            Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Theme.Card,
+            BackgroundTransparency = Runtime.UI.HasBgImage and 0.52 or 0,
+            Text = "🤝 Select Player: None  v", TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
+        }, P)
+        UILib.corner(TradeSelectBtn, UDim.new(0, 7))
+        UILib.attachRGBLightning(TradeSelectBtn, 1.35, 0.30, 0.04, 240, "Trading").isActive = true
+        UILib.attachPressSpring(TradeSelectBtn)
+
+        local TradeDrawerFrame = UILib.new("Frame", {
+            Size = UDim2.new(1, -6, 0, 152),
+            BackgroundColor3 = Theme.BgGlass, BackgroundTransparency = Runtime.UI.HasBgImage and 0.42 or 0,
+            BorderSizePixel = 0, Visible = false, LayoutOrder = nextOrder(), ZIndex = 4,
+        }, P)
+        UILib.corner(TradeDrawerFrame, UDim.new(0, 7))
+        UILib.stroke(TradeDrawerFrame, Theme.CyberCyan, 1, 0.45)
+
+        local TradeSearchRow = UILib.new("Frame", {
+            Size = UDim2.new(1, -10, 0, 22), Position = UDim2.fromOffset(5, 5),
+            BackgroundTransparency = 1, ZIndex = 5,
+        }, TradeDrawerFrame)
+        local TradeNameBox = UILib.new("TextBox", {
+            Size = UDim2.new(1, -76, 1, 0), Position = UDim2.fromScale(0, 0),
+            BackgroundColor3 = Theme.Bg, Text = "",
+            PlaceholderText = "Search server player...", PlaceholderColor3 = Theme.Muted,
+            TextColor3 = Theme.Text, Font = Enum.Font.GothamSemibold, TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 6,
+        }, TradeSearchRow)
+        UILib.corner(TradeNameBox, UDim.new(0, 5))
+        local tradeBoxStroke = UILib.stroke(TradeNameBox, Theme.Stroke, 1)
+        UILib.new("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 4)}, TradeNameBox)
+
+        local TradeClearBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(44, 22), Position = UDim2.new(1, -72, 0, 0),
+            BackgroundColor3 = Color3.fromRGB(76, 24, 38), Text = "None",
+            TextColor3 = Theme.Red, Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 6,
+        }, TradeSearchRow)
+        UILib.corner(TradeClearBtn, UDim.new(0, 5))
+        UILib.stroke(TradeClearBtn, Theme.Stroke, 1)
+        UILib.attachPressSpring(TradeClearBtn)
+
+        local TradeRefreshBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, -24, 0, 0),
+            BackgroundColor3 = Color3.fromRGB(36, 26, 58), Text = "↻",
+            TextColor3 = Theme.CyberCyan, Font = Enum.Font.GothamBold, TextSize = 12, ZIndex = 6,
+        }, TradeSearchRow)
+        UILib.corner(TradeRefreshBtn, UDim.new(0, 5))
+        UILib.stroke(TradeRefreshBtn, Theme.Stroke, 1)
+        UILib.attachPressSpring(TradeRefreshBtn)
+
+        local TradePlrScroll = UILib.new("ScrollingFrame", {
+            Size = UDim2.new(1, -10, 1, -34), Position = UDim2.fromOffset(5, 31),
+            BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+            ScrollBarImageColor3 = Theme.SakuraPink, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.new(), ZIndex = 5,
+        }, TradeDrawerFrame)
+        UILib.new("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder}, TradePlrScroll)
+        UILib.new("UIPadding", {PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 4), PaddingTop = UDim.new(0, 1), PaddingBottom = UDim.new(0, 2)}, TradePlrScroll)
+
+        local SendTradeBtn = UILib.new("TextButton", {
+            Size = UDim2.new(1, -6, 0, 30), BackgroundColor3 = Color3.fromRGB(24, 58, 48),
+            Text = "🤝 Send Trade Request (Select Player)", TextColor3 = Theme.Green,
+            Font = Enum.Font.GothamBold, TextSize = 10, LayoutOrder = nextOrder(), ZIndex = 4,
+        }, P)
+        UILib.corner(SendTradeBtn, UDim.new(0, 7))
+        local sendTradeStroke = UILib.stroke(SendTradeBtn, Theme.Green, 1.25)
+        UILib.attachPressSpring(SendTradeBtn)
+
+        local tradeRowRefs = {}
+        local function refreshTradeSelectionUI(forceScan)
+            local sel = TradeEngine.selectedPlayer
+            if sel and sel.Parent == nil then
+                TradeEngine.selectedPlayer = nil
+                TradeEngine.selectedName = ""
+                Config.TradeTargetName = ""
+                sel = nil
+            end
+            local headerName = sel and sel.Name or "None"
+            TradeSelectBtn.Text = M.fmtStr("🤝 Select Player: %s  %s", headerName, tradeDrawerOpen and "^" or "v")
+
+            if sel then
+                local canTrade, code, reason = TradeEngine.getPlayerTradeStatus(sel, forceScan == true)
+                if canTrade then
+                    SendTradeBtn.Text = M.fmtStr("🤝 Send Trade Request -> %s", sel.Name)
+                    SendTradeBtn.BackgroundColor3 = Color3.fromRGB(22, 82, 56)
+                    SendTradeBtn.TextColor3 = Theme.Green
+                    sendTradeStroke.Color = Theme.Green
+                else
+                    SendTradeBtn.Text = M.fmtStr("🚫 Cannot Trade %s (%s)", sel.Name, reason)
+                    SendTradeBtn.BackgroundColor3 = Color3.fromRGB(72, 22, 32)
+                    SendTradeBtn.TextColor3 = Theme.Red
+                    sendTradeStroke.Color = Theme.Red
+                end
+            else
+                SendTradeBtn.Text = "🤝 Send Trade Request (Select Player)"
+                SendTradeBtn.BackgroundColor3 = Color3.fromRGB(28, 24, 42)
+                SendTradeBtn.TextColor3 = Theme.Muted
+                sendTradeStroke.Color = Theme.Stroke
+            end
+
+            for _, item in ipairs(tradeRowRefs) do
+                if item.plr and item.plr.Parent then
+                    local isSel = (sel ~= nil and item.plr == sel)
+                    local canT, code = TradeEngine.getPlayerTradeStatus(item.plr, false)
+                    item.row.BackgroundColor3 = isSel and Theme.TabPill or Color3.fromRGB(24, 18, 38)
+                    item.stroke.Color = isSel and Theme.CyberCyan or (canT and Theme.Stroke or Theme.Red)
+                    item.nameLbl.TextColor3 = isSel and Theme.Text or (canT and Theme.SakuraSoft or Theme.Muted)
+                    if canT then
+                        item.badgeLbl.Text = isSel and "✓ READY" or "READY"
+                        item.badgeLbl.TextColor3 = Theme.Green
+                    elseif code == "locked" then
+                        item.badgeLbl.Text = isSel and "✓ 🔒 LOCKED" or "🔒 LOCKED"
+                        item.badgeLbl.TextColor3 = Theme.Yellow
+                    else
+                        item.badgeLbl.Text = isSel and "✓ 🚫 OFF" or "🚫 OFF"
+                        item.badgeLbl.TextColor3 = Theme.Red
+                    end
+                end
+            end
+        end
+        UI.refreshTradeSelectionUI = refreshTradeSelectionUI
+
+        local function rebuildTradePlayerRows(forceScan)
+            for _, ch in ipairs(TradePlrScroll:GetChildren()) do
+                if ch:IsA("GuiObject") then ch:Destroy() end
+            end
+            tradeRowRefs = {}
+            TradeEngine.refreshNativeTradeMenu(forceScan == true)
+            local q = tostring(TradeNameBox.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+            local list = {}
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= Player then
+                    local dn = (plr.DisplayName or plr.Name):lower()
+                    local un = plr.Name:lower()
+                    if q == "" or dn:find(q, 1, true) or un:find(q, 1, true) then
+                        list[#list + 1] = plr
+                    end
+                end
+            end
+            table.sort(list, function(a, b)
+                local ca = TradeEngine.getPlayerTradeStatus(a, false)
+                local cb = TradeEngine.getPlayerTradeStatus(b, false)
+                if ca ~= cb then return ca end
+                return a.Name:lower() < b.Name:lower()
+            end)
+
+            if #list == 0 then
+                UILib.new("TextLabel", {
+                    Size = UDim2.new(1, -2, 0, 24), BackgroundTransparency = 1,
+                    Text = (q == "") and "No other players in server" or "No match",
+                    TextColor3 = Theme.Muted, Font = Enum.Font.GothamSemibold, TextSize = 9, ZIndex = 6,
+                }, TradePlrScroll)
+            else
+                for idx, plr in ipairs(list) do
+                    local row = UILib.new("TextButton", {
+                        Size = UDim2.new(1, -2, 0, 26), BackgroundColor3 = Color3.fromRGB(24, 18, 38),
+                        Text = "", AutoButtonColor = false, LayoutOrder = idx, ZIndex = 6,
+                    }, TradePlrScroll)
+                    UILib.corner(row, UDim.new(0, 5))
+                    local rst = UILib.stroke(row, Theme.Stroke, 1)
+                    UILib.attachPressSpring(row)
+
+                    local av = UILib.new("ImageLabel", {
+                        Size = UDim2.fromOffset(20, 20), Position = UDim2.fromOffset(4, 3),
+                        BackgroundColor3 = Color3.fromRGB(16, 14, 24), ScaleType = Enum.ScaleType.Crop,
+                        Image = M.fmtStr("rbxthumb://type=AvatarHeadShot&id=%d&w=48&h=48", plr.UserId), ZIndex = 7,
+                    }, row)
+                    UILib.corner(av, UDim.new(0, 4))
+
+                    local dName = (plr.DisplayName and plr.DisplayName ~= "") and plr.DisplayName or plr.Name
+                    local disp = (dName ~= plr.Name) and M.fmtStr("%s (@%s)", dName, plr.Name) or plr.Name
+                    local nLbl = UILib.new("TextLabel", {
+                        Size = UDim2.new(1, -104, 1, 0), Position = UDim2.fromOffset(28, 0), BackgroundTransparency = 1,
+                        Text = disp, TextColor3 = Theme.SakuraSoft, Font = Enum.Font.GothamBold, TextSize = 9,
+                        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7,
+                    }, row)
+                    local bLbl = UILib.new("TextLabel", {
+                        Size = UDim2.fromOffset(72, 26), Position = UDim2.new(1, -76, 0, 0), BackgroundTransparency = 1,
+                        Text = "READY", TextColor3 = Theme.Green, Font = Enum.Font.GothamBold, TextSize = 8,
+                        TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 7,
+                    }, row)
+
+                    tradeRowRefs[#tradeRowRefs + 1] = {plr = plr, row = row, stroke = rst, nameLbl = nLbl, badgeLbl = bLbl}
+                    row.MouseButton1Click:Connect(function()
+                        Core.playMeowSFX()
+                        if TradeEngine.selectedPlayer == plr then
+                            TradeEngine.selectedPlayer = nil
+                            TradeEngine.selectedName = ""
+                            Config.TradeTargetName = ""
+                        else
+                            TradeEngine.selectedPlayer = plr
+                            TradeEngine.selectedName = plr.Name
+                            Config.TradeTargetName = plr.Name
+                        end
+                        refreshTradeSelectionUI(false)
+                    end)
+                end
+            end
+            refreshTradeSelectionUI(false)
+        end
+
+        TradeSelectBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            tradeDrawerOpen = not tradeDrawerOpen
+            TradeDrawerFrame.Visible = tradeDrawerOpen
+            if tradeDrawerOpen then rebuildTradePlayerRows(true) else refreshTradeSelectionUI(false) end
+        end)
+        TradeClearBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            TradeEngine.selectedPlayer = nil
+            TradeEngine.selectedName = ""
+            Config.TradeTargetName = ""
+            TradeNameBox.Text = ""
+            rebuildTradePlayerRows(false)
+        end)
+        TradeRefreshBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            TradeEngine.ineligibleCache = {}
+            TradeNameBox.Text = ""
+            rebuildTradePlayerRows(true)
+        end)
+        TradeNameBox.Focused:Connect(function()
+            TweenService:Create(tradeBoxStroke, TweenInfo.new(0.14), {Color = Theme.CyberCyan}):Play()
+        end)
+        TradeNameBox.FocusLost:Connect(function()
+            TweenService:Create(tradeBoxStroke, TweenInfo.new(0.14), {Color = Theme.Stroke}):Play()
+        end)
+        TradeNameBox:GetPropertyChangedSignal("Text"):Connect(function()
+            if tradeDrawerOpen then rebuildTradePlayerRows(false) end
+        end)
+
+        SendTradeBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            if not TradeEngine.selectedPlayer then
+                tradeDrawerOpen = true
+                TradeDrawerFrame.Visible = true
+                rebuildTradePlayerRows(true)
+                TradeEngine.statusText = "⚠️ Select a player first!"
+                return
+            end
+            TradeEngine.sendTradeRequest(TradeEngine.selectedPlayer)
+            refreshTradeSelectionUI(false)
+        end)
+
+        Core.track(Players.PlayerAdded:Connect(function()
+            if tradeDrawerOpen then task.defer(rebuildTradePlayerRows, false) else task.defer(refreshTradeSelectionUI, false) end
+        end))
+        Core.track(Players.PlayerRemoving:Connect(function()
+            if tradeDrawerOpen then task.defer(rebuildTradePlayerRows, false) else task.defer(refreshTradeSelectionUI, false) end
+        end))
+
+        -- Mutually Exclusive Incoming Trade Request Auto-Responder (Always Accept OR Reject All — never both!)
+        local tradeRespGroup = {"AutoAcceptTrade", "AutoRejectTrade"}
+        createToggle(P, "Trading", "Always Accept Trade Requests", "AutoAcceptTrade", tradeRespGroup, function(on)
+            Runtime.SessionTokens.trade += 1
+            if on then
+                TradeEngine.bindIncomingListeners()
+                TradeEngine.statusText = "✅ Always Accept Trade Requests ON"
+                task.spawn(TradeEngine.step)
+            elseif not Config.AutoRejectTrade then
+                TradeEngine.statusText = "Idle (Manual Trade Requests)"
+            end
+        end)
+        createToggle(P, "Trading", "Reject All Trade Requests", "AutoRejectTrade", tradeRespGroup, function(on)
+            Runtime.SessionTokens.trade += 1
+            if on then
+                TradeEngine.bindIncomingListeners()
+                TradeEngine.statusText = "🚫 Reject All Trade Requests ON"
+                task.spawn(TradeEngine.step)
+            elseif not Config.AutoAcceptTrade then
+                TradeEngine.statusText = "Idle (Manual Trade Requests)"
+            end
         end)
     end
 
@@ -20798,15 +21807,15 @@ local UIBuilders = {}
 end)()
 
 ----------------------------------------------------------------
--- Main 9-Tab Cyber-Sakura Hub UI (Low-Lag Pooled VFX & Visibility-Gated RGB)
+-- Main 10-Tab Cyber-Sakura Hub UI (Low-Lag Pooled VFX & Visibility-Gated RGB)
 ----------------------------------------------------------------
 local function buildUI(onRefresh, onKill)
     Runtime.UI = {}; Runtime.Setters = {}; Runtime.Pages = {}; Runtime.TabButtons = {}; Runtime.RGBLightningItems = {}
     local UI, Setters, Pages, TabButtons = Runtime.UI, Runtime.Setters, Runtime.Pages, Runtime.TabButtons
     local myGen = Runtime.Gen
 
-    local TabNames = {"Strength", "Rebirth", "Kills", "Boss", "Reward", "Visual", "Perf Stats", "Misc", "Settings"}
-    local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 478, 340, 34)
+    local TabNames = {"Strength", "Rebirth", "Kills", "Boss", "Reward", "Trading", "Visual", "Perf Stats", "Misc", "Settings"}
+    local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 518, 346, 34)
     local switchTab = UILib.createTabPages(UI, Pages, TabButtons, TabNames, TabBtnHolder, ActiveTabPill)
 
     local orderIdx = 0
@@ -20830,6 +21839,7 @@ local function buildUI(onRefresh, onKill)
         {"Kills", UIBuilders.Kills},
         {"Boss", UIBuilders.Boss},
         {"Reward", UIBuilders.Reward},
+        {"Trading", UIBuilders.Trading},
         {"Visual", UIBuilders.Visual},
         {"Perf Stats", UIBuilders.PerfStats},
         {"Misc", UIBuilders.Misc},
@@ -20927,7 +21937,8 @@ local function startLoops()
             local needHide = Config.HideNameEnabled
             local needAntiLag = Config.RepAntiLag and Runtime.RepGateOpen and (Config.FastRep or Config.AIFastRep or Config.AutoRep)
             local needRew = isPlayerGui and (Config.AutoCollectRewards or Config.AutoSpinReward)
-            if not (needHide or needAntiLag or needRew) then return end
+            local needTrade = isPlayerGui and (Config.AutoAcceptTrade or Config.AutoRejectTrade or (TradeEngine.lastTargetSentPlr ~= nil))
+            if not (needHide or needAntiLag or needRew or needTrade) then return end
             if needAntiLag then
                 local sgFast = d:FindFirstAncestorOfClass("ScreenGui")
                 if sgFast and Perf.isSuppressedPopupHost(sgFast) then return end
@@ -20943,6 +21954,9 @@ local function startLoops()
                     end
                 end
             end
+            if needTrade then
+                TradeEngine.onGuiDescendantAdded(d)
+            end
         end))
     end
     watchGui(Player:FindFirstChildOfClass("PlayerGui"), true)
@@ -20956,7 +21970,13 @@ local function startLoops()
     Core.track(Players.PlayerRemoving:Connect(function(plr)
         if myGen ~= Runtime.Gen or not Config.Active then return end
         if Combat.PvP then Combat.PvP.onPlayerRemoving(plr) end
+        if TradeEngine then TradeEngine.onPlayerRemoving(plr) end
     end))
+    task.defer(function()
+        if myGen == Runtime.Gen and Config.Active and TradeEngine then
+            TradeEngine.bindIncomingListeners()
+        end
+    end)
     Core.track(Players.PlayerAdded:Connect(function(plr)
         if myGen ~= Runtime.Gen or not Config.Active then return end
         if Combat.PvP then Combat.PvP.onPlayerAdded(plr) end
@@ -22097,8 +23117,8 @@ local function startLoops()
 
         local spinCacheBusy = false
         function HudUpdaters.Reward(UI, now)
-            -- NEVER scan PlayerGui synchronously on RenderStepped! Refresh spins count asynchronously every 6s!
-            if not spinCacheBusy and (now - lastRewardSpinScan) >= 6.0 then
+            -- NEVER scan PlayerGui synchronously on RenderStepped! Refresh spins count asynchronously every 1.5s!
+            if not spinCacheBusy and (now - lastRewardSpinScan) >= 1.5 then
                 lastRewardSpinScan = now
                 spinCacheBusy = true
                 task.spawn(function()
@@ -22108,12 +23128,31 @@ local function startLoops()
             end
             local activeRew = Config.AutoCollectRewards or Config.AutoSpinReward
             setLbl(UI.rewStatusLine, M.fmtStr("Status: %s | Collected: %d", activeRew and "Active" or "Idle", RewardEngine.collectedCount), activeRew and Theme.Green or Theme.CyberCyan)
-            setLbl(UI.rewLastLine, M.fmtStr("Last Claimed: %s | Spins Left: %s",
-                RewardEngine.lastRewardLabel, RewardEngine.spinsLeftCached ~= nil and tostring(RewardEngine.spinsLeftCached) or "--"))
+            local spinDisp = (RewardEngine.spinsLeftCached ~= nil)
+                and ((RewardEngine.spinsLeftCached <= 0 and Config.AutoSpinReward) and "0 (Paused)" or tostring(RewardEngine.spinsLeftCached))
+                or "--"
+            setLbl(UI.rewLastLine, M.fmtStr("Last Claimed: %s | Spins Left: %s", RewardEngine.lastRewardLabel, spinDisp))
             setLbl(UI.spinStatLine, M.fmtStr("Spins Completed: %d | Last Wheel Prize: %s", RewardEngine.spinsCompleted, RewardEngine.lastSpinLabel))
             if UI.eggStatLine then
                 local eggCnt = GiftEggEngine.getInventory()
                 setLbl(UI.eggStatLine, M.fmtStr("Protein Eggs: x%d | Gift: %s", eggCnt, tostring(GiftEggEngine.lastStatus or "Idle")), GiftEggEngine.gifting and Theme.CyberCyan or Theme.Green)
+            end
+        end
+
+        function HudUpdaters.Trading(UI, now)
+            local modeStr = Config.AutoAcceptTrade and "Always Accept" or (Config.AutoRejectTrade and "Reject All" or "Manual")
+            local stCol = Config.AutoAcceptTrade and Theme.Green or (Config.AutoRejectTrade and Theme.Red or Theme.CyberCyan)
+            setLbl(UI.tradeStatusLine, M.fmtStr("Status: %s | Sent: %d", tostring(TradeEngine.statusText or "Idle"), TradeEngine.sentCount or 0), stCol)
+            setLbl(UI.tradeStatsLine, M.fmtStr("Incoming: %s | Accepted: %d | Rejected: %d", modeStr, TradeEngine.acceptedCount or 0, TradeEngine.rejectedCount or 0))
+            local sel = TradeEngine.selectedPlayer
+            if sel and sel.Parent then
+                local canT, _, reason = TradeEngine.getPlayerTradeStatus(sel, false)
+                setLbl(UI.tradeTargetLine, M.fmtStr("Selected: %s | Eligibility: %s", sel.Name, canT and "READY" or reason), canT and Theme.Green or Theme.Red)
+            else
+                setLbl(UI.tradeTargetLine, "Selected: None | Eligibility: --", Theme.Muted)
+            end
+            if UI.refreshTradeSelectionUI then
+                pcall(UI.refreshTradeSelectionUI, false)
             end
         end
 
@@ -22520,7 +23559,7 @@ local function startLoops()
 
         -- 4. GATED REMOTE-ONLY REWARD & AUTO-SPIN + UNIFIED HEARTBEAT
         do
-            local collectAcc, spinAcc, visAcc, hideSweepAcc, afkKeepAcc = 0, 0, 0, 0, 0
+            local collectAcc, spinAcc, tradeAcc, visAcc, hideSweepAcc, afkKeepAcc = 0, 0, 0, 0, 0, 0
             local function pulseAntiAfk(countAsBlock)
                 if not (Config.Active and Config.AntiAFK) then return end
                 pcall(function()
@@ -22597,9 +23636,15 @@ local function startLoops()
                 end
                 if Config.AutoSpinReward then
                     spinAcc += dt
-                    if spinAcc >= 0.85 then spinAcc = 0; task.spawn(RewardEngine.stepAutoSpin) end
+                    if spinAcc >= 0.75 then spinAcc = 0; task.spawn(RewardEngine.stepAutoSpin) end
                 elseif spinAcc ~= 0 then
                     spinAcc = 0
+                end
+                if Config.AutoAcceptTrade or Config.AutoRejectTrade then
+                    tradeAcc += dt
+                    if tradeAcc >= 0.40 then tradeAcc = 0; task.spawn(TradeEngine.step) end
+                elseif tradeAcc ~= 0 then
+                    tradeAcc = 0
                 end
                 if Config.AntiAFK then
                     afkKeepAcc += dt
@@ -22651,6 +23696,11 @@ local function resetAllFeaturesToNormal()
     RewardEngine.workingSpinArgs = nil
     RewardEngine.nextSpinReadyAt = 0
     RewardEngine.spinStartedAt = 0
+    RewardEngine.serverConfirmedZeroAt = -100
+    RewardEngine.spinFailStreak = 0
+    RewardEngine.spinExhausted = false
+    RewardEngine.exhaustedAtCount = nil
+    RewardEngine.spinValVerified = false
     RewardEngine.workingGiftRemote = nil
     RewardEngine.workingGiftArgs = nil
     RewardEngine.timedOutRemotes = setmetatable({}, {__mode = "k"})
@@ -22669,6 +23719,7 @@ local function resetAllFeaturesToNormal()
     for _, tr in ipairs(Combat.tracks) do pcall(function() if tr.IsPlaying then tr:Stop(0.05) end end) end
     if Combat.PvP then pcall(Combat.PvP.cleanupAll) end
     if GiftEggEngine then pcall(GiftEggEngine.stop) end
+    if TradeEngine then pcall(TradeEngine.cleanupAll) end
     pcall(Combat.restorePunchTool)
     pcall(Combat.restoreJoints)
     pcall(BossEngine.restoreNoClip)
